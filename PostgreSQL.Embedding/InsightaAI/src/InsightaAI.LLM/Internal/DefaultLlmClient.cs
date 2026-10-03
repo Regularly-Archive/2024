@@ -2,6 +2,8 @@ using System.Runtime.CompilerServices;
 using System.Text.Json;
 using InsightaAI.LLM.Abstractions;
 using InsightaAI.LLM.Models;
+using Microsoft.Extensions.Logging;
+using Polly.CircuitBreaker;
 
 namespace InsightaAI.LLM.Internal;
 
@@ -15,6 +17,7 @@ internal class DefaultLlmClient : ILlmClient
     private readonly IReadOnlyList<ILlmRequestMiddleware> _requestMiddlewares;
     private readonly HttpClient _httpClient;
     private readonly bool _ownsHttpClient;
+    private readonly ILogger? _logger;
     private bool _disposed;
 
     public string AdapterName => _adapter.Name;
@@ -24,13 +27,15 @@ internal class DefaultLlmClient : ILlmClient
         IProviderAdapter adapter,
         ProviderConfig config,
         HttpClient? httpClient = null,
-        IEnumerable<ILlmRequestMiddleware>? requestMiddlewares = null)
+        IEnumerable<ILlmRequestMiddleware>? requestMiddlewares = null,
+        ILogger? logger = null)
     {
         _adapter = adapter ?? throw new ArgumentNullException(nameof(adapter));
         _config = config ?? throw new ArgumentNullException(nameof(config));
         _requestMiddlewares = requestMiddlewares?.ToArray() ?? [];
         _ownsHttpClient = httpClient == null;
         _httpClient = httpClient ?? new HttpClient();
+        _logger = logger;
     }
 
     public LlmStream Streaming(LlmRequest request)
@@ -80,10 +85,26 @@ internal class DefaultLlmClient : ILlmClient
         // 处理请求错误
         if (requestError != null)
         {
+            // 断路器打开是暂时状态（BreakDuration 后自动半开试探），语义上可恢复；
+            // 消息改写为人话，原始异常保留为 InnerException 供日志排查。
+            if (requestError is BrokenCircuitException)
+            {
+                _logger?.LogWarning(
+                    "LLM request rejected by open circuit breaker (provider={Provider}, model={Model}); " +
+                    "the circuit auto-recovers after the break duration",
+                    _adapter.Name, request.Model);
+
+                requestError = new HttpRequestException(
+                    $"LLM request temporarily rejected by the open circuit breaker " +
+                    $"(endpoint failures tripped the circuit); it usually auto-recovers within seconds. " +
+                    $"[{_adapter.Name}/{request.Model}]",
+                    requestError);
+            }
+
             yield return new ErrorEvent
             {
                 Error = requestError,
-                Recoverable = false
+                Recoverable = requestError is HttpRequestException { InnerException: BrokenCircuitException }
             };
             yield return new DoneEvent { Reason = DoneReason.Error };
             yield break;

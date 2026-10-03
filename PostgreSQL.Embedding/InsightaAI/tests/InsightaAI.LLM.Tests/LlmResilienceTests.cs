@@ -129,8 +129,8 @@ public class LlmResilienceTests
         Assert.Equal(2, options.Retry.MaxRetryAttempts); // 3 attempts total
         Assert.Equal(DelayBackoffType.Exponential, options.Retry.BackoffType);
         Assert.True(options.Retry.UseJitter);
-        Assert.Equal(TimeSpan.FromSeconds(5), options.Retry.Delay);
-        Assert.Equal(TimeSpan.FromSeconds(30), options.Retry.MaxDelay);
+        Assert.Equal(TimeSpan.FromSeconds(10), options.Retry.Delay);
+        Assert.Equal(TimeSpan.FromSeconds(60), options.Retry.MaxDelay);
         Assert.True(options.Retry.ShouldRetryAfterHeader == false);
         Assert.NotNull(options.Retry.DelayGenerator);
 
@@ -139,6 +139,11 @@ public class LlmResilienceTests
         Assert.Equal(TimeSpan.FromHours(12), options.TotalRequestTimeout.Timeout);
         Assert.Equal(TimeSpan.FromHours(12), options.AttemptTimeout.Timeout);
         Assert.Equal(TimeSpan.FromDays(1), options.CircuitBreaker.SamplingDuration);
+
+        // Circuit breaker tuned for "endpoint is genuinely down"; 429 belongs to the retry policy.
+        Assert.Equal(0.5, options.CircuitBreaker.FailureRatio);
+        Assert.Equal(20, options.CircuitBreaker.MinimumThroughput);
+        Assert.Equal(TimeSpan.FromSeconds(15), options.CircuitBreaker.BreakDuration);
 
         // Transient statuses are retryable; request errors are not.
         Assert.True(IsRetryable(options, HttpStatusCode.TooManyRequests));

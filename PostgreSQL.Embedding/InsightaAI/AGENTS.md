@@ -80,6 +80,7 @@ TraditionalCompactThreshold: 80%
 - 日志路径：`~/.insighta/logs/{date}.log`（按天滚动，保留 14 天）
 - `Agent.LogEvent()` 记录 TurnStart/End、RoundStart/End、ToolStart/End、Error、ContextCompacted
 - 跳过 `AgentLlmStreamEvent`（避免日志爆炸）
+- LLM HTTP 常规请求噪音静默（0aca788）：`System.Net.Http.HttpClient.LlmClient` 与 `Polly` 两个 source 提到 Warning，正常请求零日志；重试可见性由 `InsightaAI.LLM.Resilience`（OnRetry → Warning）与 Polly v8 重试事件（Warning）承担
 
 ## 最新架构变更
 
@@ -288,6 +289,14 @@ Runtime 配置   → AgentFactory / ChatApplication 创建 Agent 和运行时服
 - 配置：`CliConfig.VisionModel` + `config` 向导步骤 + CliStrings 双语资源；V2 候选（prompt 中文化、HEIC、大图降采样）见 `docs/TODO.md` #23。
 - 验证：glm-5.3-flash 实测接受图片输入；本地路径 + URL + 中文 prompt 透传全部通过；新增 30 项单测，全量 598 通过。
 
+### 输出收尾管线与 WasTruncated（fdddd61，2026-10-03）
+
+- `AgentLoop.FinalizeTextResponseAsync` 统一文本收尾：MaxTokens 截断续写（`Prompts/continue-after-truncation.txt`，上限 `MaxContinuations = 16`）与空文本指令重试（`Prompts/continue-after-empty.txt`）共享同一循环；草稿仅存在于请求级投影，收敛后合并为单条助手消息，不消耗工具循环轮次。
+- 统一 no-progress 止损：连续 `MaxNoProgressRounds = 2` 轮无可见正文增量即放弃；空文本归入该判定，不是独立重试概念。两个常量位于 `AgentLoop` 类顶部（字段区之前）。
+- 开关：`AgentConfig.EnableOutputContinuation`（init，默认 false = 既有行为）；CLI 经 `INSIGHTA_OUTPUT_CONTINUATION` 环境变量接线（进程 env > CliConfig.Envs）。
+- WasTruncated 语义 = **交付物完整性**：续写收敛后 false，仅最终响应仍被截断时 true；空文本止损不算截断。当前框架内零消费者（仅测试断言），候选消费者与过程性字段评估见 `docs/TODO.md` #24。
+- 实测正常场景 1 轮续写即收敛（每次续写请求带完整 MaxTokens 预算）；16 是防病态循环的护栏，非推导值。
+
 ## 当前问题与改进方向
 
 ### 当前待办
@@ -297,6 +306,7 @@ Runtime 配置   → AgentFactory / ChatApplication 创建 Agent 和运行时服
 3. **Telemetry** — 继续补充 Agent 行为指标（每 Turn 工具链长度、AskUser 频率、context compaction）；MCP tag 命名清理已完成。Dashboard 拆分（Agent/LLM）与 Anthropic 归一化已完成，遗留：Agent Dashboard 补 Turn 指标、Jaeger Trace Drilldown。
 4. **运行时用量** — 区分流式模型未返回 token usage 与真实的 0。
 5. **L3 Orchestrator** — 继续开发编排能力。
+6. **WasTruncated 消费者** — `AgentResult.WasTruncated` 已生产未消费（`docs/TODO.md` #24）：候选 EventRenderer 截断提示、telemetry `insighta.turn.truncated` 指标。
 
 Agent 服务生命周期已明确：当前 Agent 私有 Provider 只支持 Singleton 和 Transient，不支持 Scoped；约定见 `docs/architecture/agent-service-lifetime.md`。
 
@@ -310,6 +320,7 @@ Agent 服务生命周期已明确：当前 Agent 私有 Provider 只支持 Singl
 - 2026-08-21：工具进度与串行消费边界定向测试通过；完整 `InsightaAI.Agent.Tests` 327/327 通过。
 - 2026-09-10：工具结果 Artifact 事件/日志透出实机验证：会话内读取大会话文件触发落盘，预览含 artifact 脚注；历史会话 25 条 artifact 引用与落盘文件一一对应。`AgentArtifactRoundTripTests` 等 29/29 通过。
 - 2026-09-20：read_image 视觉工具实机验证：本地路径 + sinaimg URL + 中文 prompt 透传 + 未配置错误分支全部通过；glm-5.3-flash 实测收图。完整测试 598 项通过（新增 30 项）。
+- 2026-10-03：输出收尾管线实机验证——researcher 子 Agent 空文本（thinking 截断）→ 指令重试 ×2 → 续写 ×2 → 收敛全链路；同日两个真实调研任务（孙燕姿/田馥甄横向对比）各触发 1 轮续写（output 11.6K/17.3K tokens）后 Completed，会话历史无空 assistant 消息、最终消息单条完整。全量测试 616/616。
 
 ## 愿景与里程碑
 

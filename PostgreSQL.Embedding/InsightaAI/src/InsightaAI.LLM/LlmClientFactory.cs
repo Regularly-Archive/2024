@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using InsightaAI.LLM.Abstractions;
 using InsightaAI.LLM.Internal;
+using Microsoft.Extensions.Logging;
 
 namespace InsightaAI.LLM;
 
@@ -11,14 +12,17 @@ public class LlmClientFactory
 {
     private readonly ConcurrentDictionary<string, IProviderAdapter> _adapters = new();
     private readonly HttpClient? _sharedHttpClient;
+    private readonly ILogger? _logger;
 
     /// <summary>
     /// 创建工厂实例
     /// </summary>
     /// <param name="httpClient">可选的共享 HttpClient</param>
-    public LlmClientFactory(HttpClient? httpClient = null)
+    /// <param name="logger">可选的客户端日志器（断路器拒绝等请求级事件）</param>
+    public LlmClientFactory(HttpClient? httpClient = null, ILogger? logger = null)
     {
         _sharedHttpClient = httpClient;
+        _logger = logger;
     }
 
     /// <summary>
@@ -49,7 +53,7 @@ public class LlmClientFactory
                 $"Provider '{provider}' not registered. Available providers: {string.Join(", ", _adapters.Keys)}");
         }
 
-        return new DefaultLlmClient(adapter, config, _sharedHttpClient, requestMiddlewares);
+        return new DefaultLlmClient(adapter, config, _sharedHttpClient, requestMiddlewares, _logger);
     }
 
     /// <summary>

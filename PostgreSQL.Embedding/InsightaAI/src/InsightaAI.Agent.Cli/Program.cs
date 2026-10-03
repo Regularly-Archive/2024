@@ -59,7 +59,8 @@ public class Program
             factory.RegisterAdapter(new OpenAIResponseAdapter());
             factory.RegisterAdapter(new AnthropicAdapter());
             factory.RegisterAdapter(new GeminiAdapter());
-        }, retryLogger: fileLoggerFactory.CreateLogger("InsightaAI.LLM.Resilience"));
+        }, retryLogger: fileLoggerFactory.CreateLogger("InsightaAI.LLM.Resilience"),
+           clientLogger: fileLoggerFactory.CreateLogger("InsightaAI.LLM.Client"));
 
         using var host = hostBuilder.Build();
         var scopeFactory = host.Services.GetRequiredService<IServiceScopeFactory>();

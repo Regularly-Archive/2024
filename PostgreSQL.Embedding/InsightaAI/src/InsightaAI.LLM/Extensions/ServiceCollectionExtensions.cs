@@ -26,13 +26,18 @@ public static class ServiceCollectionExtensions
     /// Optional logger for retry events. Retries stay invisible to the end user (no terminal output);
     /// hosts that want a file-side audit trail pass their file logger here. Null disables retry logging.
     /// </param>
+    /// <param name="clientLogger">
+    /// Optional logger for request-level LLM client events (e.g. circuit-breaker rejections).
+    /// Null disables client-side logging.
+    /// </param>
     /// <returns>The service collection for chaining.</returns>
     public static IServiceCollection AddLlmClientFactory(
         this IServiceCollection services,
         Action<LlmClientFactory>? configure = null,
         Action<HttpStandardResilienceOptions>? configureResilience = null,
         Action<IHttpClientBuilder>? configureHttpClientBuilder = null,
-        ILogger? retryLogger = null)
+        ILogger? retryLogger = null,
+        ILogger? clientLogger = null)
     {
         var builder = services.AddHttpClient("LlmClient");
         builder.AddStandardResilienceHandler(options =>
@@ -47,7 +52,7 @@ public static class ServiceCollectionExtensions
             var httpClientFactory = sp.GetRequiredService<IHttpClientFactory>();
             var httpClient = httpClientFactory.CreateClient("LlmClient");
 
-            var factory = new LlmClientFactory(httpClient);
+            var factory = new LlmClientFactory(httpClient, clientLogger);
             configure?.Invoke(factory);
             return factory;
         });
@@ -68,8 +73,10 @@ public static class ServiceCollectionExtensions
         retry.MaxRetryAttempts = 2; // 3 attempts total
         retry.BackoffType = DelayBackoffType.Exponential;
         retry.UseJitter = true;
-        retry.Delay = TimeSpan.FromSeconds(5);
-        retry.MaxDelay = TimeSpan.FromSeconds(30);
+        // Generous base delay: aggressive retrying against a 429-limited provider adds
+        // request pressure and fed the circuit breaker enough failures to trip (2026-10-03).
+        retry.Delay = TimeSpan.FromSeconds(10);
+        retry.MaxDelay = TimeSpan.FromSeconds(60);
         retry.ShouldHandle = new PredicateBuilder<HttpResponseMessage>()
             .Handle<HttpRequestException>()
             .HandleResult(response => response.StatusCode is
@@ -113,12 +120,25 @@ public static class ServiceCollectionExtensions
         // LLM completions legitimately run for minutes; the defaults (10s attempt, 30s total)
         // would kill healthy streams. The vendored options interlock: Timeout ∈ [10ms, 1 day],
         // SamplingDuration ≤ 1 day and SamplingDuration ≥ 2 × AttemptTimeout — so the maximum
-        // consistent set is 12h timeouts with 1 day sampling. Effectively disabled for a CLI.
+        // consistent set is 12h timeouts with 1 day sampling.
         options.TotalRequestTimeout.Timeout = TimeSpan.FromHours(12);
         options.AttemptTimeout.Timeout = TimeSpan.FromHours(12);
         options.CircuitBreaker.SamplingDuration = TimeSpan.FromDays(1);
 
-        // RateLimiter (concurrency ceiling) and CircuitBreaker keep package defaults;
-        // both are effectively inert at CLI-scale concurrency.
+        // Explicit circuit breaker tuning. Package defaults (FailureRatio 0.1, MinimumThroughput 100)
+        // are NOT inert at CLI scale once SamplingDuration is widened to 1 day: a couple of 429 bursts
+        // within the day accumulate enough failures to trip the breaker for EVERY provider sharing
+        // this named client (2026-10-03 incident). Tune for "endpoint is genuinely down":
+        // - only transport failures and 5xx count; 429 rate limiting is the retry policy's job
+        // - trip at 50% failure over at least 20 calls, reopen after 15s (half-open probe follows)
+        var circuitBreaker = options.CircuitBreaker;
+        circuitBreaker.FailureRatio = 0.5;
+        circuitBreaker.MinimumThroughput = 20;
+        circuitBreaker.BreakDuration = TimeSpan.FromSeconds(15);
+        circuitBreaker.ShouldHandle = new PredicateBuilder<HttpResponseMessage>()
+            .Handle<HttpRequestException>()
+            .HandleResult(response => response.StatusCode >= HttpStatusCode.InternalServerError);
+
+        // RateLimiter (concurrency ceiling) keeps package defaults; effectively inert at CLI scale.
     }
 }
