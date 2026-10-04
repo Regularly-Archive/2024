@@ -71,7 +71,8 @@ public sealed class RunApplication
     public async Task<RunExecutionResult> ExecuteAsync(
         RunRequest request,
         TextWriter stdout,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        TextReader? stdin = null)
     {
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(stdout);
@@ -81,6 +82,7 @@ public sealed class RunApplication
         ILlmClient? client = null;
         string? sessionId = null;
         AgentResult? result = null;
+        IpcPermissionHook? ipcHook = null;
 
         try
         {
@@ -98,7 +100,9 @@ public sealed class RunApplication
             else
             {
                 client = _clientFactory(_auth, null);
-                var toolRegistry = CreateDefaultRunToolRegistry();
+                var toolRegistry = request.Permission == RunPermissionMode.Ipc
+                    ? CreateHostToolRegistry()
+                    : CreateDefaultRunToolRegistry();
                 options = new AgentCreationOptions
                 {
                     Config = _config,
@@ -118,6 +122,14 @@ public sealed class RunApplication
             options = options with { SessionId = session.SessionId };
 
             agent = await _agentFactory.CreateAsync(options, cancellationToken).ConfigureAwait(false);
+
+            if (request.Permission == RunPermissionMode.Ipc)
+            {
+                ipcHook = new IpcPermissionHook(writer, IpcPermissionTimeout);
+                agent.AddHook(ipcHook);
+                _ = StartPermissionResponseReaderAsync(stdin ?? Console.In, ipcHook, cancellationToken);
+            }
+
             await writer.RunStartedAsync(
                 session.SessionId,
                 options.Model.ModelId,
@@ -175,8 +187,38 @@ public sealed class RunApplication
         }
         finally
         {
+            ipcHook?.CancelAll();
             agent?.Dispose();
             client?.Dispose();
+        }
+    }
+
+    /// <summary>Max time a tool call may stay suspended waiting for a host decision.</summary>
+    private static readonly TimeSpan IpcPermissionTimeout = TimeSpan.FromMinutes(10);
+
+    private static async Task StartPermissionResponseReaderAsync(
+        TextReader stdin,
+        IpcPermissionHook hook,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            while (await stdin.ReadLineAsync(cancellationToken).ConfigureAwait(false) is { } line)
+            {
+                hook.TryCompleteLine(line);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Run shutting down; the finally below denies all pending requests.
+        }
+        catch (Exception)
+        {
+            // stdin broke: the host is gone. Deny everything so no tool call can hang.
+        }
+        finally
+        {
+            hook.CancelAll();
         }
     }
 
@@ -432,6 +474,10 @@ public sealed class RunApplication
 
         if (request.AllowedToolNames is { Count: 0 })
             throw new InvalidOperationException("--allowed-tools requires at least one tool name.");
+
+        if (request.Permission == RunPermissionMode.Ipc && !string.IsNullOrWhiteSpace(request.ProfileId))
+            throw new InvalidOperationException(
+                "IPC permission mode cannot be combined with --profile: profiles are pre-authorized.");
     }
 
     private sealed record ResolvedProfile(ILlmClient Client, AgentCreationOptions Options);

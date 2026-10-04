@@ -20,18 +20,22 @@ public static class RunCommand
         var profileOption = new Option<string?>("--profile", "Use a global Insighta subagent profile.");
         var allowedToolsOption = new Option<string?>("--allowed-tools",
             "Comma-separated tool names to retain from the selected profile.");
+        var permissionModeOption = new Option<string?>("--permission-mode",
+            "Tool approval channel: none (default) or ipc. IPC answers approval requests on stdin, so <task> must be an argument.");
 
         command.AddArgument(taskArgument);
         command.AddOption(sessionOption);
         command.AddOption(profileOption);
         command.AddOption(allowedToolsOption);
+        command.AddOption(permissionModeOption);
         command.SetHandler(
-            (task, sessionId, profileId, allowedTools) => ExecuteAsync(
-                scopeFactory, task, sessionId, profileId, ParseAllowedTools(allowedTools)),
+            (task, sessionId, profileId, allowedTools, permissionMode) => ExecuteAsync(
+                scopeFactory, task, sessionId, profileId, ParseAllowedTools(allowedTools), permissionMode),
             taskArgument,
             sessionOption,
             profileOption,
-            allowedToolsOption);
+            allowedToolsOption,
+            permissionModeOption);
 
         return command;
     }
@@ -41,10 +45,19 @@ public static class RunCommand
         string? task,
         string? sessionId,
         string? profileId,
-        IReadOnlyList<string>? allowedTools)
+        IReadOnlyList<string>? allowedTools,
+        string? permissionMode)
     {
+        var permission = ParsePermissionMode(permissionMode);
+        if (permission is null)
+            return await WriteUsageFailureAsync(
+                $"Unknown --permission-mode '{permissionMode}'. Expected none or ipc.");
+
         if (string.IsNullOrWhiteSpace(task))
         {
+            if (permission == RunPermissionMode.Ipc)
+                return await WriteUsageFailureAsync(
+                    "IPC permission mode reserves standard input for approval responses; <task> must be an argument.");
             if (!Console.IsInputRedirected)
                 return await WriteUsageFailureAsync("Task text is required. Provide <task> or pipe it through standard input.");
             task = await Console.In.ReadToEndAsync();
@@ -60,9 +73,19 @@ public static class RunCommand
             Input = task.Trim(),
             SessionId = sessionId,
             ProfileId = profileId,
-            AllowedToolNames = allowedTools
+            AllowedToolNames = allowedTools,
+            Permission = permission.Value
         }, Console.Out);
         return result.ExitCode;
+    }
+
+    private static RunPermissionMode? ParsePermissionMode(string? permissionMode)
+    {
+        if (string.IsNullOrWhiteSpace(permissionMode) || permissionMode.Equals("none", StringComparison.OrdinalIgnoreCase))
+            return RunPermissionMode.None;
+        return permissionMode.Equals("ipc", StringComparison.OrdinalIgnoreCase)
+            ? RunPermissionMode.Ipc
+            : null;
     }
 
     private static IReadOnlyList<string>? ParseAllowedTools(string? allowedTools)

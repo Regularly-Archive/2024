@@ -100,6 +100,24 @@ public sealed class RunJsonlWriter(TextWriter output)
         };
     }
 
+    /// <summary>
+    /// Emits a tool-approval request for IPC permission runs. The host answers on stdin with
+    /// <c>{"type":"permission.response","id":...,"decision":"allow|allowAlways|deny"}</c>.
+    /// Shares the output stream (and its write lock) with protocol events.
+    /// </summary>
+    public async ValueTask PermissionRequestAsync(
+        string requestId,
+        string toolName,
+        string arguments,
+        CancellationToken cancellationToken = default)
+    {
+        var envelope = CreateEnvelope("permission.request");
+        envelope["id"] = requestId;
+        envelope["tool"] = toolName;
+        envelope["arguments"] = arguments;
+        await WriteAsync(envelope, cancellationToken).ConfigureAwait(false);
+    }
+
     private async ValueTask WriteAsync(JsonObject envelope, CancellationToken cancellationToken)
     {
         await _lock.WaitAsync(cancellationToken).ConfigureAwait(false);
