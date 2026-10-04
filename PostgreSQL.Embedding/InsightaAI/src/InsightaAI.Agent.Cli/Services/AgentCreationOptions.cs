@@ -4,6 +4,7 @@ using InsightaAI.Agent.Skills;
 using InsightaAI.Agent.Context.Summary;
 using InsightaAI.Agent.Cli.Models;
 using InsightaAI.LLM.Abstractions;
+using InsightaAI.LLM.Models;
 using InsightaAI.Agent.Models;
 
 namespace InsightaAI.Agent.Cli.Services;
@@ -22,6 +23,11 @@ public sealed record AgentCreationOptions
     public required ISummaryService SummaryService { get; init; }
     public McpRegistry? McpRegistry { get; init; }
     public string? SessionId { get; init; }
+    /// <summary>
+    /// Host-provided thinking level for the main agent. Null keeps the model default behavior;
+    /// subagent profiles always run with the model default and ignore this value.
+    /// </summary>
+    public ReasoningPreference? ThinkingPreference { get; init; }
     /// <summary>Host-validated user identity for this Agent instance.</summary>
     public string? UserId { get; init; }
     /// <summary>

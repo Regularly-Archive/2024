@@ -83,6 +83,7 @@ public sealed class RunApplication
         string? sessionId = null;
         AgentResult? result = null;
         IpcPermissionHook? ipcHook = null;
+        IpcAskChannel? ipcAsk = null;
 
         try
         {
@@ -103,6 +104,12 @@ public sealed class RunApplication
                 var toolRegistry = request.Permission == RunPermissionMode.Ipc
                     ? CreateHostToolRegistry()
                     : CreateDefaultRunToolRegistry();
+                if (request.Permission == RunPermissionMode.Ipc)
+                {
+                    ipcAsk = new IpcAskChannel(writer, IpcPermissionTimeout);
+                    toolRegistry.Register(new AskUserTool(ipcAsk.AskAsync));
+                }
+
                 options = new AgentCreationOptions
                 {
                     Config = _config,
@@ -113,7 +120,8 @@ public sealed class RunApplication
                     SkillRegistry = CreateSkillRegistry(),
                     SummaryService = CreateSummaryService(_auth),
                     McpRegistry = CreateMcpRegistry(),
-                    EnableInteractiveToolPermission = false
+                    EnableInteractiveToolPermission = false,
+                    ThinkingPreference = request.Thinking
                 };
             }
 
@@ -127,7 +135,7 @@ public sealed class RunApplication
             {
                 ipcHook = new IpcPermissionHook(writer, IpcPermissionTimeout);
                 agent.AddHook(ipcHook);
-                _ = StartPermissionResponseReaderAsync(stdin ?? Console.In, ipcHook, cancellationToken);
+                _ = StartPermissionResponseReaderAsync(stdin ?? Console.In, ipcHook, ipcAsk!, cancellationToken);
             }
 
             await writer.RunStartedAsync(
@@ -188,6 +196,7 @@ public sealed class RunApplication
         finally
         {
             ipcHook?.CancelAll();
+            ipcAsk?.CancelAll();
             agent?.Dispose();
             client?.Dispose();
         }
@@ -199,13 +208,16 @@ public sealed class RunApplication
     private static async Task StartPermissionResponseReaderAsync(
         TextReader stdin,
         IpcPermissionHook hook,
+        IpcAskChannel askChannel,
         CancellationToken cancellationToken)
     {
         try
         {
             while (await stdin.ReadLineAsync(cancellationToken).ConfigureAwait(false) is { } line)
             {
-                hook.TryCompleteLine(line);
+                // One line, one owner: try approval decisions first, then user answers.
+                if (!hook.TryCompleteLine(line))
+                    askChannel.TryCompleteLine(line);
             }
         }
         catch (OperationCanceledException)
@@ -219,6 +231,7 @@ public sealed class RunApplication
         finally
         {
             hook.CancelAll();
+            askChannel.CancelAll();
         }
     }
 
@@ -316,7 +329,10 @@ public sealed class RunApplication
         if (_config.EnableBuiltInTools)
             registry.AddBuiltInTools();
 
-        return registry.Exclude(["ask_user", "delegate"]);
+        // ask_user is intentionally not excluded: it is not part of AddBuiltInTools, and IPC mode
+        // registers it explicitly with an IPC-backed handler. Excluded names also reject later
+        // Register() calls, so keeping it here would block the IPC registration.
+        return registry.Exclude(["delegate"]);
     }
 
     private static ToolRegistry CreateProfileToolRegistry(

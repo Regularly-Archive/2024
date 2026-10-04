@@ -233,6 +233,54 @@ public sealed class RunProtocolTests
         Assert.Empty(await storage.GetSessionsAsync());
     }
 
+    [Theory]
+    [InlineData(ReasoningPreference.Deep)]
+    [InlineData(ReasoningPreference.Off)]
+    public async Task RunApplication_Should_Pass_Thinking_To_Llm_Request(ReasoningPreference thinking)
+    {
+        var storage = new JsonlMessageStorage(
+            Path.Combine(Path.GetTempPath(), "insighta-run-thinking-tests", Guid.NewGuid().ToString("N")));
+        using var loggerFactory = LoggerFactory.Create(_ => { });
+        using var llm = new MockLlmClient(response: "run completed");
+        var application = new RunApplication(
+            storage,
+            new AgentFactory(storage, loggerFactory, new InsightaAI.LLM.LlmClientFactory()),
+            new InsightaAI.LLM.LlmClientFactory(),
+            CreateConfig(),
+            CreateAuth(),
+            (_, _) => llm);
+        using var output = new StringWriter();
+
+        var result = await application.ExecuteAsync(
+            new RunRequest { Input = "say hello", Thinking = thinking }, output);
+
+        Assert.Equal(ExitCodes.Success, result.ExitCode);
+        // [0] = the main turn; later entries are summary-service calls sharing the same mock.
+        Assert.Equal(thinking, llm.Requests[0].ReasoningPreference);
+    }
+
+    [Fact]
+    public async Task RunApplication_Should_Keep_Model_Default_When_Thinking_Omitted()
+    {
+        var storage = new JsonlMessageStorage(
+            Path.Combine(Path.GetTempPath(), "insighta-run-thinking-tests", Guid.NewGuid().ToString("N")));
+        using var loggerFactory = LoggerFactory.Create(_ => { });
+        using var llm = new MockLlmClient(response: "run completed");
+        var application = new RunApplication(
+            storage,
+            new AgentFactory(storage, loggerFactory, new InsightaAI.LLM.LlmClientFactory()),
+            new InsightaAI.LLM.LlmClientFactory(),
+            CreateConfig(),
+            CreateAuth(),
+            (_, _) => llm);
+        using var output = new StringWriter();
+
+        var result = await application.ExecuteAsync(new RunRequest { Input = "say hello" }, output);
+
+        Assert.Equal(ExitCodes.Success, result.ExitCode);
+        Assert.Equal(ReasoningPreference.Default, llm.Requests[0].ReasoningPreference);
+    }
+
     private static CliConfig CreateConfig()
     {
         var config = new CliConfig { PrimaryModel = "mock/test-model", ParallelToolExecution = false };

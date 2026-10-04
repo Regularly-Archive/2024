@@ -1,4 +1,5 @@
 using InsightaAI.Agent.Cli.Run;
+using InsightaAI.LLM.Models;
 using Microsoft.Extensions.DependencyInjection;
 using System.CommandLine;
 
@@ -22,20 +23,24 @@ public static class RunCommand
             "Comma-separated tool names to retain from the selected profile.");
         var permissionModeOption = new Option<string?>("--permission-mode",
             "Tool approval channel: none (default) or ipc. IPC answers approval requests on stdin, so <task> must be an argument.");
+        var thinkingOption = new Option<string?>("--thinking",
+            "Thinking level: default, fast, off, balance, or deep. Ignored with --profile.");
 
         command.AddArgument(taskArgument);
         command.AddOption(sessionOption);
         command.AddOption(profileOption);
         command.AddOption(allowedToolsOption);
         command.AddOption(permissionModeOption);
+        command.AddOption(thinkingOption);
         command.SetHandler(
-            (task, sessionId, profileId, allowedTools, permissionMode) => ExecuteAsync(
-                scopeFactory, task, sessionId, profileId, ParseAllowedTools(allowedTools), permissionMode),
+            (task, sessionId, profileId, allowedTools, permissionMode, thinking) => ExecuteAsync(
+                scopeFactory, task, sessionId, profileId, ParseAllowedTools(allowedTools), permissionMode, thinking),
             taskArgument,
             sessionOption,
             profileOption,
             allowedToolsOption,
-            permissionModeOption);
+            permissionModeOption,
+            thinkingOption);
 
         return command;
     }
@@ -46,12 +51,17 @@ public static class RunCommand
         string? sessionId,
         string? profileId,
         IReadOnlyList<string>? allowedTools,
-        string? permissionMode)
+        string? permissionMode,
+        string? thinking)
     {
         var permission = ParsePermissionMode(permissionMode);
         if (permission is null)
             return await WriteUsageFailureAsync(
                 $"Unknown --permission-mode '{permissionMode}'. Expected none or ipc.");
+
+        if (!TryParseThinking(thinking, out var thinkingPreference))
+            return await WriteUsageFailureAsync(
+                $"Unknown --thinking '{thinking}'. Expected default, fast, off, balance, or deep.");
 
         if (string.IsNullOrWhiteSpace(task))
         {
@@ -74,9 +84,31 @@ public static class RunCommand
             SessionId = sessionId,
             ProfileId = profileId,
             AllowedToolNames = allowedTools,
-            Permission = permission.Value
+            Permission = permission.Value,
+            Thinking = thinkingPreference
         }, Console.Out);
         return result.ExitCode;
+    }
+
+    /// <summary>
+    /// Parses the thinking level. Returns false for an unknown value; sets
+    /// <paramref name="preference"/> to null when omitted or "default" (model default).
+    /// </summary>
+    private static bool TryParseThinking(string? thinking, out ReasoningPreference? preference)
+    {
+        preference = null;
+        if (string.IsNullOrWhiteSpace(thinking) || thinking.Equals("default", StringComparison.OrdinalIgnoreCase))
+            return true;
+
+        preference = thinking.ToLowerInvariant() switch
+        {
+            "fast" => ReasoningPreference.Fast,
+            "off" => ReasoningPreference.Off,
+            "balance" => ReasoningPreference.Balance,
+            "deep" => ReasoningPreference.Deep,
+            _ => null
+        };
+        return preference is not null;
     }
 
     private static RunPermissionMode? ParsePermissionMode(string? permissionMode)

@@ -18,6 +18,7 @@ using InsightaAI.Agent.Security;
 using InsightaAI.Agent.Extensions;
 using InsightaAI.Agent.Vision;
 using InsightaAI.LLM.Abstractions;
+using InsightaAI.LLM.Models;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using System.Text.RegularExpressions;
@@ -65,7 +66,8 @@ public sealed class AgentFactory : IAgentFactory
             UserId = userId,
             WorkingDirectory = Directory.GetCurrentDirectory(),
             DenyRules = CreateDenyRules(options.Config.Security),
-            ParallelToolExecution = options.Config.ParallelToolExecution
+            ParallelToolExecution = options.Config.ParallelToolExecution,
+            ReasoningPreference = options.ThinkingPreference ?? ReasoningPreference.Default
         };
         // Output finalization pipeline is opt-in via environment variable.
         var environment = new CliEnvironment(options.Config.Envs);

@@ -118,6 +118,30 @@ public sealed class RunJsonlWriter(TextWriter output)
         await WriteAsync(envelope, cancellationToken).ConfigureAwait(false);
     }
 
+    /// <summary>
+    /// Emits a user-interaction request for IPC permission runs. The host answers on stdin with
+    /// <c>{"type":"ask.response","id":...,"answer":"..."}</c> (for multiple select the host joins
+    /// its selections into the single <c>answer</c> string). Shares the output stream
+    /// (and its write lock) with protocol events.
+    /// </summary>
+    public async ValueTask AskRequestAsync(
+        string requestId,
+        string question,
+        IReadOnlyList<string>? choices,
+        bool multipleSelect,
+        CancellationToken cancellationToken = default)
+    {
+        var envelope = CreateEnvelope("ask.request");
+        envelope["id"] = requestId;
+        envelope["question"] = question;
+        envelope["choices"] = choices is null ? null : JsonArrayFrom(choices);
+        envelope["multipleSelect"] = multipleSelect;
+        await WriteAsync(envelope, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static JsonArray? JsonArrayFrom(IReadOnlyList<string> values) =>
+        values.Count == 0 ? null : new JsonArray(values.Select(value => (JsonValue)value!).ToArray());
+
     private async ValueTask WriteAsync(JsonObject envelope, CancellationToken cancellationToken)
     {
         await _lock.WaitAsync(cancellationToken).ConfigureAwait(false);

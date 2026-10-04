@@ -1,4 +1,5 @@
 using InsightaAI.Agent.Models;
+using InsightaAI.LLM.Models;
 
 namespace InsightaAI.Agent.Cli.Run;
 
@@ -14,6 +15,12 @@ public sealed record RunRequest
 
     /// <summary>Where tool-approval decisions come from. Defaults to the legacy restrictive behavior.</summary>
     public RunPermissionMode Permission { get; init; } = RunPermissionMode.None;
+
+    /// <summary>
+    /// Thinking level for the main agent. Null keeps the model default behavior.
+    /// Ignored with a subagent profile, which always runs on the model default.
+    /// </summary>
+    public ReasoningPreference? Thinking { get; init; }
 }
 
 /// <summary>How a run sources tool-permission decisions.</summary>
