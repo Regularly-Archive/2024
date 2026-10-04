@@ -297,6 +297,24 @@ Runtime 配置   → AgentFactory / ChatApplication 创建 Agent 和运行时服
 - WasTruncated 语义 = **交付物完整性**：续写收敛后 false，仅最终响应仍被截断时 true；空文本止损不算截断。当前框架内零消费者（仅测试断言），候选消费者与过程性字段评估见 `docs/TODO.md` #24。
 - 实测正常场景 1 轮续写即收敛（每次续写请求带完整 MaxTokens 预算）；16 是防病态循环的护栏，非推导值。
 
+### run 协议 IPC 增强（fa5b65c / 0106137，2026-10-04）
+
+Percho fork 桌面工作台（`docs/architecture/percho-fork-design.md`，分支 `research/deepseek-harness-ui`）阶段 0：`insighta run` 成为宿主可控的子进程协议。
+
+- `run --permission-mode ipc`：`IpcPermissionHook` 挂起工具调用（TCS），stdout 以 `permission.request` JSONL（与 Agent 事件同流共享写锁）发出审批请求，宿主经 stdin 回 `permission.response`（allow/allowAlways/deny）；超时（10 分钟）、stdin EOF、CancelAll 一律 fail closed 到 Deny。IPC 模式保留 stdin 故 task 必须走参数，且与 `--profile` 互斥（profile 是静态预授权）。
+- `IpcAskChannel`：IPC 模式注册带 IPC handler 的 `AskUserTool`，`ask.request`/`ask.response` 同通道往返；与权限钩子不同，无应答（超时/断连）降级为 `UnansweredNote` 提示文本让模型带着假设继续，而非 Deny。stdin reader 按「权限钩子优先、ask 通道兜底」路由，CancelAll 双通道清理。
+- `ToolRegistry.Exclude()` 对后续 `Register()` 同样生效——IPC 分支显式注册 `AskUserTool` 前必须把它从 `CreateHostToolRegistry` 排除名单移除（它本就不在 `AddBuiltInTools` 中）；`delegate` 仍排除。
+- `run --thinking`（default/fast/off/balance/deep）：`RunRequest.Thinking` → `AgentCreationOptions.ThinkingPreference` → `AgentConfig.ReasoningPreference` → `LlmRequest`，交 `ModelReasoningMiddleware` 解析为原生 `ReasoningConfig`。省略 = 模型默认；子 Agent profile 不受影响（始终模型默认）。
+- 测试：RunIpcPermissionTests 5 项、RunIpcAskTests 5 项、RunProtocolTests thinking 透传 3 项；阶段 0 剩余：RunStarted 元数据补全（标题/时间）、中断恢复一致性验证（验收必测）、compaction/retry 独立事件（可选）。
+
+### Run 协议收尾：RunStarted 元数据与事件透传确认（2026-10-04）
+
+- `run.started` 新增 `createdAt`（会话原始创建时间，ISO "O"）：`RunJsonlWriter.RunStartedAsync` 加参、`ChatSession.CreatedAt` 暴露、调用点传入。语义区分：envelope `timestamp` 是本次 run 启动时间（resume 会变），`createdAt` 是会话创建时间（resume 不变），UI 会话卡片用后者。RunProtocolTests round-trip 断言锁定，11/11 通过。
+- compaction 事件确认直通：`AgentContextCompactedEvent`（strategy / pre-post tokens / messages 指标）已存在，`RunApplication` 对 AgentEvent 原样透传，run JSONL 自然携带 `$type=agentContextCompacted`；新增序列化测试锁定字段。设计文档"ContextCompacted 现走日志"的描述过时，已更正（`percho-fork-design.md` §6）。
+- auto retry 事件 v1 丢弃（元培确认）：LLM Resilience OnRetry 保持 Warning 日志，不补独立事件。
+- 中断恢复一致性（kill 后悬空 tool_call）分析定论、修复暂缓：`Agent.cs:616` 逐条即时落盘 + AgentLoop 落盘时序（assistant 先 → tool 结果后）→ 强杀窗口内悬空 → resume 时 OpenAI 400；修复方案为 `GetLlmHistoryAsync()` 投影层注入合成 tool 结果（实现过一轮后按指示回滚）；"进程活着 + 权限超时 Deny"场景已排除悬空。结论见 `docs/TODO.md` #25。
+- 顺带确认：AgentLoop 全文件零 `OperationCanceledException` 捕获（待办"Hook 事件契约"的空白实证）；IPC 权限挂起不响应取消 token。
+
 ## 当前问题与改进方向
 
 ### 当前待办

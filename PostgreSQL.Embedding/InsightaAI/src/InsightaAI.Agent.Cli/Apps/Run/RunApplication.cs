@@ -142,6 +142,8 @@ public sealed class RunApplication
                 session.SessionId,
                 options.Model.ModelId,
                 request.ProfileId,
+                session.CreatedAt,
+                session.Title,
                 cancellationToken).ConfigureAwait(false);
 
             var context = new AgentContext

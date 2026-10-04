@@ -81,8 +81,8 @@ Pi 侧词汇表提取自 transcript reducer/mapping 实际处理的变体：
 | tool_execution_start / end | AgentToolStartEvent / AgentToolEndEvent（含 ResultPreview + Artifact） | ✅ |
 | tool_execution_update | AgentToolProgressEvent（Status/Output/Heartbeat） | ✅ |
 | turn_start / turn_end | AgentTurnStart / AgentTurnEnd | ✅ |
-| compaction_start / compaction_end | ContextCompacted（现走日志） | 🔄 需在 AgentEvent 侧补独立事件或合成 |
-| auto_retry_start / auto_retry_end | LLM Resilience OnRetry（现仅 Warning 日志） | ❌ 后补事件或 v1 丢弃 |
+| compaction_start / compaction_end | AgentContextCompactedEvent（含 strategy / pre-post tokens / messages 指标） | ✅ **直通**——事件已存在，run 协议经 agent.event 原样透出（`$type=agentContextCompacted`，序列化测试锁定）；Pi 侧 start/end 可由单事件合成 |
+| auto_retry_start / auto_retry_end | LLM Resilience OnRetry（现仅 Warning 日志） | ❌ v1 丢弃（2026-10-04 元培确认） |
 | queue_update | Percho 自有排队（backend 实现，与内核无关） | ✅ 不经内核 |
 | bash / edit / read / write / grep / glob / ls / image（工具特化卡片） | 按工具名特化渲染 → 改挂 Insighta 工具名（read_file/edit_file/bash/web_fetch...） | 🔄 改映射表 |
 | stream_guard_tripped / subagent_mutex | Percho 自有合成事件 | ✅ 保留机制 |
@@ -123,7 +123,7 @@ IpcPermissionHook.OnBeforeExecutionAsync
 | 中断恢复一致性验证 | 1-2 人日 | kill 后悬空 tool_call 的 resume 投影（最需实测的风险点） |
 | RunStarted 元数据补全（标题/时间） | 0.5 人日 | UI 会话卡片 |
 | thinking 档位 → ReasoningConfig 透传 | 0.5 人日 | run 参数 |
-| compaction/retry 独立事件（可选） | 1 人日 | 映射表 ❌→✅ |
+| ~~compaction/retry 独立事件~~ | 0 | compaction 事件已存在且 run 协议直通（映射表 ✅，无需开发）；retry v1 丢弃（元培确认） |
 | **合计** | **~4-6 人日** | 全部为增量，不动现有 CLI 路径 |
 
 ## 9. 分期施工计划（清理后置，2026-10-04 元培确认）

@@ -30,7 +30,8 @@ public sealed class RunProtocolTests
             }
         };
 
-        await writer.RunStartedAsync("session-1", "test-model", null);
+        var createdAt = new DateTime(2026, 10, 4, 12, 0, 0, DateTimeKind.Utc);
+        await writer.RunStartedAsync("session-1", "test-model", null, createdAt);
         await writer.AgentEventAsync(agentEvent);
         await writer.RunCompletedAsync(
             "session-1",
@@ -51,6 +52,7 @@ public sealed class RunProtocolTests
         var completed = JsonDocument.Parse(lines[2]).RootElement;
 
         Assert.Equal("run.started", started.GetProperty("type").GetString());
+        Assert.Equal(createdAt.ToString("O"), started.GetProperty("createdAt").GetString());
         Assert.Equal("agent.event", eventEnvelope.GetProperty("type").GetString());
         var payload = eventEnvelope.GetProperty("event");
         Assert.Equal("agentLlmStream", payload.GetProperty("$type").GetString());
@@ -59,6 +61,35 @@ public sealed class RunProtocolTests
         Assert.Equal("hello", payload.GetProperty("streamEvent").GetProperty("delta").GetString());
         Assert.Equal("run.completed", completed.GetProperty("type").GetString());
         Assert.Equal("completed", completed.GetProperty("result").GetProperty("status").GetString());
+    }
+
+    [Fact]
+    public async Task JsonlWriter_Should_Serialize_ContextCompacted_With_Metrics()
+    {
+        using var stringWriter = new StringWriter();
+        var writer = new RunJsonlWriter(stringWriter);
+        AgentEvent agentEvent = new AgentContextCompactedEvent
+        {
+            AgentId = "agent-1",
+            Strategy = "micro",
+            PreCompactTokens = 30000,
+            PostCompactTokens = 12000,
+            PreCompactMessages = 40,
+            PostCompactMessages = 18
+        };
+
+        await writer.AgentEventAsync(agentEvent);
+
+        var line = stringWriter.ToString().Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries)[0];
+        var envelope = JsonDocument.Parse(line).RootElement;
+        Assert.Equal("agent.event", envelope.GetProperty("type").GetString());
+        var payload = envelope.GetProperty("event");
+        Assert.Equal("agentContextCompacted", payload.GetProperty("$type").GetString());
+        Assert.Equal("micro", payload.GetProperty("strategy").GetString());
+        Assert.Equal(30000, payload.GetProperty("preCompactTokens").GetInt32());
+        Assert.Equal(12000, payload.GetProperty("postCompactTokens").GetInt32());
+        Assert.Equal(40, payload.GetProperty("preCompactMessages").GetInt32());
+        Assert.Equal(18, payload.GetProperty("postCompactMessages").GetInt32());
     }
 
     [Theory]
@@ -279,6 +310,43 @@ public sealed class RunProtocolTests
 
         Assert.Equal(ExitCodes.Success, result.ExitCode);
         Assert.Equal(ReasoningPreference.Default, llm.Requests[0].ReasoningPreference);
+    }
+
+    [Fact]
+    public async Task RunStarted_Should_Carry_Timestamp_And_Session_Title()
+    {
+        var storage = new JsonlMessageStorage(
+            Path.Combine(Path.GetTempPath(), "insighta-run-thinking-tests", Guid.NewGuid().ToString("N")));
+        using var loggerFactory = LoggerFactory.Create(_ => { });
+        using var llm = new MockLlmClient(response: "run completed");
+        var application = new RunApplication(
+            storage,
+            new AgentFactory(storage, loggerFactory, new InsightaAI.LLM.LlmClientFactory()),
+            new InsightaAI.LLM.LlmClientFactory(),
+            CreateConfig(),
+            CreateAuth(),
+            (_, _) => llm);
+        using var output = new StringWriter();
+
+        var result = await application.ExecuteAsync(new RunRequest { Input = "say hello" }, output);
+
+        Assert.Equal(ExitCodes.Success, result.ExitCode);
+        var lines = output.ToString().Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries);
+        var started = JsonDocument.Parse(lines[0]).RootElement;
+        Assert.Equal("run.started", started.GetProperty("type").GetString());
+        Assert.Null(started.GetProperty("title").GetString()); // fresh run: no title yet
+        var timestamp = DateTime.Parse(started.GetProperty("timestamp").GetString()!);
+        Assert.True(timestamp > DateTime.UtcNow.AddMinutes(-1), "timestamp should be a recent UTC instant.");
+
+        // A resumed run surfaces the stored session title for the host session card.
+        await storage.UpdateSessionTitleAsync(result.SessionId!, "Renamed session");
+        using var resumedOutput = new StringWriter();
+        await application.ExecuteAsync(
+            new RunRequest { Input = "again", SessionId = result.SessionId }, resumedOutput);
+
+        var resumedStarted = JsonDocument.Parse(resumedOutput.ToString()
+            .Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries)[0]).RootElement;
+        Assert.Equal("Renamed session", resumedStarted.GetProperty("title").GetString());
     }
 
     private static CliConfig CreateConfig()

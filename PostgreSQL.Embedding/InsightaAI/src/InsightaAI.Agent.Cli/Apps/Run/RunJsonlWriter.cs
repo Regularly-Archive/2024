@@ -22,12 +22,19 @@ public sealed class RunJsonlWriter(TextWriter output)
         string sessionId,
         string model,
         string? profileId,
+        DateTime createdAt,
+        string? title = null,
         CancellationToken cancellationToken = default)
     {
         var envelope = CreateEnvelope("run.started");
         envelope["sessionId"] = sessionId;
         envelope["model"] = model;
         envelope["profileId"] = profileId;
+        // Session card data for the host UI: creation time survives resume (envelope
+        // timestamp is the current run's start, not the session's), null title for
+        // fresh runs (no title yet).
+        envelope["createdAt"] = createdAt.ToUniversalTime().ToString("O");
+        envelope["title"] = title;
         await WriteAsync(envelope, cancellationToken).ConfigureAwait(false);
     }
 
@@ -96,7 +103,8 @@ public sealed class RunJsonlWriter(TextWriter output)
         {
             ["protocol"] = ProtocolVersion,
             ["sequence"] = Volatile.Read(ref _sequence),
-            ["type"] = type
+            ["type"] = type,
+            ["timestamp"] = DateTime.UtcNow.ToString("O")
         };
     }
 

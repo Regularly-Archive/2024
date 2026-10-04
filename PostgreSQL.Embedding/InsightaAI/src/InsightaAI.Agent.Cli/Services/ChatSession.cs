@@ -17,6 +17,7 @@ public class ChatSession
     public string Model { get; }
     public string Provider { get; }
     public string? Title => _session.Title;
+    public DateTime CreatedAt => _session.CreatedAt;
     public IReadOnlyList<MessageRecord> Messages => _messages;
 
     public ChatSession(IMessageStorage storage, SessionRecord session)

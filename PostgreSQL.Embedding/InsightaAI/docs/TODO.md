@@ -667,6 +667,18 @@ CliConfig (config.json) ←最终配置链路─ AgentFactory 映射 → AgentCo
 
 - [ ] **`AgentResult.WasTruncated` 当前无任何框架内消费者**——生产方为 AgentLoop 三条路径（正常完成 / 收尾终结 / max-rounds 兜底），消费方仅测试断言。候选消费者：① CLI EventRenderer 在 TurnEnd 渲染"输出被截断"提示；② Telemetry 增加 `insighta.turn.truncated` 指标。若需区分"过程发生过截断/续写"与"交付完整性"，另加过程性字段（如 `FinalizationRounds`，已评估暂不加）
 
+### 25. Run 会话中断恢复：悬空 tool_call 的投影修补（分析定论，修复暂缓）
+
+**风险面（已定论，2026-10-04）：**
+
+- [ ] **触发条件**：run 进程在工具执行期被强杀/崩溃——`Agent.cs:616` 持久化回调逐条即时落盘 + AgentLoop 时序（assistant 先落盘 → 工具执行 → tool 结果后落盘），kill 落在窗口内则 messages.jsonl 停在 `assistant(ToolCallBlock)`
+- [ ] **后果**：resume 时 `ToLlmMessage()` 无损转换，把无结果的 tool_call 发给 OpenAI → 400
+- [ ] **排除场景**：进程活着 + 宿主不响应权限请求 → 超时 fail-closed Deny → denied 结果正常落盘，无悬空
+- [ ] **修复方案**（已实现过一轮后按指示回滚）：`ChatSession.GetLlmHistoryAsync()` 投影层检测悬空 `ToolCallContent`，注入合成 `ToolResult`（`IsError=true`，文本"工具被中断"），复用 `ToLlmMessage()` 转换、存储不动、幂等；重写成本低
+- [ ] **顺带发现**：AgentLoop 全文件零 `OperationCanceledException` 捕获、取消无收尾落盘（关联上方待办 5 / Hook 事件契约）；IPC 权限挂起不响应取消 token（`Task.WhenAny(pending, Task.Delay(timeout))` 未带外部 token）→ 优雅取消实际等权限超时 → Deny 落盘 → 下一轮循环开头抛 OCE，理论上无悬空（推论待实测）
+
+关联：percho fork 阶段 0「中断恢复一致性」验收项（`architecture/percho-fork-design.md` §8）。
+
 ---
 
 ## 当前优先级
