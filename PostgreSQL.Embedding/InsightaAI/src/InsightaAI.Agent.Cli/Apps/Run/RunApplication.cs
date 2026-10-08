@@ -135,7 +135,11 @@ public sealed class RunApplication
             {
                 ipcHook = new IpcPermissionHook(writer, IpcPermissionTimeout);
                 agent.AddHook(ipcHook);
-                _ = StartPermissionResponseReaderAsync(stdin ?? Console.In, ipcHook, ipcAsk!, cancellationToken);
+                // Console.In.ReadLineAsync() is sync-under-the-covers (SyncTextReader →
+                // Kernel32.ReadFile); awaiting it inline would pin the whole ExecuteAsync
+                // continuation chain on a blocking stdin read. Park the reader on the
+                // thread pool so ExecuteAsync can proceed to RunStartedAsync.
+                _ = Task.Run(() => StartPermissionResponseReaderAsync(stdin ?? Console.In, ipcHook, ipcAsk!, cancellationToken));
             }
 
             await writer.RunStartedAsync(
