@@ -83,6 +83,9 @@ public sealed record AgentTurnStartEvent : AgentEvent
     public override AgentEventType Type => AgentEventType.TurnStart;
     public required string AgentName { get; init; }
     public required string Model { get; init; }
+
+    /// <summary>本次 Turn 的用户输入文本（多模态输入时仅为文本部分）；宿主可直接用于渲染用户消息行。</summary>
+    public required string Input { get; init; }
 }
 
 /// <summary>

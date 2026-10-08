@@ -64,12 +64,14 @@ public sealed class AgentLoop
         var totalUsage = new TokenUsage();
         var stopwatch = Stopwatch.StartNew();
 
-        // 发送开始事件
+        // 发送开始事件（Input 取刚追加的用户消息，供宿主渲染用户行）
+        var lastMessage = context.Messages.Count > 0 ? context.Messages[^1] : null;
         yield return new AgentTurnStartEvent
         {
             AgentId = _config.Id,
             AgentName = _config.Name,
-            Model = _config.Model
+            Model = _config.Model,
+            Input = lastMessage is { Role: MessageRole.User } ? lastMessage.GetTextContent() : string.Empty
         };
 
         // Agent Loop
