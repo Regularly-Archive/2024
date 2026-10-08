@@ -679,6 +679,15 @@ CliConfig (config.json) ←最终配置链路─ AgentFactory 映射 → AgentCo
 
 关联：percho fork 阶段 0「中断恢复一致性」验收项（`architecture/percho-fork-design.md` §8）。
 
+### 26. 工具权限授权的粒度与协议化（后续演进，2026-10-08）
+
+**背景**：会话级权限持久化已完成（`IToolPermissionStore` / `permissions.json`，commit `d71205c`）。以下为调研中明确排除或暂缓的演进方向：
+
+- [ ] **参数级授权**：当前粒度为工具名级（bash allowAlways = 会话内所有 bash 免审）。若要"只放行 `dotnet build`"需引入参数匹配规则（前缀/通配/精确），涉及注入防护与匹配语义设计，是独立量级的改动。Claude Code 的 permission rules 可作参考。
+- [ ] **协议级预授权（原方案 C）**：`RunRequest` 增加 `PreApprovedTools`（CLI `--allow-tool <name>` 可重复），宿主启动 run 时显式传入预授权列表，Agent 创建时经与 `SeedAlwaysAllowedTools` 相同的注入点预填。适用于宿主自主持久化授权、不想依赖 CLI 会话目录的场景。与现有 `AllowedToolNames`（profile 收窄）形成对偶。
+- [ ] **跨会话授权作用域**：当前授权严格限定单会话。若未来需要项目级/全局级（如 `~/.insighta/permissions.json` 或项目 `.insighta/`），需先解决授权证据的安全面（谁写入、如何审计、如何过期）。
+- [x] **宿主侧过渡方案**：宿主可在 IPC 层自行记忆 allowAlways 决策并自动应答后续同名 request（协议不变，零 CLI 改动）；权限持久化落地后此方案仅作为宿主不依赖会话复用时的兜底。
+
 ---
 
 ## 当前优先级

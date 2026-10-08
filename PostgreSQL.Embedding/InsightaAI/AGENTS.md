@@ -315,6 +315,16 @@ Percho fork 桌面工作台（`docs/architecture/percho-fork-design.md`，分支
 - 中断恢复一致性（kill 后悬空 tool_call）分析定论、修复暂缓：`Agent.cs:616` 逐条即时落盘 + AgentLoop 落盘时序（assistant 先 → tool 结果后）→ 强杀窗口内悬空 → resume 时 OpenAI 400；修复方案为 `GetLlmHistoryAsync()` 投影层注入合成 tool 结果（实现过一轮后按指示回滚）；"进程活着 + 权限超时 Deny"场景已排除悬空。结论见 `docs/TODO.md` #25。
 - 顺带确认：AgentLoop 全文件零 `OperationCanceledException` 捕获（待办"Hook 事件契约"的空白实证）；IPC 权限挂起不响应取消 token。
 
+### 会话级工具权限持久化（d71205c，2026-10-08）
+
+- 动机：`Agent._alwaysAllowedTools`（AllowAlways 决策）随进程生灭——run 每次是独立进程、chat resume 同样丢授权。调研过三个方向：宿主侧记忆（协议不变、宿主自管）、CLI 磁盘全局持久化（否决：子进程自记授权，作用域与安全面差）、协议级 `PreApprovedTools` 启动传参（候选未来项）。落地选了会话目录持久化：顺带修复 chat resume 的同类问题，作用域天然限死在会话内。
+- `IToolPermissionStore`（`Agent/Security/`）：权限状态持久化契约，按状态种类扩展方法（当前只有 `LoadAlwaysAllowedToolsAsync` / `PersistAlwaysAllowedToolsAsync`），不做万能袋子。Agent 经私有容器 `GetService` 解析，未注册时行为与旧版完全一致。
+- 写点：`CheckToolPermissionAsync` 首个 AllowAlways（`HashSet.Add` 返回 true）触发快照持久化；`_alwaysAllowedGate` 锁保护读/Add/快照——ParallelToolExecution 默认 true，HashSet 并发 Add 是既有隐患，本次一并修复。持久化 best-effort：失败仅 Warning 日志，权限决策不受影响，取消同样被吞（权限已授予，中断权在工具执行）。
+- 预填：`Agent.SeedAlwaysAllowedTools()` 只增不清空、不回写；`AgentFactory.CreateAsync` 在有 sessionId 时创建 store 并在审批 hook 挂载前 Load 预填，首个工具调用即短路（hook 循环前的 alwaysAllowed 检查）。
+- CLI 实现 `SessionToolPermissionStore`：`~/.insighta/sessions/{id}/permissions.json`，排序去重、临时文件 + `File.Move` 原子替换；损坏/缺失 JSON 视作未授权（宁可重问，不放大授权）。
+- 语义边界：粒度 = 工具名级（bash allowAlways = 该会话内所有 bash 免审，`SecurityPolicyHook` deny 仍每次评估、不可绕过）；作用域 = 会话级，宿主复用 sessionId 才能继承授权；`--session` 只 resume 不创建——宿主首跑从 `run.started` 取 sessionId，续跑带上传入。参数级授权（"只放行 `dotnet build`"）明确排除在本次外。
+- 实弹验证：run1 allowAlways → permissions.json 落盘；run2 resume 发出 0 次 `permission.request` 且 bash 正常执行（`tools/verify-permission-persist.ps1`）。测试 420 全过（新增 8）。
+
 ## 当前问题与改进方向
 
 ### 当前待办
@@ -339,6 +349,7 @@ Agent 服务生命周期已明确：当前 Agent 私有 Provider 只支持 Singl
 - 2026-09-10：工具结果 Artifact 事件/日志透出实机验证：会话内读取大会话文件触发落盘，预览含 artifact 脚注；历史会话 25 条 artifact 引用与落盘文件一一对应。`AgentArtifactRoundTripTests` 等 29/29 通过。
 - 2026-09-20：read_image 视觉工具实机验证：本地路径 + sinaimg URL + 中文 prompt 透传 + 未配置错误分支全部通过；glm-5.3-flash 实测收图。完整测试 598 项通过（新增 30 项）。
 - 2026-10-03：输出收尾管线实机验证——researcher 子 Agent 空文本（thinking 截断）→ 指令重试 ×2 → 续写 ×2 → 收敛全链路；同日两个真实调研任务（孙燕姿/田馥甄横向对比）各触发 1 轮续写（output 11.6K/17.3K tokens）后 Completed，会话历史无空 assistant 消息、最终消息单条完整。全量测试 616/616。
+- 2026-10-08：IPC stdin 阻塞修复 roundtrip 实测通过（19.1s，7 项全 PASS）；会话级权限持久化实弹验证——run1 回 allowAlways 后 permissions.json 落盘，run2 resume 同会话 0 次 permission.request 且 bash 正常执行。全量测试 420/420（新增 8）。
 
 ## 愿景与里程碑
 
