@@ -19,6 +19,8 @@ public static class RunCommand
         };
         var sessionOption = new Option<string?>("--session", "Resume this main session.");
         var profileOption = new Option<string?>("--profile", "Use a global Insighta subagent profile.");
+        var taskFileOption = new Option<string?>("--task-file",
+            "Read the task text from a file instead of <task>. Avoids shell escaping and the 32K Windows command-line limit; pairs well with IPC permission mode.");
         var allowedToolsOption = new Option<string?>("--allowed-tools",
             "Comma-separated tool names to retain from the selected profile.");
         var permissionModeOption = new Option<string?>("--permission-mode",
@@ -29,15 +31,18 @@ public static class RunCommand
         command.AddArgument(taskArgument);
         command.AddOption(sessionOption);
         command.AddOption(profileOption);
+        command.AddOption(taskFileOption);
         command.AddOption(allowedToolsOption);
         command.AddOption(permissionModeOption);
         command.AddOption(thinkingOption);
+
         command.SetHandler(
-            (task, sessionId, profileId, allowedTools, permissionMode, thinking) => ExecuteAsync(
-                scopeFactory, task, sessionId, profileId, ParseAllowedTools(allowedTools), permissionMode, thinking),
+            (task, sessionId, profileId, taskFile, allowedTools, permissionMode, thinking) => ExecuteAsync(
+                scopeFactory, task, sessionId, profileId, taskFile, ParseAllowedTools(allowedTools), permissionMode, thinking),
             taskArgument,
             sessionOption,
             profileOption,
+            taskFileOption,
             allowedToolsOption,
             permissionModeOption,
             thinkingOption);
@@ -50,6 +55,7 @@ public static class RunCommand
         string? task,
         string? sessionId,
         string? profileId,
+        string? taskFile,
         IReadOnlyList<string>? allowedTools,
         string? permissionMode,
         string? thinking)
@@ -62,6 +68,16 @@ public static class RunCommand
         if (!TryParseThinking(thinking, out var thinkingPreference))
             return await WriteUsageFailureAsync(
                 $"Unknown --thinking '{thinking}'. Expected default, fast, off, balance, or deep.");
+
+        if (taskFile is not null && !string.IsNullOrWhiteSpace(task))
+            return await WriteUsageFailureAsync("Provide either <task> or --task-file, not both.");
+
+        if (taskFile is not null)
+        {
+            if (!File.Exists(taskFile))
+                return await WriteUsageFailureAsync($"--task-file '{taskFile}' does not exist.");
+            task = await File.ReadAllTextAsync(taskFile);
+        }
 
         if (string.IsNullOrWhiteSpace(task))
         {
