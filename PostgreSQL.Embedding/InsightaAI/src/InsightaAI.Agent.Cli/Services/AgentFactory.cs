@@ -97,6 +97,14 @@ public sealed class AgentFactory : IAgentFactory
                 summaryService: options.SummaryService);
         }
 
+        // 会话级权限存储：AllowAlways 决策持久化到会话目录，
+        // chat resume 与 run 重启（含 IPC 审批）后免重新授权
+        SessionToolPermissionStore? toolPermissionStore = null;
+        if (!string.IsNullOrEmpty(options.SessionId))
+        {
+            toolPermissionStore = new SessionToolPermissionStore();
+        }
+
         var contextManager = CreateContextManager(
             options.Model,
             options.SummaryService,
@@ -119,6 +127,10 @@ public sealed class AgentFactory : IAgentFactory
             .ConfigureServices(services =>
             {
                 services.AddSingleton<IEnvironmentVariableReader>(environment);
+                if (toolPermissionStore != null)
+                {
+                    services.AddSingleton<IToolPermissionStore>(toolPermissionStore);
+                }
                 // 注册内置工具的容器服务（IFileSystem/IVisionService 等），供工具经 context.Services 解析
                 services.AddBuiltInToolServices();
                 if (!string.IsNullOrWhiteSpace(options.Config.VisionModel))
@@ -137,6 +149,26 @@ public sealed class AgentFactory : IAgentFactory
         if (options.EnableInteractiveToolPermission)
         {
             agent.AddHook(new ToolPermissionHook("bash", "write_file", "read_file", "edit_file", "web_fetch"));
+        }
+
+        // 会话恢复时预填持久化的授权列表；须在任何审批 hook 之前完成，
+        // 首个工具调用即可短路。Load 失败不阻断 Agent 创建（回到逐次授权）。
+        if (toolPermissionStore != null)
+        {
+            try
+            {
+                var seeded = await toolPermissionStore.LoadAlwaysAllowedToolsAsync(
+                    options.SessionId!, cancellationToken);
+                agent.SeedAlwaysAllowedTools(seeded);
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception)
+            {
+                // 读取失败视作无持久化授权，回到逐次审批
+            }
         }
 
         var metaLearningStore = new MetaLearningStore();

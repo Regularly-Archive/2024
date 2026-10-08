@@ -6,6 +6,7 @@ using InsightaAI.Agent.Mcp;
 using InsightaAI.Agent.Memory;
 using InsightaAI.Agent.Models;
 using InsightaAI.Agent.Skills;
+using InsightaAI.Agent.Security;
 using InsightaAI.Agent.Storage;
 using InsightaAI.Agent.Tools;
 using InsightaAI.Agent.Tools.BuiltIn;
@@ -36,6 +37,7 @@ public class Agent : IDisposable
     private readonly List<IAgentEventHook> _agentHooks = [];
     private readonly List<IUserPromptEventHook> _userPromptHooks = [];
     private readonly HashSet<string> _alwaysAllowedTools = [];
+    private readonly object _alwaysAllowedGate = new();
     private readonly List<ISkill> _activatedSkills = [];
     private readonly IServiceProvider _serviceProvider;
     private readonly ILogger<Agent> _logger;
@@ -165,6 +167,26 @@ public class Agent : IDisposable
         ArgumentNullException.ThrowIfNull(hook);
         _toolHooks.Add(hook);
         return this;
+    }
+
+    /// <summary>
+    /// 预填跨进程持久化的"始终允许"工具列表（会话恢复时由宿主调用）。
+    /// 只增不清空，不触发持久化——数据本身来自存储。
+    /// </summary>
+    public void SeedAlwaysAllowedTools(IEnumerable<string> toolNames)
+    {
+        ArgumentNullException.ThrowIfNull(toolNames);
+
+        lock (_alwaysAllowedGate)
+        {
+            foreach (var name in toolNames)
+            {
+                if (!string.IsNullOrWhiteSpace(name))
+                {
+                    _alwaysAllowedTools.Add(name);
+                }
+            }
+        }
     }
 
     /// <summary>
@@ -543,7 +565,15 @@ public class Agent : IDisposable
                     continue; // 检查下一个钩子
 
                 case ToolHookResult.AllowAlways:
-                    _alwaysAllowedTools.Add(toolName);
+                    bool added;
+                    lock (_alwaysAllowedGate)
+                    {
+                        added = _alwaysAllowedTools.Add(toolName);
+                    }
+                    if (added)
+                    {
+                        await PersistAlwaysAllowedToolsAsync(context);
+                    }
                     alwaysAllowed = true;
                     continue;
 
@@ -557,6 +587,37 @@ public class Agent : IDisposable
         }
 
         return ToolHookResult.Allow; // 所有钩子都允许
+    }
+
+    /// <summary>
+    /// 将"始终允许"列表持久化到会话权限存储（若已注册 IToolPermissionStore）。
+    /// 持久化是旁路 best-effort：失败只记日志，权限决策不受影响；
+    /// 持久化期间的取消同样被吞掉——权限已授予，中断权在工具执行本身。
+    /// </summary>
+    private async Task PersistAlwaysAllowedToolsAsync(ToolExecutionContext context)
+    {
+        var store = _serviceProvider.GetService<IToolPermissionStore>();
+        if (store is null || string.IsNullOrEmpty(context.SessionId))
+        {
+            return;
+        }
+
+        IReadOnlyList<string> snapshot;
+        lock (_alwaysAllowedGate)
+        {
+            snapshot = _alwaysAllowedTools.ToArray();
+        }
+
+        try
+        {
+            await store.PersistAlwaysAllowedToolsAsync(context.SessionId, snapshot, context.CancellationToken);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex,
+                "[{SessionId}] Failed to persist always-allowed tools.",
+                context.SessionId);
+        }
     }
 
     /// <summary>
