@@ -70,6 +70,8 @@ packages/desktop   31.6K 行  renderer 211 文件（components 133 / stores 30 /
 
 ## 6. 事件词汇表映射（fork 的主要智力工作）
 
+> **2026-10-08 更新**：通读 Percho 源码后，本节初版映射假设已由 `percho-kernel-swap-design.md` 替代并细化。关键修正：Pi `turn_start/turn_end` ≈ Insighta `RoundStart/RoundEnd`（每轮 LLM 调用），而非 Turn（下表该行有误）；`AgentTurnStartEvent` 已拍板增加 `Input` 字段。
+
 Pi 侧词汇表提取自 transcript reducer/mapping 实际处理的变体：
 
 | Pi 事件 | Insighta 对应 | 映射 |
@@ -80,7 +82,7 @@ Pi 侧词汇表提取自 transcript reducer/mapping 实际处理的变体：
 | toolcall_start / toolcall_delta / toolcall_end（LLM 层调用流） | AgentLlmStreamEvent → ToolCallStart/Delta/EndEvent（含 ArgumentsDelta + Partial 快照） | ✅ **直通**——两侧命名同源（StreamEvents.cs:15-17、95-119），映射成本≈0 |
 | tool_execution_start / end | AgentToolStartEvent / AgentToolEndEvent（含 ResultPreview + Artifact） | ✅ |
 | tool_execution_update | AgentToolProgressEvent（Status/Output/Heartbeat） | ✅ |
-| turn_start / turn_end | AgentTurnStart / AgentTurnEnd | ✅ |
+| turn_start / turn_end | ❌ 初版有误：Pi turn = 一轮 LLM 调用+工具执行 ≈ AgentRoundStart/RoundEnd；agent_start/agent_end 才是 Turn | 见 percho-kernel-swap-design.md §1.1 |
 | compaction_start / compaction_end | AgentContextCompactedEvent（含 strategy / pre-post tokens / messages 指标） | ✅ **直通**——事件已存在，run 协议经 agent.event 原样透出（`$type=agentContextCompacted`，序列化测试锁定）；Pi 侧 start/end 可由单事件合成 |
 | auto_retry_start / auto_retry_end | LLM Resilience OnRetry（现仅 Warning 日志） | ❌ v1 丢弃（2026-10-04 元培确认） |
 | queue_update | Percho 自有排队（backend 实现，与内核无关） | ✅ 不经内核 |
