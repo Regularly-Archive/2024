@@ -136,6 +136,31 @@ InsightaAgentHost（进程内嵌 Agent）
 
 P2.1 完成前不动 renderer；映射层以**合成 Pi SessionEvent 帧**为产物（不是新契约），renderer/reducer/LAN projector 零改动——这是"逐步替换"的关键：先把内核换掉，契约层原样，再谈契约中立化（fork 设计 §5）。
 
+## 7.1 实施进度（2026-10-09）
+
+**已落地（InsightaAI.Agent.Desktop 仓库 master）：**
+
+| 阶段 | 状态 | 交付物 |
+|---|---|---|
+| 阶段 0 IPC 协议 | ✅ `7c33e97` | `insighta run --permission-mode ipc --task-file` 宿主可控子进程；权限 stdin 应答；超时/EOF fail-closed |
+| P2.1 事件映射 | ✅ | `event-mapper.ts`（宽容解析 + Pi 帧合成）、`agent-host.ts`（spawn/resume/abort），10 单测 |
+| P2.2 会话桥 + 权限 | ✅ `19b688a` / `44f2cf2` | `bridge.ts`（run 生命周期 + 权限路由）、`aware-backend.ts`（withInsighta 垫片）、main 接线，16 单测 |
+
+**实施偏差（相对本文件原设计）：**
+
+- P2.1 原设计"进程内嵌 Agent"改为 **`insighta run` 子进程 + stdout JSONL**：复用阶段 0 IPC 协议，崩溃隔离好、无需 NuGet 嵌入；代价是每条消息一次进程启动（实测可接受，resume 靠 `--session`）。
+- P2.2 原设计 `DesktopPermissionHook`（进程内 IToolHook）随子进程方案自然消失：审批走 IPC `permission.request/response` 帧，allowAlways 由 Insighta 侧 `permissions.json` 会话级持久化（跨 run 生效）。
+- main 接入方式为 **`withInsighta` Proxy 垫片**（`insighta-` 前缀分流 + onEvent/onPermissionRequest/onPermissionResolved 三订阅合并），`registerIpc` 与 renderer 零改动；`INSIGHTA_BACKEND=1` 环境变量控制新建会话走向。
+- `initLanObserver` / watchdog 暂用真 PiBackend：Insighta 会话不进 LAN（P2.4 处理）。
+
+**实机验证（2026-10-09，Percho 桌面）：**纯文本流式 + thinking 折叠 + 工具卡（whereami 真实执行）+ 权限卡审批 → allowAlways 落盘 → 同会话 3 轮 resume（单 `messages.jsonl` 多轮、无新目录）+ 会话记忆 hook 正常；与 Pi 历史会话并存无冲突。
+
+## 7.2 下一步目标
+
+1. **P2.3 历史回放**（下一站）：`getSessionMessages` 实现（`messages.jsonl` → SessionMessage[]）；Insighta 会话可恢复（listSessions 集成或固定入口）；标题生成（当前固定 "Insighta"）。验收：重启桌面后 Insighta 会话可打开、历史完整、继续对话不丢上下文。
+2. **P2.4 LAN**：observer 接 bridge 事件流（垫片上提为公共包装或单独接线）；手机端观察 Insighta 实时流 + 远程审批（M2）。
+3. **阶段 3：移除 Pi 依赖（终局，2026-10-09 元培确认）**：Insighta 直接实现 IPC 契约面 → 收缩契约（Insighta 不支持的能力从 UI 隐藏/降级：fork/recall、slash commands、todos、extensions）→ 删 `pi-backend.ts` 与 `withInsighta` 垫片 → 清包依赖。纪律：PiBackend 自 `44f2cf2` 起冻结，禁止新增代码；所有新代码进 `insighta/` 命名空间。
+
 ## 8. 遗留决策（实施中定）
 
 - reducer 的 user 行入口改造成走 TurnStart.Input 还是合成 message_start 帧（倾向后者，renderer 零改动）
