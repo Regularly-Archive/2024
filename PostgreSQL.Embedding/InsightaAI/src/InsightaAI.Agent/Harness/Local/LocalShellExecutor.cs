@@ -68,6 +68,7 @@ public class LocalShellExecutor : IStreamingShellExecutor
             {
                 FileName = fileName,
                 Arguments = arguments,
+                RedirectStandardInput = true,
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
                 StandardOutputEncoding = encoding,
@@ -86,6 +87,10 @@ public class LocalShellExecutor : IStreamingShellExecutor
             var stdoutBuilder = new StringBuilder();
             var stderrBuilder = new StringBuilder();
             process.Start();
+            // 子进程不得继承宿主 stdin：宿主 stdin 可能是控制通道（如 IPC 权限应答管道），
+            // 长期开启且平时无数据。命令及其子进程若读取 stdin 会永久阻塞（假死）。
+            // 关闭写入端，子进程立即读到 EOF，与宿主 stdio 彻底隔离。
+            process.StandardInput.Close();
             var stdoutTask = ReadOutputAsync(process.StandardOutput, ToolOutputStream.Stdout, stdoutBuilder, onOutput, cancellationToken);
             var stderrTask = ReadOutputAsync(process.StandardError, ToolOutputStream.Stderr, stderrBuilder, onOutput, cancellationToken);
 
