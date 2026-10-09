@@ -607,6 +607,69 @@
   <data name="ChatNoHistoryForWorkDirFormat" xml:space="preserve">
     <value>No history sessions in current directory: {0}</value>
   </data>
+  <data name="ChatWorkDirMissingFormat" xml:space="preserve">
+    <value>Session work directory not found: {0}. Continuing in current directory.</value>
+  </data>
+  <data name="ProjectDescription" xml:space="preserve">
+    <value>Manage project registry (projects.json)</value>
+  </data>
+  <data name="ProjectListDescription" xml:space="preserve">
+    <value>List registered projects</value>
+  </data>
+  <data name="ProjectAddDescription" xml:space="preserve">
+    <value>Register a project directory</value>
+  </data>
+  <data name="ProjectOpenDescription" xml:space="preserve">
+    <value>Open a project directory: refresh if registered, register otherwise</value>
+  </data>
+  <data name="ProjectRenameDescription" xml:space="preserve">
+    <value>Rename a project</value>
+  </data>
+  <data name="ProjectMoveDescription" xml:space="preserve">
+    <value>Move a project to a new path (id stays unchanged)</value>
+  </data>
+  <data name="ProjectRemoveDescription" xml:space="preserve">
+    <value>Remove a project from the registry</value>
+  </data>
+  <data name="ProjectJsonOptionDescription" xml:space="preserve">
+    <value>Output as JSON</value>
+  </data>
+  <data name="ProjectNameOptionDescription" xml:space="preserve">
+    <value>Display name</value>
+  </data>
+  <data name="ProjectPathArgumentDescription" xml:space="preserve">
+    <value>Project directory path</value>
+  </data>
+  <data name="ProjectTargetArgumentDescription" xml:space="preserve">
+    <value>Project id (12-hex) or path</value>
+  </data>
+  <data name="ProjectNewPathArgumentDescription" xml:space="preserve">
+    <value>New directory path</value>
+  </data>
+  <data name="ProjectAddAlreadyExistsFormat" xml:space="preserve">
+    <value>Project already registered: {0}</value>
+  </data>
+  <data name="ProjectPathNotFoundFormat" xml:space="preserve">
+    <value>Directory does not exist: {0}</value>
+  </data>
+  <data name="ProjectNotFoundFormat" xml:space="preserve">
+    <value>Project not found: {0}</value>
+  </data>
+  <data name="ProjectAddDoneFormat" xml:space="preserve">
+    <value>Registered project {0} ({1})</value>
+  </data>
+  <data name="ProjectOpenDoneFormat" xml:space="preserve">
+    <value>Opened project {0} ({1})</value>
+  </data>
+  <data name="ProjectRenameDoneFormat" xml:space="preserve">
+    <value>Renamed project {0} to {1}</value>
+  </data>
+  <data name="ProjectMoveDoneFormat" xml:space="preserve">
+    <value>Moved project {0} to {1}</value>
+  </data>
+  <data name="ProjectRemoveDoneFormat" xml:space="preserve">
+    <value>Removed project {0}</value>
+  </data>
   <data name="ChatSessionCorruptedFormat" xml:space="preserve">
     <value>Session {0} data is corrupted</value>
   </data>

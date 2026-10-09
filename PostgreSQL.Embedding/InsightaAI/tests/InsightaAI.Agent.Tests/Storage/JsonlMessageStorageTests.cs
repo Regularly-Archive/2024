@@ -159,4 +159,37 @@ public sealed class JsonlMessageStorageTests : IDisposable
         Assert.False(state.TryGetProperty("RetentionLevel", out _));
         Assert.False(artifact.TryGetProperty("ByteSize", out _));
     }
+
+    [Fact]
+    public async Task GetLastSessionForWorkDirAsync_ShouldIgnoreTrailingSeparator()
+    {
+        var workDir = Path.Combine(_tempDir, "proj");
+        var session = await _storage.CreateSessionAsync("model", "provider");
+        session.WorkDir = workDir + Path.DirectorySeparatorChar;
+        await _storage.UpdateSessionAsync(session);
+
+        var found = await _storage.GetLastSessionForWorkDirAsync(workDir);
+
+        Assert.NotNull(found);
+        Assert.Equal(session.Id, found!.Id);
+    }
+
+    [Fact]
+    public async Task GetLastSessionForWorkDirAsync_ShouldIgnoreCase_OnWindows()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var workDir = Path.Combine(_tempDir, "Proj");
+        var session = await _storage.CreateSessionAsync("model", "provider");
+        session.WorkDir = workDir.ToLowerInvariant();
+        await _storage.UpdateSessionAsync(session);
+
+        var found = await _storage.GetLastSessionForWorkDirAsync(workDir);
+
+        Assert.NotNull(found);
+        Assert.Equal(session.Id, found!.Id);
+    }
 }

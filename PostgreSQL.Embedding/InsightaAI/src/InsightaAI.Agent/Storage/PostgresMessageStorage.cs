@@ -87,10 +87,14 @@ public class PostgresMessageStorage : IMessageStorage
 
     public async Task<SessionRecord?> GetLastSessionForWorkDirAsync(string workDir)
     {
-        return await _db.Queryable<SessionRecord>()
-            .Where(s => s.WorkDir == workDir && (s.ParentSessionId == null || s.ParentSessionId == ""))
+        // WorkDir 匹配依赖路径归一化（大小写/分隔符/尾分隔符），无法完整翻译为 SQL；
+        // 主会话量级有限，取回候选后内存比较，行为与 Jsonl 实现保持一致。
+        var candidates = await _db.Queryable<SessionRecord>()
+            .Where(s => s.ParentSessionId == null || s.ParentSessionId == "")
             .OrderByDescending(s => s.UpdatedAt)
-            .FirstAsync();
+            .ToListAsync();
+
+        return candidates.FirstOrDefault(s => PathNormalizer.Matches(s.WorkDir, workDir));
     }
 
     public async Task UpdateSessionAsync(SessionRecord session)

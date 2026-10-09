@@ -103,7 +103,7 @@ public class JsonlMessageStorage : IMessageStorage
     {
         var sessions = await ReadAllSessionsAsync();
         return sessions
-            .Where(s => s.WorkDir == workDir && string.IsNullOrWhiteSpace(s.ParentSessionId))
+            .Where(s => PathNormalizer.Matches(s.WorkDir, workDir) && string.IsNullOrWhiteSpace(s.ParentSessionId))
             .OrderByDescending(s => s.UpdatedAt)
             .FirstOrDefault();
     }

@@ -571,6 +571,7 @@ public sealed class ChatApplication : IChatApplication
                 _renderer.ShowError(CliStrings.Format("ChatSessionNotFoundFormat", sessionId));
                 return null;
             }
+            RestoreWorkDir(session.WorkDir);
             return session;
         }
 
@@ -589,12 +590,21 @@ public sealed class ChatApplication : IChatApplication
                 _renderer.ShowError(CliStrings.Format("ChatSessionCorruptedFormat", record.Id));
                 return null;
             }
+            RestoreWorkDir(session.WorkDir);
             _renderer.ShowInfo(CliStrings.Format("ChatSessionResumedFormat", session.SessionId));
             return session;
         }
 
         var workDir2 = Directory.GetCurrentDirectory();
         return await ChatSession.CreateAsync(_storage, config.PrimaryModel, providerName, workDir2);
+    }
+
+    private void RestoreWorkDir(string? workDir)
+    {
+        if (!SessionWorkDir.TryRestore(workDir))
+        {
+            _renderer.ShowWarning(CliStrings.Format("ChatWorkDirMissingFormat", workDir ?? string.Empty));
+        }
     }
 
     private static McpRegistry? CreateMcpRegistry()

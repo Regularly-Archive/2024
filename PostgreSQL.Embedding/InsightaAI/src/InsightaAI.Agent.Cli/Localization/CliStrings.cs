@@ -195,4 +195,17 @@ public static class CliStrings
     public static string CommonClearMaxTokensOption => Get(nameof(CommonClearMaxTokensOption));
     public static string CommonClearContextWindowOption => Get(nameof(CommonClearContextWindowOption));
     public static string CommonExclusiveOptionsFormat => Get(nameof(CommonExclusiveOptionsFormat));
+
+    public static string ProjectDescription => Get(nameof(ProjectDescription));
+    public static string ProjectListDescription => Get(nameof(ProjectListDescription));
+    public static string ProjectAddDescription => Get(nameof(ProjectAddDescription));
+    public static string ProjectOpenDescription => Get(nameof(ProjectOpenDescription));
+    public static string ProjectRenameDescription => Get(nameof(ProjectRenameDescription));
+    public static string ProjectMoveDescription => Get(nameof(ProjectMoveDescription));
+    public static string ProjectRemoveDescription => Get(nameof(ProjectRemoveDescription));
+    public static string ProjectJsonOptionDescription => Get(nameof(ProjectJsonOptionDescription));
+    public static string ProjectNameOptionDescription => Get(nameof(ProjectNameOptionDescription));
+    public static string ProjectPathArgumentDescription => Get(nameof(ProjectPathArgumentDescription));
+    public static string ProjectTargetArgumentDescription => Get(nameof(ProjectTargetArgumentDescription));
+    public static string ProjectNewPathArgumentDescription => Get(nameof(ProjectNewPathArgumentDescription));
 }

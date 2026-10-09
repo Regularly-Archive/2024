@@ -294,6 +294,9 @@ public sealed class RunApplication
                 throw new InvalidOperationException(
                     $"Session '{sessionId}' uses model '{existing.Model}', but run profile resolved '{model.ModelId}'.");
             }
+            // 校准进程工作目录到会话所属项目（AGENTS.md / bash 基准）；
+            // 目录缺失时保留当前 CWD，stdout 是协议流，不额外告警。
+            SessionWorkDir.TryRestore(existing.WorkDir);
             return existing;
         }
 

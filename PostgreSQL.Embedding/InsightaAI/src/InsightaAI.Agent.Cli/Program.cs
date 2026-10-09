@@ -74,6 +74,7 @@ public class Program
         rootCommand.AddCommand(SessionsCommand.Create(scopeFactory));
         rootCommand.AddCommand(new SkillsCommand().Create());
         rootCommand.AddCommand(new McpCommand().Create());
+        rootCommand.AddCommand(new ProjectCommand().Create());
         rootCommand.AddCommand(host.Services.GetRequiredService<SubagentsCommand>().Create());
 
         // 如果第一个参数是选项（以 - 开头），自动补上 chat 子命令
