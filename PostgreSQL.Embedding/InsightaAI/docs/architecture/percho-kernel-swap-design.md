@@ -161,12 +161,12 @@ P2.1 完成前不动 renderer；映射层以**合成 Pi SessionEvent 帧**为产
 1. **P2.3 历史回放**（下一站）：`getSessionMessages` 实现（`messages.jsonl` → SessionMessage[]）；Insighta 会话可恢复（listSessions 集成或固定入口）；标题生成（当前固定 "Insighta"）。验收：重启桌面后 Insighta 会话可打开、历史完整、继续对话不丢上下文。
    - **同期做 TODO #25 中断恢复一致性**：桌面关窗口 = 强杀 run 子进程，悬空 tool_call 概率远高于 CLI；P2.3 验收恰恰依赖 resume 成功，不先修必踩坑。方案已有定论：`GetLlmHistoryAsync()` 投影层注入合成 tool 结果。
    - **同期做 bash 超时兜底**：默认 120s、`Kill(true)` + 保留已收输出。CLI 有人盯可杀进程，桌面端挂死无兜底不可接受。
-2. **P2.4 LAN**：observer 接 bridge 事件流（垫片上提为公共包装或单独接线）；手机端观察 Insighta 实时流 + 远程审批（M2）。
+2. **P2.4 LAN**：observer 接 bridge 事件流（垫片上提为公共包装或单独接线）；手机端观察 Insighta 实时流 + 远程审批（M2）。**远程设置页红线**：P2.5 起 settings IPC 承载明文敏感配置，LAN 会话不得直读——LAN 投影层禁止 settings 通道或对 apiKey / MCP env / headers 做字段过滤；CLI 输出层不承担此职责（本机信任域原样输出）。
 3. **P2.5 设置域切换**（2026-10-09 新增，元培确认）：桌面设置页从 Pi 域配置切到 Insighta 配置，**CLI 命令面作为契约**，桌面不直读 `~/.insighta/` 配置文件——配置分层合并（默认值 < 配置文件 < 环境变量 < 部署覆盖）后的有效视图只在 C# 侧，桌面复刻合并语义必然漂移。
    - **现状缝隙**：`agent-host.ts` spawn 不传 model/provider，桌面设置页写的是 Pi 域配置，对 Insighta 会话完全不生效（用户选了模型、会话仍用 CLI 默认模型）。
    - **四域分工（零新配置文件、零目录结构变更）**：
-     - `config` → 模型/供应商/Auth 持久配置。补 `config get --json`（**apiKey 必须掩码**：hasKey + 尾 4 位，明文不出 CLI，LAN 远程看设置页场景不可妥协）、`config set`、`models list --json`（模型选择器清单：已配置模型 key + 默认标记 + 思考能力摘要）。
-     - `mcp` / `skills` → 各自独立命令域，不与 config 混合。项目级 + 全局两级已有语义，补 `--json` 输出（每条带 `scope` 字段，UI 需区分条目来源层级）与作用域参数。
+     - `config` → 模型/供应商/Auth 持久配置。补 `config get --json`、`config set`、`models list --json`（模型选择器清单：已配置模型 key + 默认标记 + 思考能力摘要）。敏感值（apiKey、MCP env/headers）**原样输出**：配置文件本身明文落盘，CLI 掩码不构成真实保密边界，反而破坏 UI 编辑回显；本机同一信任域，可见性由桌面 UI（眼睛输入框）控制，敏感性标注是桌面的字段元数据。
+     - `mcp` / `skills` → 各自独立命令域，不与 config 混合。项目级 + 全局两级已有语义，补 `--json` 输出（按 scope 分组：各组带 `path` 与条目数组，UI 分区直接映射）与作用域参数。仅 `list` 加 `--json`；变更类子命令（add/install/remove/uninstall）以 exit code + stderr 作为结果信号，无需 JSON。
      - `run` → `--model <key>`（新增，值为 config 已配置的模型 key，桌面选择器闭环最短）+ `--thinking`（已有）。会话中切换模型/推理强度走请求通道；会话级模型偏好是桌面 UI state，Insighta 不为它发明持久化。
    - 纯宿主设置（channelWatch、UI 插件、LAN、主题）留桌面侧，不入 Insighta 配置。
    - 子进程红利：每条消息一次 spawn = 配置改动下条消息即生效，无需热重载/通知机制。
