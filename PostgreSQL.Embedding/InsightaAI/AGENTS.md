@@ -325,6 +325,14 @@ Percho fork 桌面工作台（`docs/architecture/percho-fork-design.md`，分支
 - 语义边界：粒度 = 工具名级（bash allowAlways = 该会话内所有 bash 免审，`SecurityPolicyHook` deny 仍每次评估、不可绕过）；作用域 = 会话级，宿主复用 sessionId 才能继承授权；`--session` 只 resume 不创建——宿主首跑从 `run.started` 取 sessionId，续跑带上传入。参数级授权（"只放行 `dotnet build`"）明确排除在本次外。
 - 实弹验证：run1 allowAlways → permissions.json 落盘；run2 resume 发出 0 次 `permission.request` 且 bash 正常执行（`tools/verify-permission-persist.ps1`）。测试 420 全过（新增 8）。
 
+### CLI 配置命令面：非交互 config 子命令（43ab0f5，2026-10-09）
+
+- `config get [--json] [key]` 与 `config set <key> <value>`：标量偏好键白名单（language / primary_model / secondary_model / vision_model / custom_instructions / max_tool_rounds / enable_builtin_tools / parallel_tool_execution）；`envs` / `security` / `models` 拒绝 CLI 写入并提示手工编辑——配置分层合并（默认值 < 配置文件 < 环境变量 < 部署覆盖）后的有效视图只在 C# 侧，桌面复刻合并语义必然漂移。
+- `config provider|model list/get/add/set/remove`：非交互管理供应商与模型；`--json` 仅 list/get。add 拒绝已存在（set 做部分更新）；`model remove` 守护 primary/secondary/vision_model 引用；`provider remove` 守护 `{name}/` 前缀模型引用；`--adapter` 校验 KnownAdapters；model key 必须含 `/`；`--api-key` / `--api-key-env` 互斥。错误统一 stderr + exit 1。
+- JSON 投影契约（`ConfigReadWriteTests` 锁定 camelCase 字段名）：provider 的 `apiKey` 明文输出、空串归一化 null。决策（元培拍板）：配置文件本身明文落盘，CLI 掩码不构成真实保密边界，反而破坏桌面 UI 编辑回显——掩码职责归桌面 UI（眼睛输入框），LAN 远程场景由 LAN 投影层做字段过滤；终端人类可读输出保留 `***尾4`。`mcp` / `skills` 的 `--json` 仅挂在 list（scope 分组 sections 投影），变更类子命令以 exit code + stderr 为信号。
+- 存储拆分：`CliConfig` 保存拆写 `config.json`（偏好 + AuthConfig）与 `models.json`（ModelEntry），首次保存自动迁移旧单文件（`MigrateModelsIfNeeded`），实机验证 13 模型 key 一致。
+- **beta4 陷阱**：`SetHandler(handler, symbol)` 只做参数绑定、不注册 symbol——option/argument 必须显式 `AddOption`/`AddArgument`（`ConfigReadWrite.Bind` helper）；漏掉时帮助里无此参数且静默失效。后续所有新子命令都会踩。
+
 ## 当前问题与改进方向
 
 ### 当前待办
