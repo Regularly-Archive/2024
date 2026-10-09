@@ -189,6 +189,9 @@
   <data name="ScopeOptionDescription" xml:space="preserve">
     <value>Scope: global or project</value>
   </data>
+  <data name="CommonJsonOptionDescription" xml:space="preserve">
+    <value>Output as JSON</value>
+  </data>
   <data name="ScopeOptionDescriptionWithDefault" xml:space="preserve">
     <value>Scope: global or project (default: global)</value>
   </data>

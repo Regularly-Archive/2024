@@ -1,4 +1,6 @@
-using System.CommandLine;
+﻿using System.CommandLine;
+using System.Text.Encodings.Web;
+using System.Text.Json;
 using InsightaAI.Agent.Cli.Localization;
 using InsightaAI.Agent.Cli.Models;
 using InsightaAI.Agent.Skills;
@@ -22,8 +24,10 @@ public class SkillsCommand
         // list 子命令
         var listCommand = new Command("list", CliStrings.SkillsListDescription);
         var scopeOption = new Option<string?>("--scope", CliStrings.ScopeOptionDescription);
+        var listJsonOption = new Option<bool>("--json", CliStrings.CommonJsonOptionDescription);
         listCommand.AddOption(scopeOption);
-        listCommand.SetHandler((scope) => ListSkillsAsync(scope), scopeOption);
+        listCommand.AddOption(listJsonOption);
+        listCommand.SetHandler((scope, json) => ListSkillsAsync(scope, json), scopeOption, listJsonOption);
 
         // install 子命令
         var installCommand = new Command("install", CliStrings.SkillsInstallDescription);
@@ -51,10 +55,16 @@ public class SkillsCommand
     /// <summary>
     /// 列出所有可用的 Skills
     /// </summary>
-    private async Task ListSkillsAsync(string? scope)
+    private async Task ListSkillsAsync(string? scope, bool json = false)
     {
         var showGlobal = scope == null || scope == "global";
         var showProject = scope == null || scope == "project";
+
+        if (json)
+        {
+            await ListSkillsJsonAsync(showGlobal, showProject);
+            return;
+        }
 
         if (showGlobal)
         {
@@ -262,4 +272,60 @@ public class SkillsCommand
             CopyDirectory(dir, targetSubDir);
         }
     }
+
+    /// <summary>
+    /// 以 JSON 输出 list 结果（scope sections 数组，供机器消费）
+    /// </summary>
+    private static async Task ListSkillsJsonAsync(bool showGlobal, bool showProject)
+    {
+        var sections = new List<SkillScopeJson>();
+
+        if (showGlobal) sections.Add(await BuildSkillScopeJsonAsync("global", CliConfig.GlobalSkillsDir));
+        if (showProject) sections.Add(await BuildSkillScopeJsonAsync("project", CliConfig.ProjectSkillsDir));
+
+        Console.Out.WriteLine(
+            JsonSerializer.Serialize(sections, new JsonSerializerOptions
+            {
+                PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+                WriteIndented = true,
+                Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+            }));
+    }
+
+    /// <summary>
+    /// 收集单个 scope 目录下的 Skill 投影；目录不存在时返回空列表
+    /// </summary>
+    public static async Task<SkillScopeJson> BuildSkillScopeJsonAsync(string scope, string skillsDir)
+    {
+        var skills = new List<SkillJsonItem>();
+
+        if (Directory.Exists(skillsDir))
+        {
+            var provider = new LocalSkillProvider(skillsDir);
+            await foreach (var skill in provider.ListSkillsAsync())
+            {
+                skills.Add(ToSkillJsonItem(skill));
+            }
+        }
+
+        return new SkillScopeJson(scope, skillsDir, skills);
+    }
+
+    /// <summary>
+    /// SkillMetadata 到 JSON 投影的映射
+    /// </summary>
+    public static SkillJsonItem ToSkillJsonItem(SkillMetadata skill) => new(
+        skill.Name,
+        skill.Description,
+        skill.AllowedTools);
 }
+
+/// <summary>
+/// skills list --json 的单个 scope section
+/// </summary>
+public sealed record SkillScopeJson(string Scope, string Path, IReadOnlyList<SkillJsonItem> Skills);
+
+/// <summary>
+/// skills list --json 的单条输出契约
+/// </summary>
+public sealed record SkillJsonItem(string Name, string Description, string? AllowedTools);

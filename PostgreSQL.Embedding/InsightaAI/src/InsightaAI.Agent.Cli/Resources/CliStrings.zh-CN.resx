@@ -189,6 +189,9 @@
   <data name="ScopeOptionDescription" xml:space="preserve">
     <value>指定范围：global 或 project</value>
   </data>
+  <data name="CommonJsonOptionDescription" xml:space="preserve">
+    <value>以 JSON 格式输出</value>
+  </data>
   <data name="ScopeOptionDescriptionWithDefault" xml:space="preserve">
     <value>指定范围：global 或 project（默认 global）</value>
   </data>

@@ -1,4 +1,6 @@
-using System.CommandLine;
+﻿using System.CommandLine;
+using System.Text.Encodings.Web;
+using System.Text.Json;
 using InsightaAI.Agent.Cli.Localization;
 using InsightaAI.Agent.Cli.Models;
 using InsightaAI.Agent.Mcp;
@@ -32,8 +34,10 @@ public class McpCommand
         // list 子命令
         var listCommand = new Command("list", CliStrings.McpListDescription);
         var listScopeOption = new Option<string?>("--scope", CliStrings.ScopeOptionDescription);
+        var listJsonOption = new Option<bool>("--json", CliStrings.CommonJsonOptionDescription);
         listCommand.AddOption(listScopeOption);
-        listCommand.SetHandler((scope) => ListAsync(scope), listScopeOption);
+        listCommand.AddOption(listJsonOption);
+        listCommand.SetHandler((scope, json) => ListAsync(scope, json), listScopeOption, listJsonOption);
 
         // add 子命令
         var addCommand = new Command("add", CliStrings.McpAddDescription);
@@ -94,9 +98,15 @@ public class McpCommand
     /// <summary>
     /// 列出所有 MCP 服务器
     /// </summary>
-    private async Task ListAsync(string? scope)
+    private async Task ListAsync(string? scope, bool json = false)
     {
         var providers = GetProviders(scope);
+
+        if (json)
+        {
+            await WriteJsonAsync(providers);
+            return;
+        }
 
         foreach (var (scopeName, provider) in providers)
         {
@@ -246,4 +256,60 @@ public class McpCommand
 
         return Path.GetDirectoryName(configPath) ?? configPath;
     }
+
+    /// <summary>
+    /// 以 JSON 输出 list 结果（scope sections 数组，供机器消费；本机信任域内敏感值原样输出）
+    /// </summary>
+    private static async Task WriteJsonAsync(List<(string Scope, JsonMcpServerProvider Provider)> providers)
+    {
+        var sections = new List<McpScopeJson>();
+
+        foreach (var (scopeName, provider) in providers)
+        {
+            var servers = await provider.GetServersAsync();
+            sections.Add(new McpScopeJson(
+                scopeName.ToLowerInvariant(),
+                GetScopeDirectory(scopeName),
+                servers.Select(ToServerJsonItem).ToList()));
+        }
+
+        Console.Out.WriteLine(
+            JsonSerializer.Serialize(sections, new JsonSerializerOptions
+            {
+                PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+                WriteIndented = true,
+                Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+            }));
+    }
+
+    /// <summary>
+    /// McpServerConfig 到 JSON 投影的映射（Env/Headers 原样：可见性由桌面 UI 控制）
+    /// </summary>
+    public static McpServerJsonItem ToServerJsonItem(McpServerConfig server) => new(
+        server.Name,
+        server.Description,
+        server.Transport,
+        server.Command,
+        server.Args,
+        server.Env,
+        server.Endpoint,
+        server.Headers);
 }
+
+/// <summary>
+/// mcp list --json 的单个 scope section
+/// </summary>
+public sealed record McpScopeJson(string Scope, string Path, IReadOnlyList<McpServerJsonItem> Servers);
+
+/// <summary>
+/// mcp list --json 的单条输出契约
+/// </summary>
+public sealed record McpServerJsonItem(
+    string Name,
+    string? Description,
+    string Transport,
+    string? Command,
+    string[]? Args,
+    IReadOnlyDictionary<string, string>? Env,
+    string? Endpoint,
+    IReadOnlyDictionary<string, string>? Headers);

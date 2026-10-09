@@ -41,6 +41,7 @@ public static class CliStrings
     public static string CommonBack => Get(nameof(CommonBack));
     public static string CommonNone => Get(nameof(CommonNone));
     public static string CommonDefault => Get(nameof(CommonDefault));
+    public static string CommonJsonOptionDescription => Get(nameof(CommonJsonOptionDescription));
     public static string ScopeGlobal => Get(nameof(ScopeGlobal));
     public static string ScopeProject => Get(nameof(ScopeProject));
     public static string ScopeOptionDescription => Get(nameof(ScopeOptionDescription));
