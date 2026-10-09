@@ -366,9 +366,6 @@
   <data name="ConfigProviderNamePrompt" xml:space="preserve">
     <value>供应商名称（如 deepseek、kimi、openai）：</value>
   </data>
-  <data name="ConfigProviderExistsFormat" xml:space="preserve">
-    <value>供应商“{0}”已存在，将覆盖现有配置</value>
-  </data>
   <data name="ConfigSelectAdapter" xml:space="preserve">
     <value>选择适配器：</value>
   </data>
@@ -433,7 +430,7 @@
     <value>模型引用（格式：provider/model_key，如 deepseek/deepseek-chat）：</value>
   </data>
   <data name="ConfigModelExistsFormat" xml:space="preserve">
-    <value>模型“{0}”已存在，将覆盖现有配置</value>
+    <value>模型“{0}”已存在</value>
   </data>
   <data name="ConfigModelIdPrompt" xml:space="preserve">
     <value>Model ID（发送给 API 的 model 参数，如 deepseek-chat）：</value>
@@ -686,4 +683,49 @@
   <data name="SubagentsModelNotConfiguredFormat" xml:space="preserve"><value>模型“{0}”未配置。</value></data>
   <data name="SubagentsUnsupportedDefinition" xml:space="preserve"><value>不支持的定义类型</value></data>
   <data name="SubagentsInvalidToolNames" xml:space="preserve"><value>工具名称不能为空</value></data>
+  <data name="ConfigGetDescription" xml:space="preserve"><value>读取配置偏好值</value></data>
+  <data name="ConfigGetKeyArgumentDescription" xml:space="preserve"><value>偏好键名（省略则列出全部）</value></data>
+  <data name="ConfigSetDescription" xml:space="preserve"><value>设置配置偏好值</value></data>
+  <data name="ConfigSetKeyArgumentDescription" xml:space="preserve"><value>偏好键名</value></data>
+  <data name="ConfigSetValueArgumentDescription" xml:space="preserve"><value>新值</value></data>
+  <data name="ConfigUnknownKeyFormat" xml:space="preserve"><value>未知的键“{0}”。可用键：language、primary_model、secondary_model、vision_model、custom_instructions、max_tool_rounds、enable_builtin_tools、parallel_tool_execution、envs、security</value></data>
+  <data name="ConfigUnsupportedSetKeyFormat" xml:space="preserve"><value>键“{0}”不支持通过 CLI 设置，请手工编辑 {1}</value></data>
+  <data name="ConfigValueSetFormat" xml:space="preserve"><value>已设置 {0} = {1}</value></data>
+  <data name="ConfigValueRequiredFormat" xml:space="preserve"><value>{0} 的值不能为空</value></data>
+  <data name="ConfigInvalidLanguageFormat" xml:space="preserve"><value>无效的语言“{0}”，可用值：auto、en、zh</value></data>
+  <data name="ConfigInvalidIntFormat" xml:space="preserve"><value>无效的正整数“{0}”</value></data>
+  <data name="ConfigInvalidBoolFormat" xml:space="preserve"><value>无效的布尔值“{0}”，请使用 true 或 false</value></data>
+  <data name="ConfigProviderListDescription" xml:space="preserve"><value>列出供应商</value></data>
+  <data name="ConfigProviderGetDescription" xml:space="preserve"><value>查看单个供应商</value></data>
+  <data name="ConfigProviderAddDescription" xml:space="preserve"><value>添加供应商</value></data>
+  <data name="ConfigProviderSetDescription" xml:space="preserve"><value>更新供应商</value></data>
+  <data name="ConfigProviderRemoveDescription" xml:space="preserve"><value>删除供应商</value></data>
+  <data name="ConfigProviderNotFoundFormat" xml:space="preserve"><value>供应商“{0}”未配置</value></data>
+  <data name="ConfigProviderExistsFormat" xml:space="preserve"><value>供应商“{0}”已存在</value></data>
+  <data name="ConfigProviderInUseFormat" xml:space="preserve"><value>供应商“{0}”仍被以下模型引用：{1}，请先删除这些模型</value></data>
+  <data name="ConfigAdapterInvalidFormat" xml:space="preserve"><value>未知的 adapter“{0}”，可用值：{1}</value></data>
+  <data name="ConfigModelListDescription" xml:space="preserve"><value>列出模型</value></data>
+  <data name="ConfigModelGetDescription" xml:space="preserve"><value>查看单个模型</value></data>
+  <data name="ConfigModelAddDescription" xml:space="preserve"><value>添加模型</value></data>
+  <data name="ConfigModelSetDescription" xml:space="preserve"><value>更新模型</value></data>
+  <data name="ConfigModelRemoveDescription" xml:space="preserve"><value>删除模型</value></data>
+  <data name="ConfigModelKeyNotFoundFormat" xml:space="preserve"><value>模型“{0}”未配置</value></data>
+  <data name="ConfigModelKeyExistsFormat" xml:space="preserve"><value>模型“{0}”已存在</value></data>
+  <data name="ConfigModelKeyInvalidFormat" xml:space="preserve"><value>模型键名必须形如 “provider/model”</value></data>
+  <data name="ConfigModelReferencedFormat" xml:space="preserve"><value>模型“{0}”仍被 {1} 引用，请先执行 config set {1} &lt;key&gt; 修改</value></data>
+  <data name="ConfigApiKeyRequired" xml:space="preserve"><value>非交互模式下必须提供 --api-key 或 --api-key-env</value></data>
+  <data name="ConfigApiKeyEnvMissingFormat" xml:space="preserve"><value>环境变量“{0}”未设置</value></data>
+  <data name="CommonProviderNameArgumentDescription" xml:space="preserve"><value>供应商名称</value></data>
+  <data name="CommonModelKeyArgumentDescription" xml:space="preserve"><value>模型键名（provider/model）</value></data>
+  <data name="CommonAdapterOptionDescription" xml:space="preserve"><value>适配器：openai、openai-response、anthropic、gemini</value></data>
+  <data name="CommonBaseUrlOptionDescription" xml:space="preserve"><value>API 基础地址</value></data>
+  <data name="CommonApiKeyOptionDescription" xml:space="preserve"><value>API 密钥（脚本中建议使用 --api-key-env）</value></data>
+  <data name="CommonApiKeyEnvOptionDescription" xml:space="preserve"><value>存放 API 密钥的环境变量名</value></data>
+  <data name="CommonModelIdOptionDescription" xml:space="preserve"><value>发送给 API 的模型 ID</value></data>
+  <data name="CommonMaxTokensOptionDescription" xml:space="preserve"><value>最大输出 token 数</value></data>
+  <data name="CommonContextWindowOptionDescription" xml:space="preserve"><value>上下文窗口大小</value></data>
+  <data name="CommonClearBaseUrlOption" xml:space="preserve"><value>清除 base URL</value></data>
+  <data name="CommonClearMaxTokensOption" xml:space="preserve"><value>清除 max tokens</value></data>
+  <data name="CommonClearContextWindowOption" xml:space="preserve"><value>清除 context window</value></data>
+  <data name="CommonExclusiveOptionsFormat" xml:space="preserve"><value>选项 {0} 与 {1} 不能同时使用</value></data>
 </root>

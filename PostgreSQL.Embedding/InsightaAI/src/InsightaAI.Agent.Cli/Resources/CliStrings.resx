@@ -366,9 +366,6 @@
   <data name="ConfigProviderNamePrompt" xml:space="preserve">
     <value>Provider name (for example: deepseek, kimi, openai):</value>
   </data>
-  <data name="ConfigProviderExistsFormat" xml:space="preserve">
-    <value>Provider '{0}' already exists and will be overwritten</value>
-  </data>
   <data name="ConfigSelectAdapter" xml:space="preserve">
     <value>Select an adapter:</value>
   </data>
@@ -433,7 +430,7 @@
     <value>Model reference (provider/model_key, for example: deepseek/deepseek-chat):</value>
   </data>
   <data name="ConfigModelExistsFormat" xml:space="preserve">
-    <value>Model '{0}' already exists and will be overwritten</value>
+    <value>Model '{0}' already exists. Use 'config model set' to update it.</value>
   </data>
   <data name="ConfigModelIdPrompt" xml:space="preserve">
     <value>Model ID (the model parameter sent to the API, for example: deepseek-chat):</value>
@@ -686,4 +683,49 @@
   <data name="SubagentsModelNotConfiguredFormat" xml:space="preserve"><value>Model '{0}' is not configured.</value></data>
   <data name="SubagentsUnsupportedDefinition" xml:space="preserve"><value>unsupported definition type</value></data>
   <data name="SubagentsInvalidToolNames" xml:space="preserve"><value>tool names cannot be empty</value></data>
+  <data name="ConfigGetDescription" xml:space="preserve"><value>Get config preference values</value></data>
+  <data name="ConfigGetKeyArgumentDescription" xml:space="preserve"><value>Preference key (omit to list all)</value></data>
+  <data name="ConfigSetDescription" xml:space="preserve"><value>Set a config preference value</value></data>
+  <data name="ConfigSetKeyArgumentDescription" xml:space="preserve"><value>Preference key</value></data>
+  <data name="ConfigSetValueArgumentDescription" xml:space="preserve"><value>New value</value></data>
+  <data name="ConfigUnknownKeyFormat" xml:space="preserve"><value>Unknown key '{0}'. Valid keys: language, primary_model, secondary_model, vision_model, custom_instructions, max_tool_rounds, enable_builtin_tools, parallel_tool_execution, envs, security</value></data>
+  <data name="ConfigUnsupportedSetKeyFormat" xml:space="preserve"><value>Key '{0}' cannot be set via CLI. Edit {1} manually.</value></data>
+  <data name="ConfigValueSetFormat" xml:space="preserve"><value>Set {0} = {1}</value></data>
+  <data name="ConfigValueRequiredFormat" xml:space="preserve"><value>Value for '{0}' cannot be empty</value></data>
+  <data name="ConfigInvalidLanguageFormat" xml:space="preserve"><value>Invalid language '{0}'. Valid: auto, en, zh</value></data>
+  <data name="ConfigInvalidIntFormat" xml:space="preserve"><value>Invalid positive integer '{0}'</value></data>
+  <data name="ConfigInvalidBoolFormat" xml:space="preserve"><value>Invalid boolean '{0}'. Use true or false.</value></data>
+  <data name="ConfigProviderListDescription" xml:space="preserve"><value>List providers</value></data>
+  <data name="ConfigProviderGetDescription" xml:space="preserve"><value>Show one provider</value></data>
+  <data name="ConfigProviderAddDescription" xml:space="preserve"><value>Add a provider</value></data>
+  <data name="ConfigProviderSetDescription" xml:space="preserve"><value>Update a provider</value></data>
+  <data name="ConfigProviderRemoveDescription" xml:space="preserve"><value>Remove a provider</value></data>
+  <data name="ConfigProviderNotFoundFormat" xml:space="preserve"><value>Provider '{0}' is not configured</value></data>
+  <data name="ConfigProviderExistsFormat" xml:space="preserve"><value>Provider '{0}' already exists</value></data>
+  <data name="ConfigProviderInUseFormat" xml:space="preserve"><value>Provider '{0}' is still referenced by models: {1}. Remove them first.</value></data>
+  <data name="ConfigAdapterInvalidFormat" xml:space="preserve"><value>Unknown adapter '{0}'. Valid: {1}</value></data>
+  <data name="ConfigModelListDescription" xml:space="preserve"><value>List models</value></data>
+  <data name="ConfigModelGetDescription" xml:space="preserve"><value>Show one model</value></data>
+  <data name="ConfigModelAddDescription" xml:space="preserve"><value>Add a model</value></data>
+  <data name="ConfigModelSetDescription" xml:space="preserve"><value>Update a model</value></data>
+  <data name="ConfigModelRemoveDescription" xml:space="preserve"><value>Remove a model</value></data>
+  <data name="ConfigModelKeyNotFoundFormat" xml:space="preserve"><value>Model '{0}' is not configured</value></data>
+  <data name="ConfigModelKeyExistsFormat" xml:space="preserve"><value>Model '{0}' already exists</value></data>
+  <data name="ConfigModelKeyInvalidFormat" xml:space="preserve"><value>Model key must look like 'provider/model'</value></data>
+  <data name="ConfigModelReferencedFormat" xml:space="preserve"><value>Model '{0}' is still referenced by {1}. Change it first (config set {1} &lt;key&gt;).</value></data>
+  <data name="ConfigApiKeyRequired" xml:space="preserve"><value>--api-key or --api-key-env is required in non-interactive mode</value></data>
+  <data name="ConfigApiKeyEnvMissingFormat" xml:space="preserve"><value>Environment variable '{0}' is not set</value></data>
+  <data name="CommonProviderNameArgumentDescription" xml:space="preserve"><value>Provider name</value></data>
+  <data name="CommonModelKeyArgumentDescription" xml:space="preserve"><value>Model key (provider/model)</value></data>
+  <data name="CommonAdapterOptionDescription" xml:space="preserve"><value>Adapter: openai, openai-response, anthropic, gemini</value></data>
+  <data name="CommonBaseUrlOptionDescription" xml:space="preserve"><value>API base URL</value></data>
+  <data name="CommonApiKeyOptionDescription" xml:space="preserve"><value>API key (scripts should prefer --api-key-env)</value></data>
+  <data name="CommonApiKeyEnvOptionDescription" xml:space="preserve"><value>Environment variable name holding the API key</value></data>
+  <data name="CommonModelIdOptionDescription" xml:space="preserve"><value>Model ID sent to the API</value></data>
+  <data name="CommonMaxTokensOptionDescription" xml:space="preserve"><value>Max output tokens</value></data>
+  <data name="CommonContextWindowOptionDescription" xml:space="preserve"><value>Context window size</value></data>
+  <data name="CommonClearBaseUrlOption" xml:space="preserve"><value>Clear the base URL</value></data>
+  <data name="CommonClearMaxTokensOption" xml:space="preserve"><value>Clear max tokens</value></data>
+  <data name="CommonClearContextWindowOption" xml:space="preserve"><value>Clear context window</value></data>
+  <data name="CommonExclusiveOptionsFormat" xml:space="preserve"><value>Options {0} and {1} are mutually exclusive</value></data>
 </root>

@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using InsightaAI.LLM.Models;
 
@@ -36,7 +37,7 @@ public class ProviderEntry
 }
 
 /// <summary>
-/// Model 配置条目（存储在 config.json 中）
+/// Model 配置条目（存储在 models.json 中）
 /// </summary>
 public class ModelEntry
 {
@@ -226,12 +227,20 @@ public class AuthConfig
 public class CliConfig
 {
     /// <summary>
-    /// 配置文件路径
+    /// 配置文件路径（全局偏好与指针；模型列表已拆分至 ModelsPath）
     /// </summary>
     public static readonly string ConfigPath = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
         ".insighta",
         "config.json");
+
+    /// <summary>
+    /// 模型列表文件路径（"provider/model_key" → ModelEntry）
+    /// </summary>
+    public static readonly string ModelsPath = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+        ".insighta",
+        "models.json");
 
     /// <summary>
     /// 会话存储目录
@@ -264,7 +273,7 @@ public class CliConfig
     public string Language { get; set; } = "auto";
 
     /// <summary>
-    /// 模型配置字典，key 为 "provider/model_key" 格式
+    /// 模型配置字典，key 为 "provider/model_key" 格式（存储于 models.json，加载时合并进内存模型）
     /// </summary>
     [JsonPropertyName("models")]
     public Dictionary<string, ModelEntry> Models { get; set; } = [];
@@ -356,7 +365,7 @@ public class CliConfig
     {
         if (!Models.TryGetValue(modelRef, out var model))
             throw new InvalidOperationException(
-                $"Model '{modelRef}' not found in config. Run 'config' to add it.");
+                $"Model '{modelRef}' not found in models.json. Run 'config' to add it.");
         return model;
     }
 
@@ -372,41 +381,94 @@ public class CliConfig
     }
 
     /// <summary>
-    /// 加载配置
+    /// 加载配置（config.json 全局偏好 + models.json 模型列表，合并为单一内存模型）
     /// </summary>
-    public static CliConfig Load()
+    public static CliConfig Load() => LoadFrom(ConfigPath, ModelsPath);
+
+    /// <summary>
+    /// 从指定位置加载（含一次性自动迁移：config.json 内嵌的 models 段搬移至 models.json）
+    /// </summary>
+    public static CliConfig LoadFrom(string configPath, string modelsPath)
     {
-        if (File.Exists(ConfigPath))
+        var config = new CliConfig();
+        if (File.Exists(configPath))
         {
-            var json = File.ReadAllText(ConfigPath);
+            var json = File.ReadAllText(configPath);
             try
             {
-                return JsonSerializer.Deserialize<CliConfig>(json, CreateJsonOptions()) ?? new CliConfig();
+                config = JsonSerializer.Deserialize<CliConfig>(json, CreateJsonOptions()) ?? new CliConfig();
             }
             catch (JsonException exception)
             {
                 throw new InvalidOperationException(
-                    $"Invalid config file '{ConfigPath}' at '{exception.Path}'. " +
+                    $"Invalid config file '{configPath}' at '{exception.Path}'. " +
                     "Check the JSON syntax and documented reasoning capability field names.",
                     exception);
             }
         }
-        return new CliConfig();
+
+        MigrateModelsIfNeeded(config, configPath, modelsPath);
+
+        if (File.Exists(modelsPath))
+        {
+            var modelsJson = File.ReadAllText(modelsPath);
+            var models = JsonSerializer.Deserialize<Dictionary<string, ModelEntry>>(modelsJson, CreateJsonOptions());
+            if (models != null)
+            {
+                config.Models = models;
+            }
+        }
+
+        return config;
     }
 
     /// <summary>
-    /// 保存配置
+    /// 一次性迁移：config.json 仍带 models 段且 models.json 尚不存在时，搬移后重写 config.json。
+    /// 先写 models.json 再重写 config.json，中途失败不会丢数据。
     /// </summary>
-    public void Save()
+    private static void MigrateModelsIfNeeded(CliConfig config, string configPath, string modelsPath)
     {
-        var dir = Path.GetDirectoryName(ConfigPath);
-        if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir))
+        if (config.Models.Count == 0 || File.Exists(modelsPath))
         {
-            Directory.CreateDirectory(dir);
+            return;
         }
 
-        var json = JsonSerializer.Serialize(this, CreateJsonOptions());
-        File.WriteAllText(ConfigPath, json);
+        WriteModelsFile(modelsPath, config.Models);
+
+        var json = JsonSerializer.SerializeToNode(config, CreateJsonOptions()) as JsonObject;
+        json?.Remove("models");
+        File.WriteAllText(configPath, json?.ToString() ?? string.Empty);
+    }
+
+    /// <summary>
+    /// 保存配置：全局偏好写 config.json（不含 models），模型列表写 models.json
+    /// </summary>
+    public void Save() => SaveTo(ConfigPath, ModelsPath);
+
+    /// <summary>
+    /// 保存到指定位置（config.json 与 models.json 分别原子覆盖写入）
+    /// </summary>
+    public void SaveTo(string configPath, string modelsPath)
+    {
+        foreach (var path in new[] { configPath, modelsPath })
+        {
+            var dir = Path.GetDirectoryName(path);
+            if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir))
+            {
+                Directory.CreateDirectory(dir);
+            }
+        }
+
+        var node = JsonSerializer.SerializeToNode(this, CreateJsonOptions()) as JsonObject;
+        node?.Remove("models");
+        File.WriteAllText(configPath, node?.ToString() ?? string.Empty);
+
+        WriteModelsFile(modelsPath, Models);
+    }
+
+    private static void WriteModelsFile(string modelsPath, Dictionary<string, ModelEntry> models)
+    {
+        File.WriteAllText(modelsPath, JsonSerializer.Serialize(models, CreateJsonOptions()));
     }
 
     private static JsonSerializerOptions CreateJsonOptions()

@@ -19,13 +19,23 @@ public class ConfigCommand
 
         var providerCommand = new Command("provider", CliStrings.ConfigProviderDescription);
         providerCommand.SetHandler(() => HandleProviderManagerAsync());
+        foreach (var sub in ConfigReadWrite.CreateProviderSubcommands())
+        {
+            providerCommand.AddCommand(sub);
+        }
 
         var modelCommand = new Command("model", CliStrings.ConfigModelDescription);
         modelCommand.SetHandler(() => HandleModelManagerAsync());
+        foreach (var sub in ConfigReadWrite.CreateModelSubcommands())
+        {
+            modelCommand.AddCommand(sub);
+        }
 
         var languageCommand = new Command("language", CliStrings.ConfigLanguageDescription);
         languageCommand.SetHandler(() => HandleLanguageDisplayAsync());
 
+        command.AddCommand(ConfigReadWrite.CreateGetCommand());
+        command.AddCommand(ConfigReadWrite.CreateSetCommand());
         command.AddCommand(providerCommand);
         command.AddCommand(modelCommand);
         command.AddCommand(languageCommand);
@@ -52,6 +62,7 @@ public class ConfigCommand
 
         AnsiConsole.MarkupLine($"[green]{CliStrings.ConfigSaved}[/]");
         AnsiConsole.MarkupLine($"[dim]  Config: {Markup.Escape(CliConfig.ConfigPath)}[/]");
+        AnsiConsole.MarkupLine($"[dim]  Models: {Markup.Escape(CliConfig.ModelsPath)}[/]");
         return  Task.FromResult(0);
     }
 
