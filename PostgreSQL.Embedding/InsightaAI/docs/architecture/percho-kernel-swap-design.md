@@ -145,6 +145,7 @@ P2.1 完成前不动 renderer；映射层以**合成 Pi SessionEvent 帧**为产
 | 阶段 0 IPC 协议 | ✅ `7c33e97` | `insighta run --permission-mode ipc --task-file` 宿主可控子进程；权限 stdin 应答；超时/EOF fail-closed |
 | P2.1 事件映射 | ✅ | `event-mapper.ts`（宽容解析 + Pi 帧合成）、`agent-host.ts`（spawn/resume/abort），10 单测 |
 | P2.2 会话桥 + 权限 | ✅ `19b688a` / `44f2cf2` | `bridge.ts`（run 生命周期 + 权限路由）、`aware-backend.ts`（withInsighta 垫片）、main 接线，16 单测 |
+| bash 假死修复 | ✅ `5700a68` | `LocalShellExecutor` 子进程 stdin 隔离：宿主 IPC 控制管道被 shell 子进程继承，读 stdin 的命令（如 weibo-cli 的 python 包装器）永久挂死；修后 `Start()` 即 Close 使子进程拿到 EOF。实机验证 bash 结果正常返回 |
 
 **实施偏差（相对本文件原设计）：**
 
@@ -155,14 +156,25 @@ P2.1 完成前不动 renderer；映射层以**合成 Pi SessionEvent 帧**为产
 
 **实机验证（2026-10-09，Percho 桌面）：**纯文本流式 + thinking 折叠 + 工具卡（whereami 真实执行）+ 权限卡审批 → allowAlways 落盘 → 同会话 3 轮 resume（单 `messages.jsonl` 多轮、无新目录）+ 会话记忆 hook 正常；与 Pi 历史会话并存无冲突。
 
-## 7.2 下一步目标
+## 7.2 下一步目标（2026-10-09 与元培对齐后更新）
 
 1. **P2.3 历史回放**（下一站）：`getSessionMessages` 实现（`messages.jsonl` → SessionMessage[]）；Insighta 会话可恢复（listSessions 集成或固定入口）；标题生成（当前固定 "Insighta"）。验收：重启桌面后 Insighta 会话可打开、历史完整、继续对话不丢上下文。
+   - **同期做 TODO #25 中断恢复一致性**：桌面关窗口 = 强杀 run 子进程，悬空 tool_call 概率远高于 CLI；P2.3 验收恰恰依赖 resume 成功，不先修必踩坑。方案已有定论：`GetLlmHistoryAsync()` 投影层注入合成 tool 结果。
+   - **同期做 bash 超时兜底**：默认 120s、`Kill(true)` + 保留已收输出。CLI 有人盯可杀进程，桌面端挂死无兜底不可接受。
 2. **P2.4 LAN**：observer 接 bridge 事件流（垫片上提为公共包装或单独接线）；手机端观察 Insighta 实时流 + 远程审批（M2）。
-3. **阶段 3：移除 Pi 依赖（终局，2026-10-09 元培确认）**：Insighta 直接实现 IPC 契约面 → 收缩契约（Insighta 不支持的能力从 UI 隐藏/降级：fork/recall、slash commands、todos、extensions）→ 删 `pi-backend.ts` 与 `withInsighta` 垫片 → 清包依赖。纪律：PiBackend 自 `44f2cf2` 起冻结，禁止新增代码；所有新代码进 `insighta/` 命名空间。
+3. **P2.5 设置域切换**（2026-10-09 新增，元培确认）：桌面设置页从 Pi 域配置切到 Insighta 配置，**CLI 命令面作为契约**，桌面不直读 `~/.insighta/` 配置文件——配置分层合并（默认值 < 配置文件 < 环境变量 < 部署覆盖）后的有效视图只在 C# 侧，桌面复刻合并语义必然漂移。
+   - **现状缝隙**：`agent-host.ts` spawn 不传 model/provider，桌面设置页写的是 Pi 域配置，对 Insighta 会话完全不生效（用户选了模型、会话仍用 CLI 默认模型）。
+   - **四域分工（零新配置文件、零目录结构变更）**：
+     - `config` → 模型/供应商/Auth 持久配置。补 `config get --json`（**apiKey 必须掩码**：hasKey + 尾 4 位，明文不出 CLI，LAN 远程看设置页场景不可妥协）、`config set`、`models list --json`（模型选择器清单：已配置模型 key + 默认标记 + 思考能力摘要）。
+     - `mcp` / `skills` → 各自独立命令域，不与 config 混合。项目级 + 全局两级已有语义，补 `--json` 输出（每条带 `scope` 字段，UI 需区分条目来源层级）与作用域参数。
+     - `run` → `--model <key>`（新增，值为 config 已配置的模型 key，桌面选择器闭环最短）+ `--thinking`（已有）。会话中切换模型/推理强度走请求通道；会话级模型偏好是桌面 UI state，Insighta 不为它发明持久化。
+   - 纯宿主设置（channelWatch、UI 插件、LAN、主题）留桌面侧，不入 Insighta 配置。
+   - 子进程红利：每条消息一次 spawn = 配置改动下条消息即生效，无需热重载/通知机制。
+4. **阶段 3：移除 Pi 依赖（终局，2026-10-09 元培确认）**：Insighta 直接实现 IPC 契约面 → 收缩契约（Insighta 不支持的能力从 UI 隐藏/降级：fork/recall、slash commands、todos、extensions）→ 删 `pi-backend.ts` 与 `withInsighta` 垫片 → 清包依赖。纪律：PiBackend 自 `44f2cf2` 起冻结，禁止新增代码；所有新代码进 `insighta/` 命名空间。
 
 ## 8. 遗留决策（实施中定）
 
 - reducer 的 user 行入口改造成走 TurnStart.Input 还是合成 message_start 帧（倾向后者，renderer 零改动）
 - `AgentTurnStartEvent.Input` 的多模态演进（结构化输入块 vs 并列 Images 字段）
 - extensions/插件生态（Percho ui-plugins）阶段 2 不做，留待阶段 3
+- **阶段 3 前置：删 Pi 后存量 Pi 会话处置**——只读兼容（保留会话列表可回看、不可续聊）还是彻底不管？决定 `withInsighta` 垫片是直接删除还是保留一个只读遗留层。
