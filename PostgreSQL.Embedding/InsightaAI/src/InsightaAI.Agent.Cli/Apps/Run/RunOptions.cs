@@ -10,6 +10,13 @@ public sealed record RunRequest
     public string? SessionId { get; init; }
     public string? ProfileId { get; init; }
 
+    /// <summary>
+    /// Working directory for a new session: validated and applied before session creation,
+    /// so AGENTS.md loading and relative paths resolve against it. Ignored with --session,
+    /// which always restores the session's own work directory.
+    /// </summary>
+    public string? WorkDir { get; init; }
+
     /// <summary>Temporary narrowing for a profile. It can only remove tools from the profile.</summary>
     public IReadOnlyList<string>? AllowedToolNames { get; init; }
 

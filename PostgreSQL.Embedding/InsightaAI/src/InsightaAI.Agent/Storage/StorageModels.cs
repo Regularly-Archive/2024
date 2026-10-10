@@ -36,6 +36,10 @@ public class SessionRecord
     public string? WorkDir { get; set; }
 
     [SugarColumn(IsNullable = true, Length = 50)]
+    [JsonPropertyName("project_id")]
+    public string? ProjectId { get; set; }
+
+    [SugarColumn(IsNullable = true, Length = 50)]
     [JsonPropertyName("parent_session_id")]
     public string? ParentSessionId { get; set; }
 

@@ -27,6 +27,8 @@ public static class RunCommand
             "Tool approval channel: none (default) or ipc. IPC answers approval requests on stdin, so <task> must be an argument.");
         var thinkingOption = new Option<string?>("--thinking",
             "Thinking level: default, fast, off, balance, or deep. Ignored with --profile.");
+        var workdirOption = new Option<string?>("--workdir",
+            "Working directory for a new session. Cannot be combined with --session.");
 
         command.AddArgument(taskArgument);
         command.AddOption(sessionOption);
@@ -35,17 +37,19 @@ public static class RunCommand
         command.AddOption(allowedToolsOption);
         command.AddOption(permissionModeOption);
         command.AddOption(thinkingOption);
+        command.AddOption(workdirOption);
 
         command.SetHandler(
-            (task, sessionId, profileId, taskFile, allowedTools, permissionMode, thinking) => ExecuteAsync(
-                scopeFactory, task, sessionId, profileId, taskFile, ParseAllowedTools(allowedTools), permissionMode, thinking),
+            (task, sessionId, profileId, taskFile, allowedTools, permissionMode, thinking, workDir) => ExecuteAsync(
+                scopeFactory, task, sessionId, profileId, taskFile, ParseAllowedTools(allowedTools), permissionMode, thinking, workDir),
             taskArgument,
             sessionOption,
             profileOption,
             taskFileOption,
             allowedToolsOption,
             permissionModeOption,
-            thinkingOption);
+            thinkingOption,
+            workdirOption);
 
         return command;
     }
@@ -58,7 +62,8 @@ public static class RunCommand
         string? taskFile,
         IReadOnlyList<string>? allowedTools,
         string? permissionMode,
-        string? thinking)
+        string? thinking,
+        string? workDir)
     {
         var permission = ParsePermissionMode(permissionMode);
         if (permission is null)
@@ -101,7 +106,8 @@ public static class RunCommand
             ProfileId = profileId,
             AllowedToolNames = allowedTools,
             Permission = permission.Value,
-            Thinking = thinkingPreference
+            Thinking = thinkingPreference,
+            WorkDir = workDir
         }, Console.Out);
         return result.ExitCode;
     }

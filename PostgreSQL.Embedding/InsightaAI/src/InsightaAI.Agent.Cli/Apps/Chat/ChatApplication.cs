@@ -34,6 +34,9 @@ namespace InsightaAI.Agent.Cli.Services;
 /// </summary>
 public sealed class ChatApplication : IChatApplication
 {
+    // 项目注册表（~/.insighta/projects.json）：新建会话时按归一化 workdir upsert 并记录 ProjectId
+    private static readonly JsonProjectStore ProjectStore = new();
+
     private const string CommandExit = "/exit";
     private const string CommandQuit = "/quit";
     private const string CommandClear = "/clear";
@@ -71,10 +74,28 @@ public sealed class ChatApplication : IChatApplication
     /// <summary>
     /// 执行命令
     /// </summary>
-    public async Task<int> ExecuteAsync(string? sessionId, bool continueLast = false)
+    public async Task<int> ExecuteAsync(string? sessionId, bool continueLast = false, string? workDir = null)
     {
         var config = _config;
         var auth = AuthConfig.Load();
+
+        if (!string.IsNullOrWhiteSpace(workDir))
+        {
+            if (!string.IsNullOrWhiteSpace(sessionId))
+            {
+                _renderer.ShowError(CliStrings.ChatWorkdirSessionConflict);
+                return 1;
+            }
+
+            // 先校验再切换：后续 CWD 读取（AGENTS.md 加载、MCP 发现、-c 查询）都以新目录为基准
+            if (!Directory.Exists(workDir))
+            {
+                _renderer.ShowError(CliStrings.Format("ChatWorkDirMissingFormat", workDir));
+                return 1;
+            }
+
+            Directory.SetCurrentDirectory(Path.GetFullPath(workDir));
+        }
 
         if (!ValidateConfig(config, auth))
         {
@@ -150,9 +171,9 @@ public sealed class ChatApplication : IChatApplication
     }
 
     /// <inheritdoc />
-    public Task<int> RunAsync(string? sessionId, bool continueLast = false)
+    public Task<int> RunAsync(string? sessionId, bool continueLast = false, string? workDir = null)
     {
-        return ExecuteAsync(sessionId, continueLast);
+        return ExecuteAsync(sessionId, continueLast, workDir);
     }
 
     /// <summary>
@@ -596,7 +617,8 @@ public sealed class ChatApplication : IChatApplication
         }
 
         var workDir2 = Directory.GetCurrentDirectory();
-        return await ChatSession.CreateAsync(_storage, config.PrimaryModel, providerName, workDir2);
+        var project = await ProjectStore.UpsertAsync(workDir2);
+        return await ChatSession.CreateAsync(_storage, config.PrimaryModel, providerName, workDir2, project.Id);
     }
 
     private void RestoreWorkDir(string? workDir)

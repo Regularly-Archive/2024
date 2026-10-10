@@ -610,6 +610,15 @@
   <data name="ChatWorkDirMissingFormat" xml:space="preserve">
     <value>Session work directory not found: {0}. Continuing in current directory.</value>
   </data>
+  <data name="ChatWorkdirOption" xml:space="preserve">
+    <value>Working directory for a new session. Cannot be combined with --session</value>
+  </data>
+  <data name="ChatWorkdirSessionConflict" xml:space="preserve">
+    <value>--workdir cannot be combined with --session: a resumed session restores its own work directory</value>
+  </data>
+  <data name="SessionsListProjectOption" xml:space="preserve">
+    <value>Filter sessions by project id or path</value>
+  </data>
   <data name="ProjectDescription" xml:space="preserve">
     <value>Manage project registry (projects.json)</value>
   </data>

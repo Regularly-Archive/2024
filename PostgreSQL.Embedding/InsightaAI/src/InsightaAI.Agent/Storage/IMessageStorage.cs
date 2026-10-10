@@ -6,7 +6,7 @@ namespace InsightaAI.Agent.Storage;
 public interface IMessageStorage
 {
     /// <summary>创建会话</summary>
-    Task<SessionRecord> CreateSessionAsync(string model, string provider, string? title = null, string? userId = null, string? workDir = null, string? parentSessionId = null, string? parentInvocationId = null, string? invocationId = null);
+    Task<SessionRecord> CreateSessionAsync(string model, string provider, string? title = null, string? userId = null, string? workDir = null, string? parentSessionId = null, string? parentInvocationId = null, string? invocationId = null, string? projectId = null);
 
     /// <summary>获取会话。供运行时内部使用，可返回子会话。</summary>
     Task<SessionRecord?> GetSessionAsync(string sessionId);

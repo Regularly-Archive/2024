@@ -18,22 +18,26 @@ public static class ChatCommand
         var command = new Command("chat", CliStrings.ChatDescription);
         var sessionOption = new Option<string?>("--session", CliStrings.ChatSessionOption);
         var continueOption = new Option<bool>(new[] { "-c", "--continue" }, CliStrings.ChatContinueOption);
+        var workdirOption = new Option<string?>("--workdir", CliStrings.ChatWorkdirOption);
         command.AddOption(sessionOption);
         command.AddOption(continueOption);
+        command.AddOption(workdirOption);
         command.SetHandler(
-            (sessionId, continueLast) => ExecuteInScopeAsync(scopeFactory, sessionId, continueLast),
+            (sessionId, continueLast, workDir) => ExecuteInScopeAsync(scopeFactory, sessionId, continueLast, workDir),
             sessionOption,
-            continueOption);
+            continueOption,
+            workdirOption);
         return command;
     }
 
     private static async Task<int> ExecuteInScopeAsync(
         IServiceScopeFactory scopeFactory,
         string? sessionId,
-        bool continueLast)
+        bool continueLast,
+        string? workDir)
     {
         await using var scope = scopeFactory.CreateAsyncScope();
         var application = scope.ServiceProvider.GetRequiredService<IChatApplication>();
-        return await application.RunAsync(sessionId, continueLast);
+        return await application.RunAsync(sessionId, continueLast, workDir);
     }
 }

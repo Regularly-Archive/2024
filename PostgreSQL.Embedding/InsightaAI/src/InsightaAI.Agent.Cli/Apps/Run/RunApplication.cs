@@ -37,6 +37,9 @@ public sealed class RunApplication
         .. MemoryToolNames
     ];
 
+    // 项目注册表（~/.insighta/projects.json）：新建会话时按归一化 workdir upsert 并记录 ProjectId
+    private static readonly InsightaAI.Agent.Cli.Services.JsonProjectStore ProjectStore = new();
+
     private readonly IMessageStorage _storage;
     private readonly IAgentFactory _agentFactory;
     private readonly CliConfig _config;
@@ -89,6 +92,7 @@ public sealed class RunApplication
         {
             ValidateRequest(request);
             ValidateConfig();
+            ApplyWorkDir(request);
             cancellationToken.ThrowIfCancellationRequested();
 
             AgentCreationOptions options;
@@ -302,11 +306,14 @@ public sealed class RunApplication
 
         var provider = CliConfig.ParseModelReference(
             GetModelReference(model.ModelId)).ProviderName;
+        var workDir = Directory.GetCurrentDirectory();
+        var project = await ProjectStore.UpsertAsync(workDir).ConfigureAwait(false);
         var record = await _storage.CreateSessionAsync(
             model.ModelId,
             provider,
             userId: AgentFactory.GetOrCreateUserId(),
-            workDir: Directory.GetCurrentDirectory()).ConfigureAwait(false);
+            workDir: workDir,
+            projectId: project.Id).ConfigureAwait(false);
         return new ChatSession(_storage, record);
     }
 
@@ -503,6 +510,25 @@ public sealed class RunApplication
         if (request.Permission == RunPermissionMode.Ipc && !string.IsNullOrWhiteSpace(request.ProfileId))
             throw new InvalidOperationException(
                 "IPC permission mode cannot be combined with --profile: profiles are pre-authorized.");
+
+        if (!string.IsNullOrWhiteSpace(request.WorkDir))
+        {
+            if (!string.IsNullOrWhiteSpace(request.SessionId))
+                throw new InvalidOperationException(
+                    "--workdir cannot be combined with --session: a resumed session restores its own work directory.");
+            if (!Directory.Exists(request.WorkDir))
+                throw new InvalidOperationException($"--workdir '{request.WorkDir}' does not exist.");
+        }
+    }
+
+    /// <summary>
+    /// Applies the requested working directory before session creation, so AGENTS.md loading,
+    /// MCP discovery and the recorded session workdir all resolve against it.
+    /// </summary>
+    private static void ApplyWorkDir(RunRequest request)
+    {
+        if (!string.IsNullOrWhiteSpace(request.WorkDir))
+            Directory.SetCurrentDirectory(Path.GetFullPath(request.WorkDir));
     }
 
     private sealed record ResolvedProfile(ILlmClient Client, AgentCreationOptions Options);

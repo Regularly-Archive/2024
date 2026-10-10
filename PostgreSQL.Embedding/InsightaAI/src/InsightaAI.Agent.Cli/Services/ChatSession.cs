@@ -104,9 +104,9 @@ public class ChatSession
     /// <summary>
     /// 创建新的会话
     /// </summary>
-    public static async Task<ChatSession> CreateAsync(IMessageStorage storage, string model, string provider, string? workDir = null)
+    public static async Task<ChatSession> CreateAsync(IMessageStorage storage, string model, string provider, string? workDir = null, string? projectId = null)
     {
-        var session = await storage.CreateSessionAsync(model, provider, workDir: workDir);
+        var session = await storage.CreateSessionAsync(model, provider, workDir: workDir, projectId: projectId);
         return new ChatSession(storage, session);
     }
 

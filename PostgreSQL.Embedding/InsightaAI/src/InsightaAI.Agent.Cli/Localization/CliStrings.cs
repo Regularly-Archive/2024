@@ -208,4 +208,8 @@ public static class CliStrings
     public static string ProjectPathArgumentDescription => Get(nameof(ProjectPathArgumentDescription));
     public static string ProjectTargetArgumentDescription => Get(nameof(ProjectTargetArgumentDescription));
     public static string ProjectNewPathArgumentDescription => Get(nameof(ProjectNewPathArgumentDescription));
+
+    public static string ChatWorkdirOption => Get(nameof(ChatWorkdirOption));
+    public static string ChatWorkdirSessionConflict => Get(nameof(ChatWorkdirSessionConflict));
+    public static string SessionsListProjectOption => Get(nameof(SessionsListProjectOption));
 }

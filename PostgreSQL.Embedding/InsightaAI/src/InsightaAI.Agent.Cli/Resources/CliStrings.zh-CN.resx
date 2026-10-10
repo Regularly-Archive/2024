@@ -610,6 +610,15 @@
   <data name="ChatWorkDirMissingFormat" xml:space="preserve">
     <value>会话工作目录不存在: {0}，将在当前目录继续</value>
   </data>
+  <data name="ChatWorkdirOption" xml:space="preserve">
+    <value>新会话的工作目录，不能与 --session 同时使用</value>
+  </data>
+  <data name="ChatWorkdirSessionConflict" xml:space="preserve">
+    <value>--workdir 不能与 --session 同时使用: 恢复的会话始终还原自己的工作目录</value>
+  </data>
+  <data name="SessionsListProjectOption" xml:space="preserve">
+    <value>按项目 id 或路径过滤会话</value>
+  </data>
   <data name="ProjectDescription" xml:space="preserve">
     <value>管理项目注册表（projects.json）</value>
   </data>

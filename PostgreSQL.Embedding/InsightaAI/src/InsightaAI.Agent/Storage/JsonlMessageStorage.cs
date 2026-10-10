@@ -33,7 +33,7 @@ public class JsonlMessageStorage : IMessageStorage
         Directory.CreateDirectory(_basePath);
     }
 
-    public async Task<SessionRecord> CreateSessionAsync(string model, string provider, string? title = null, string? userId = null, string? workDir = null, string? parentSessionId = null, string? parentInvocationId = null, string? invocationId = null)
+    public async Task<SessionRecord> CreateSessionAsync(string model, string provider, string? title = null, string? userId = null, string? workDir = null, string? parentSessionId = null, string? parentInvocationId = null, string? invocationId = null, string? projectId = null)
     {
         var session = new SessionRecord
         {
@@ -42,6 +42,7 @@ public class JsonlMessageStorage : IMessageStorage
             Title = title,
             UserId = userId,
             WorkDir = workDir,
+            ProjectId = projectId,
             ParentSessionId = parentSessionId,
             ParentInvocationId = parentInvocationId,
             InvocationId = invocationId

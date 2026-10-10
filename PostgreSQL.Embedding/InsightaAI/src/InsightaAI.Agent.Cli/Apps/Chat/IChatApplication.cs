@@ -6,5 +6,5 @@ namespace InsightaAI.Agent.Cli.Services;
 /// </summary>
 public interface IChatApplication
 {
-    Task<int> RunAsync(string? sessionId, bool continueLast = false);
+    Task<int> RunAsync(string? sessionId, bool continueLast = false, string? workDir = null);
 }

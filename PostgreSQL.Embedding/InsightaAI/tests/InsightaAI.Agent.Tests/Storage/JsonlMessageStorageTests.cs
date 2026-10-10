@@ -67,6 +67,28 @@ public sealed class JsonlMessageStorageTests : IDisposable
     }
 
     [Fact]
+    public async Task CreateSessionAsync_ShouldPersistProjectId_AndSurviveUpdates()
+    {
+        var session = await _storage.CreateSessionAsync("model", "provider", workDir: @"C:\demo", projectId: "abc123def456");
+        Assert.Equal("abc123def456", session.ProjectId);
+
+        // 读回（模拟宿主检索）
+        var reloaded = await _storage.GetSessionAsync(session.Id);
+        Assert.NotNull(reloaded);
+        Assert.Equal("abc123def456", reloaded!.ProjectId);
+
+        // 消息追加触发 SessionRecord 更新后 ProjectId 不应丢失
+        await _storage.AddMessageAsync(session.Id, new MessageRecord
+        {
+            Role = "user",
+            Content = [new TextContent { Text = "hi" }]
+        });
+        var afterMessage = await _storage.GetSessionAsync(session.Id);
+        Assert.NotNull(afterMessage);
+        Assert.Equal("abc123def456", afterMessage!.ProjectId);
+    }
+
+    [Fact]
     public async Task UserVisibleSessionQueries_ShouldExcludeSubagentSessions()
     {
         var main = await _storage.CreateSessionAsync("model", "provider", workDir: "project");
