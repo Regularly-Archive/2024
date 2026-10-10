@@ -129,6 +129,30 @@
   <data name="SessionsDeleteSessionIdOption" xml:space="preserve">
     <value>ID of the session to delete</value>
   </data>
+  <data name="SessionsDeleteProjectOption" xml:space="preserve">
+    <value>Delete all sessions of a project and unregister the project</value>
+  </data>
+  <data name="SessionsDeleteTargetRequired" xml:space="preserve">
+    <value>Specify either --sessionId or --project.</value>
+  </data>
+  <data name="SessionsDeleteProjectDoneFormat" xml:space="preserve">
+    <value>Deleted {0} sessions and unregistered project {1}</value>
+  </data>
+  <data name="SessionsRenameDescription" xml:space="preserve">
+    <value>Rename a chat session title</value>
+  </data>
+  <data name="SessionsRenameSessionIdOption" xml:space="preserve">
+    <value>ID of the session to rename</value>
+  </data>
+  <data name="SessionsRenameTitleOption" xml:space="preserve">
+    <value>New title of the session</value>
+  </data>
+  <data name="SessionTitleEmpty" xml:space="preserve">
+    <value>Session title cannot be empty.</value>
+  </data>
+  <data name="SessionRenamedFormat" xml:space="preserve">
+    <value>Session renamed: {0} -&gt; {1}</value>
+  </data>
   <data name="SessionIdEmpty" xml:space="preserve">
     <value>Session ID cannot be empty.</value>
   </data>

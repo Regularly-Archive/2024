@@ -19,11 +19,13 @@ public class SessionsCommand
 {
     private const int PageSize = 10;
     private readonly IMessageStorage _storage;
+    private readonly IProjectStore _projectStore;
     private readonly ChatRenderer _renderer = new();
 
-    public SessionsCommand(IMessageStorage storage)
+    public SessionsCommand(IMessageStorage storage, IProjectStore? projectStore = null)
     {
         _storage = storage;
+        _projectStore = projectStore ?? new JsonProjectStore();
     }
 
     /// <summary>
@@ -31,7 +33,7 @@ public class SessionsCommand
     /// </summary>
     public Command Create()
     {
-        return CreateCommand(ListAsync, DeleteAsync);
+        return CreateCommand(ListAsync, DeleteAsync, RenameAsync);
     }
 
     /// <summary>
@@ -43,12 +45,14 @@ public class SessionsCommand
 
         return CreateCommand(
             (filter, json) => ExecuteListInScopeAsync(scopeFactory, filter, json),
-            sessionId => ExecuteDeleteInScopeAsync(scopeFactory, sessionId));
+            (sessionId, project) => ExecuteDeleteInScopeAsync(scopeFactory, sessionId, project),
+            (sessionId, title) => ExecuteRenameInScopeAsync(scopeFactory, sessionId, title));
     }
 
     private static Command CreateCommand(
         Func<string?, bool, Task<int>> list,
-        Func<string?, Task> delete)
+        Func<string?, string?, Task<int>> delete,
+        Func<string?, string?, Task<int>> rename)
     {
         var command = new Command("sessions", CliStrings.SessionsDescription);
         var listCommand = new Command("list", CliStrings.SessionsListDescription);
@@ -64,15 +68,38 @@ public class SessionsCommand
         });
 
         var deleteCommand = new Command("delete", CliStrings.SessionsDeleteDescription);
-        var sessionIdOption = new Option<string?>("--sessionId", CliStrings.SessionsDeleteSessionIdOption)
+        var deleteSessionIdOption = new Option<string?>("--sessionId", CliStrings.SessionsDeleteSessionIdOption);
+        var deleteProjectOption = new Option<string?>("--project", CliStrings.SessionsDeleteProjectOption);
+        deleteCommand.AddOption(deleteSessionIdOption);
+        deleteCommand.AddOption(deleteProjectOption);
+        deleteCommand.SetHandler(async ctx =>
+        {
+            var sessionId = ctx.ParseResult.GetValueForOption(deleteSessionIdOption);
+            var project = ctx.ParseResult.GetValueForOption(deleteProjectOption);
+            ctx.ExitCode = await delete(sessionId, project);
+        });
+
+        var renameCommand = new Command("rename", CliStrings.SessionsRenameDescription);
+        var renameSessionIdOption = new Option<string?>("--sessionId", CliStrings.SessionsRenameSessionIdOption)
         {
             IsRequired = true
         };
-        deleteCommand.AddOption(sessionIdOption);
-        deleteCommand.SetHandler((sessionId) => delete(sessionId), sessionIdOption);
+        var titleOption = new Option<string?>("--title", CliStrings.SessionsRenameTitleOption)
+        {
+            IsRequired = true
+        };
+        renameCommand.AddOption(renameSessionIdOption);
+        renameCommand.AddOption(titleOption);
+        renameCommand.SetHandler(async ctx =>
+        {
+            var sessionId = ctx.ParseResult.GetValueForOption(renameSessionIdOption);
+            var title = ctx.ParseResult.GetValueForOption(titleOption);
+            ctx.ExitCode = await rename(sessionId, title);
+        });
 
         command.AddCommand(listCommand);
         command.AddCommand(deleteCommand);
+        command.AddCommand(renameCommand);
         return command;
     }
 
@@ -83,13 +110,24 @@ public class SessionsCommand
         return await command.ListAsync(projectFilter, json);
     }
 
-    private static async Task ExecuteDeleteInScopeAsync(
+    private static async Task<int> ExecuteDeleteInScopeAsync(
         IServiceScopeFactory scopeFactory,
-        string? sessionId)
+        string? sessionId,
+        string? project)
     {
         await using var scope = scopeFactory.CreateAsyncScope();
         var command = scope.ServiceProvider.GetRequiredService<SessionsCommand>();
-        await command.DeleteAsync(sessionId);
+        return await command.DeleteAsync(sessionId, project);
+    }
+
+    private static async Task<int> ExecuteRenameInScopeAsync(
+        IServiceScopeFactory scopeFactory,
+        string? sessionId,
+        string? title)
+    {
+        await using var scope = scopeFactory.CreateAsyncScope();
+        var command = scope.ServiceProvider.GetRequiredService<SessionsCommand>();
+        return await command.RenameAsync(sessionId, title);
     }
 
     /// <summary>
@@ -170,23 +208,94 @@ public class SessionsCommand
         return 0;
     }
 
-    public async Task DeleteAsync(string? sessionId)
+    /// <summary>
+    /// 删除会话：--sessionId 单删与 --project 批量删除互斥。
+    /// </summary>
+    public async Task<int> DeleteAsync(string? sessionId, string? projectFilter = null)
+    {
+        var hasSessionId = !string.IsNullOrWhiteSpace(sessionId);
+        var hasProject = !string.IsNullOrWhiteSpace(projectFilter);
+        if (hasSessionId && hasProject)
+        {
+            _renderer.ShowError(CliStrings.Format("CommonExclusiveOptionsFormat", "--sessionId", "--project"));
+            return 1;
+        }
+
+        if (!hasSessionId && !hasProject)
+        {
+            _renderer.ShowError(CliStrings.SessionsDeleteTargetRequired);
+            return 1;
+        }
+
+        return hasProject
+            ? await DeleteByProjectAsync(projectFilter!)
+            : await DeleteSingleAsync(sessionId!);
+    }
+
+    private async Task<int> DeleteSingleAsync(string sessionId)
+    {
+        var session = await _storage.GetMainSessionAsync(sessionId);
+        if (session == null)
+        {
+            _renderer.ShowWarning(CliStrings.Format("SessionNotFoundFormat", Markup.Escape(sessionId)));
+            return 1;
+        }
+
+        await _storage.DeleteSessionAsync(sessionId);
+        _renderer.ShowSuccess(CliStrings.Format("SessionDeletedFormat", Markup.Escape(sessionId)));
+        return 0;
+    }
+
+    private async Task<int> DeleteByProjectAsync(string projectFilter)
+    {
+        var project = await _projectStore.ResolveAsync(projectFilter);
+        if (project == null)
+        {
+            _renderer.ShowError(CliStrings.Format("ProjectNotFoundFormat", projectFilter));
+            return 1;
+        }
+
+        var sessions = await GetAllAsync(project);
+        foreach (var session in sessions)
+        {
+            await _storage.DeleteSessionAsync(session.Id);
+        }
+
+        await _projectStore.RemoveAsync(project.Id);
+        _renderer.ShowSuccess(CliStrings.Format(
+            "SessionsDeleteProjectDoneFormat",
+            sessions.Count,
+            Markup.Escape(project.Id)));
+        return 0;
+    }
+
+    /// <summary>
+    /// 重命名会话标题（无条件覆盖）。
+    /// </summary>
+    public async Task<int> RenameAsync(string? sessionId, string? title)
     {
         if (string.IsNullOrWhiteSpace(sessionId))
         {
             _renderer.ShowError(CliStrings.SessionIdEmpty);
-            return;
+            return 1;
+        }
+
+        if (string.IsNullOrWhiteSpace(title))
+        {
+            _renderer.ShowError(CliStrings.SessionTitleEmpty);
+            return 1;
         }
 
         var session = await _storage.GetMainSessionAsync(sessionId);
         if (session == null)
         {
             _renderer.ShowWarning(CliStrings.Format("SessionNotFoundFormat", Markup.Escape(sessionId)));
-            return;
+            return 1;
         }
 
-        await _storage.DeleteSessionAsync(sessionId);
-        _renderer.ShowSuccess(CliStrings.Format("SessionDeletedFormat", Markup.Escape(sessionId)));
+        await _storage.UpdateSessionTitleAsync(sessionId, title);
+        _renderer.ShowSuccess(CliStrings.Format("SessionRenamedFormat", Markup.Escape(sessionId), Markup.Escape(title)));
+        return 0;
     }
 
     private async Task<List<SessionRecord>> GetPageAsync(int pageIndex, ProjectRecord? project = null)

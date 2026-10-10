@@ -129,6 +129,30 @@
   <data name="SessionsDeleteSessionIdOption" xml:space="preserve">
     <value>要删除的会话 ID</value>
   </data>
+  <data name="SessionsDeleteProjectOption" xml:space="preserve">
+    <value>删除指定项目的全部会话并解除项目注册</value>
+  </data>
+  <data name="SessionsDeleteTargetRequired" xml:space="preserve">
+    <value>请指定 --sessionId 或 --project 之一。</value>
+  </data>
+  <data name="SessionsDeleteProjectDoneFormat" xml:space="preserve">
+    <value>已删除 {0} 个会话并解除项目注册：{1}</value>
+  </data>
+  <data name="SessionsRenameDescription" xml:space="preserve">
+    <value>重命名会话标题</value>
+  </data>
+  <data name="SessionsRenameSessionIdOption" xml:space="preserve">
+    <value>要重命名的会话 ID</value>
+  </data>
+  <data name="SessionsRenameTitleOption" xml:space="preserve">
+    <value>会话的新标题</value>
+  </data>
+  <data name="SessionTitleEmpty" xml:space="preserve">
+    <value>会话标题不能为空。</value>
+  </data>
+  <data name="SessionRenamedFormat" xml:space="preserve">
+    <value>会话已重命名：{0} -&gt; {1}</value>
+  </data>
   <data name="SessionIdEmpty" xml:space="preserve">
     <value>会话 ID 不能为空。</value>
   </data>

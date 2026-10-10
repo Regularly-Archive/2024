@@ -23,6 +23,14 @@ public static class CliStrings
     public static string SessionsListDescription => Get(nameof(SessionsListDescription));
     public static string SessionsDeleteDescription => Get(nameof(SessionsDeleteDescription));
     public static string SessionsDeleteSessionIdOption => Get(nameof(SessionsDeleteSessionIdOption));
+    public static string SessionsDeleteProjectOption => Get(nameof(SessionsDeleteProjectOption));
+    public static string SessionsDeleteTargetRequired => Get(nameof(SessionsDeleteTargetRequired));
+    public static string SessionsDeleteProjectDoneFormat => Get(nameof(SessionsDeleteProjectDoneFormat));
+    public static string SessionsRenameDescription => Get(nameof(SessionsRenameDescription));
+    public static string SessionsRenameSessionIdOption => Get(nameof(SessionsRenameSessionIdOption));
+    public static string SessionsRenameTitleOption => Get(nameof(SessionsRenameTitleOption));
+    public static string SessionTitleEmpty => Get(nameof(SessionTitleEmpty));
+    public static string SessionRenamedFormat => Get(nameof(SessionRenamedFormat));
     public static string SessionIdEmpty => Get(nameof(SessionIdEmpty));
     public static string SessionListEmpty => Get(nameof(SessionListEmpty));
     public static string ErrorPrefix => Get(nameof(ErrorPrefix));
