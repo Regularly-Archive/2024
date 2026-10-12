@@ -91,7 +91,8 @@ public sealed class AgentLoop
                     PostCompactTokens = compactionResult.PostCompactTokens,
                     PreCompactMessages = compactionResult.PreCompactMessages,
                     PostCompactMessages = compactionResult.PostCompactMessages,
-                    CompactedMessages = compactionResult.RequestMessages
+                    CompactedMessages = compactionResult.RequestMessages,
+                    CompactThreshold = compactionResult.Threshold
                 };
             }
 

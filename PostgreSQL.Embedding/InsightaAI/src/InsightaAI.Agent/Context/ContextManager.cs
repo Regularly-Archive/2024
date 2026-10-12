@@ -106,6 +106,7 @@ public sealed class ContextManager : IContextManager
             var originalMessages = messages.Count;
             var appliedStrategies = new List<string>();
             var restoredAttachments = new List<string>();
+            double? appliedThreshold = null;
             Message? boundaryMarker = null;
 
             // 阈值是可叠加的资格线：每层执行后重新估算，仍超限则继续下一层。
@@ -122,6 +123,10 @@ public sealed class ContextManager : IContextManager
                     restoredAttachments.AddRange(result.RestoredAttachments);
                     boundaryMarker = result.BoundaryMarker ?? boundaryMarker;
                     estimatedTokens = result.PostCompactTokens;
+
+                    // 多策略合并时取最小阈值（最先触发的资格线）
+                    if (result.Threshold is double threshold)
+                        appliedThreshold = appliedThreshold is double prev ? Math.Min(prev, threshold) : threshold;
                 }
             }
 
@@ -137,7 +142,8 @@ public sealed class ContextManager : IContextManager
                 PostCompactMessages = messages.Count,
                 RequestMessages = messages.ToArray(),
                 RestoredAttachments = restoredAttachments,
-                BoundaryMarker = boundaryMarker
+                BoundaryMarker = boundaryMarker,
+                Threshold = appliedThreshold
             };
         }
         finally

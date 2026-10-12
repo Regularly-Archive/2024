@@ -67,7 +67,7 @@ public sealed class SessionMemoryCompactStrategy : ICompactStrategy
             // 如果会话记忆为空，返回不压缩的结果
             if (string.IsNullOrWhiteSpace(sessionMemory))
             {
-                return CreateNoCompactionResult(preCompactTokens, preCompactMessages, messages);
+                return CreateNoCompactionResult(preCompactTokens, preCompactMessages, messages, budget);
             }
 
             // Step 2: 分离消息
@@ -103,21 +103,22 @@ public sealed class SessionMemoryCompactStrategy : ICompactStrategy
                 PostCompactTokens = postCompactTokens,
                 PreCompactMessages = preCompactMessages,
                 PostCompactMessages = compactedMessages.Count,
-                RequestMessages = compactedMessages.ToArray()
+                RequestMessages = compactedMessages.ToArray(),
+                Threshold = budget.SessionCompactThreshold
             };
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             // 文件读取失败时，记录错误并返回不压缩的结果
             System.Diagnostics.Debug.WriteLine($"[SessionMemoryCompact] Failed to read session memory: {ex.Message}");
-            return CreateNoCompactionResult(preCompactTokens, preCompactMessages, messages);
+            return CreateNoCompactionResult(preCompactTokens, preCompactMessages, messages, budget);
         }
     }
 
     /// <summary>
     /// 创建不压缩的结果（错误恢复时使用）
     /// </summary>
-    private static CompactionResult CreateNoCompactionResult(int preCompactTokens, int preCompactMessages, List<Message> messages)
+    private static CompactionResult CreateNoCompactionResult(int preCompactTokens, int preCompactMessages, List<Message> messages, ContextBudget budget)
     {
         return new CompactionResult
         {
@@ -126,7 +127,8 @@ public sealed class SessionMemoryCompactStrategy : ICompactStrategy
             PostCompactTokens = preCompactTokens,
             PreCompactMessages = preCompactMessages,
             PostCompactMessages = messages.Count,
-            RequestMessages = messages.ToArray()
+            RequestMessages = messages.ToArray(),
+            Threshold = budget.SessionCompactThreshold
         };
     }
 

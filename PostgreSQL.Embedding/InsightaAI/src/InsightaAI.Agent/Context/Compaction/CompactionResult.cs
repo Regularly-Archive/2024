@@ -58,4 +58,9 @@ public sealed record CompactionResult
     public double CompressionRatio => PreCompactTokens > 0
         ? 1.0 - (double)PostCompactTokens / PreCompactTokens
         : 0;
+
+    /// <summary>
+    /// 触发本次压缩的策略阈值（占可用输入上下文的比例）；多策略合并时取最小值。null 表示未知。
+    /// </summary>
+    public double? Threshold { get; init; }
 }

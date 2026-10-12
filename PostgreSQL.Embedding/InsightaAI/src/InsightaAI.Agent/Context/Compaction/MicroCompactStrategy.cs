@@ -121,7 +121,8 @@ public sealed class MicroCompactStrategy : ICompactStrategy
             PostCompactTokens = postCompactTokens,
             PreCompactMessages = preCompactMessages,
             PostCompactMessages = messages.Count,
-            RequestMessages = messages.ToArray()
+            RequestMessages = messages.ToArray(),
+            Threshold = budget.MicroCompactThreshold
         });
     }
 

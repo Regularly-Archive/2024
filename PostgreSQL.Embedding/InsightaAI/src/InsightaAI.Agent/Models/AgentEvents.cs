@@ -184,6 +184,8 @@ public sealed record AgentContextCompactedEvent : AgentEvent
     public int PostCompactTokens { get; init; }
     public int PreCompactMessages { get; init; }
     public int PostCompactMessages { get; init; }
+    /// <summary>触发本次压缩的阈值比例（占可用输入上下文）；多策略合并时取最小值。null 表示未知。</summary>
+    public double? CompactThreshold { get; init; }
 
     /// <summary>压缩后的消息列表（用于同步到 Session）</summary>
     public Message[]? CompactedMessages { get; init; }

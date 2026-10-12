@@ -48,12 +48,12 @@ public sealed class TraditionalCompactStrategy : ICompactStrategy
 
         // Step 2: 剥离图片
         var strippedOldMessages = StripImages(oldMessages);
-        if (!strippedOldMessages.Any()) return CreateNoCompactionResult(preCompactTokens, preCompactMessages, messages);
+        if (!strippedOldMessages.Any()) return CreateNoCompactionResult(preCompactTokens, preCompactMessages, messages, budget);
 
         // Step 3: 生成摘要
         var summaryResult = await _summaryService.SummarizeAsync(strippedOldMessages, cancellationToken);
         if (!summaryResult.Success || string.IsNullOrWhiteSpace(summaryResult.Summary))
-            return CreateNoCompactionResult(preCompactTokens, preCompactMessages, messages);
+            return CreateNoCompactionResult(preCompactTokens, preCompactMessages, messages, budget);
 
         var summary = summaryResult.Summary;
 
@@ -86,7 +86,8 @@ public sealed class TraditionalCompactStrategy : ICompactStrategy
             PostCompactTokens = postCompactTokens,
             PreCompactMessages = preCompactMessages,
             PostCompactMessages = compactedMessages.Count,
-            RequestMessages = compactedMessages.ToArray()
+            RequestMessages = compactedMessages.ToArray(),
+            Threshold = budget.TraditionalCompactThreshold
         };
     }
 
@@ -194,7 +195,7 @@ public sealed class TraditionalCompactStrategy : ICompactStrategy
         });
     }
 
-    private CompactionResult CreateNoCompactionResult(int preCompactTokens, int preCompactMessages, List<Message> messages)
+    private CompactionResult CreateNoCompactionResult(int preCompactTokens, int preCompactMessages, List<Message> messages, ContextBudget budget)
     {
         return new CompactionResult
         {
@@ -203,7 +204,8 @@ public sealed class TraditionalCompactStrategy : ICompactStrategy
             PostCompactTokens = preCompactTokens,
             PreCompactMessages = preCompactMessages,
             PostCompactMessages = messages.Count,
-            RequestMessages = messages.ToArray()
+            RequestMessages = messages.ToArray(),
+            Threshold = budget.TraditionalCompactThreshold
         };
     }
 }
