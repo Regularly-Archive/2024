@@ -1,4 +1,4 @@
-using System.Text.Encodings.Web;
+﻿using System.Text.Encodings.Web;
 using System.Text.Json;
 
 namespace InsightaAI.Agent.Storage;
@@ -11,11 +11,16 @@ namespace InsightaAI.Agent.Storage;
 ///     sessions.jsonl          # 会话索引
 ///     {sessionId}/
 ///       messages.jsonl        # 消息记录
+///
+/// 并发说明:
+///   sessions.jsonl 的写入通过跨进程 FileMutex 串行化（多个 Insighta 实例可同时运行），
+///   重写采用"临时文件 + 原子替换"，避免截断重写在崩溃/冲突时损坏索引；
+///   单条追加与读取叠加 FileIoRetry，兜住外部进程的短暂文件占用。
 /// </summary>
 public class JsonlMessageStorage : IMessageStorage
 {
     private readonly string _basePath;
-    private readonly SemaphoreSlim _lock = new(1, 1);
+    private readonly FileMutex _fileLock;
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         WriteIndented = false,
@@ -31,9 +36,10 @@ public class JsonlMessageStorage : IMessageStorage
             "sessions"
         );
         Directory.CreateDirectory(_basePath);
+        _fileLock = new FileMutex(GetSessionsFilePath());
     }
 
-    public async Task<SessionRecord> CreateSessionAsync(string model, string provider, string? title = null, string? userId = null, string? workDir = null, string? parentSessionId = null, string? parentInvocationId = null, string? invocationId = null, string? projectId = null)
+    public Task<SessionRecord> CreateSessionAsync(string model, string provider, string? title = null, string? userId = null, string? workDir = null, string? parentSessionId = null, string? parentInvocationId = null, string? invocationId = null, string? projectId = null)
     {
         var session = new SessionRecord
         {
@@ -48,23 +54,16 @@ public class JsonlMessageStorage : IMessageStorage
             InvocationId = invocationId
         };
 
-        await _lock.WaitAsync();
-        try
+        return _fileLock.RunAsync(() =>
         {
-            var sessionsFile = GetSessionsFilePath();
-            await File.AppendAllTextAsync(sessionsFile,
-                JsonSerializer.Serialize(session, JsonOptions) + Environment.NewLine);
-        }
-        finally
-        {
-            _lock.Release();
-        }
+            AppendLine(GetSessionsFilePath(), JsonSerializer.Serialize(session, JsonOptions));
 
-        // 创建会话目录
-        var sessionDir = GetSessionDir(session.Id);
-        Directory.CreateDirectory(sessionDir);
+            // 创建会话目录
+            var sessionDir = GetSessionDir(session.Id);
+            Directory.CreateDirectory(sessionDir);
 
-        return session;
+            return session;
+        });
     }
 
     public async Task<SessionRecord?> GetSessionAsync(string sessionId)
@@ -109,60 +108,45 @@ public class JsonlMessageStorage : IMessageStorage
             .FirstOrDefault();
     }
 
-    public async Task UpdateSessionAsync(SessionRecord session)
+    public Task UpdateSessionAsync(SessionRecord session)
     {
-        await _lock.WaitAsync();
-        try
+        return _fileLock.RunAsync(() =>
         {
-            var sessions = await ReadAllSessionsAsync();
+            var sessions = ReadAllSessions();
             var index = sessions.FindIndex(s => s.Id == session.Id);
 
             if (index >= 0)
             {
                 sessions[index] = session;
-                await WriteAllSessionsAsync(sessions);
+                WriteAllSessions(sessions);
             }
-        }
-        finally
-        {
-            _lock.Release();
-        }
+        });
     }
 
-    public async Task UpdateSessionTitleAsync(string sessionId, string title)
+    public Task UpdateSessionTitleAsync(string sessionId, string title)
     {
-        await _lock.WaitAsync();
-        try
+        return _fileLock.RunAsync(() =>
         {
-            var sessions = await ReadAllSessionsAsync();
+            var sessions = ReadAllSessions();
             var session = sessions.FirstOrDefault(s => s.Id == sessionId);
             if (session != null)
             {
                 session.Title = title;
                 session.UpdatedAt = DateTime.UtcNow;
-                await WriteAllSessionsAsync(sessions);
+                WriteAllSessions(sessions);
             }
-        }
-        finally
-        {
-            _lock.Release();
-        }
+        });
     }
 
     public async Task DeleteSessionAsync(string sessionId)
     {
-        await _lock.WaitAsync();
-        try
+        await _fileLock.RunAsync(() =>
         {
             // 从索引中移除
-            var sessions = await ReadAllSessionsAsync();
+            var sessions = ReadAllSessions();
             sessions = sessions.Where(s => s.Id != sessionId).ToList();
-            await WriteAllSessionsAsync(sessions);
-        }
-        finally
-        {
-            _lock.Release();
-        }
+            WriteAllSessions(sessions);
+        });
 
         // 删除会话目录（在锁外执行，因为是独立操作）
         var sessionDir = GetSessionDir(sessionId);
@@ -172,68 +156,63 @@ public class JsonlMessageStorage : IMessageStorage
         }
     }
 
-    public async Task AddMessageAsync(string sessionId, MessageRecord message)
+    public Task AddMessageAsync(string sessionId, MessageRecord message)
     {
         var messagesFile = GetMessagesFilePath(sessionId);
-        await _lock.WaitAsync();
-        try
+        return _fileLock.RunAsync(() =>
         {
-            // 写入消息
-            await File.AppendAllTextAsync(messagesFile,
-                JsonSerializer.Serialize(message, JsonOptions) + Environment.NewLine);
+            // 追加消息（与索引更新同锁，避免与其他实例的写入交错）
+            AppendLine(messagesFile, JsonSerializer.Serialize(message, JsonOptions));
 
-            // 更新会话消息计数（在同一锁内完成）
-            var sessions = await ReadAllSessionsAsync();
+            // 更新会话消息计数
+            var sessions = ReadAllSessions();
             var session = sessions.FirstOrDefault(s => s.Id == sessionId);
             if (session != null)
             {
                 session.MessageCount++;
                 session.UpdatedAt = DateTime.UtcNow;
-                await WriteAllSessionsAsync(sessions);
+                WriteAllSessions(sessions);
             }
-        }
-        finally
-        {
-            _lock.Release();
-        }
+        });
     }
 
-    public async Task<List<MessageRecord>> GetMessagesAsync(string sessionId, int? limit = null)
+    public Task<List<MessageRecord>> GetMessagesAsync(string sessionId, int? limit = null)
     {
-        var messagesFile = GetMessagesFilePath(sessionId);
-        if (!File.Exists(messagesFile))
-            return [];
-
-        var lines = await File.ReadAllLinesAsync(messagesFile);
-        var messages = lines
-            .Where(l => !string.IsNullOrWhiteSpace(l))
-            .Select(l => JsonSerializer.Deserialize<MessageRecord>(l, JsonOptions)!)
-            .ToList();
-
-        if (limit.HasValue)
+        return Task.Run(() =>
         {
-            messages = messages.TakeLast(limit.Value).ToList();
-        }
+            var messagesFile = GetMessagesFilePath(sessionId);
+            if (!File.Exists(messagesFile))
+                return new List<MessageRecord>();
 
-        return messages;
+            var messages = ReadJsonl<MessageRecord>(messagesFile);
+
+            if (limit.HasValue)
+            {
+                messages = messages.TakeLast(limit.Value).ToList();
+            }
+
+            return messages;
+        });
     }
 
-    public async Task ClearMessagesAsync(string sessionId)
+    public Task ClearMessagesAsync(string sessionId)
     {
         var messagesFile = GetMessagesFilePath(sessionId);
-        if (File.Exists(messagesFile))
+        return _fileLock.RunAsync(() =>
         {
-            await File.WriteAllTextAsync(messagesFile, "");
-        }
+            // 清空消息文件
+            FileIoRetry.Run(() => File.WriteAllText(messagesFile, ""));
 
-        // 重置会话消息计数
-        var session = await GetSessionAsync(sessionId);
-        if (session != null)
-        {
-            session.MessageCount = 0;
-            session.UpdatedAt = DateTime.UtcNow;
-            await UpdateSessionAsync(session);
-        }
+            // 重置会话消息计数（在同一锁内完成）
+            var sessions = ReadAllSessions();
+            var session = sessions.FirstOrDefault(s => s.Id == sessionId);
+            if (session != null)
+            {
+                session.MessageCount = 0;
+                session.UpdatedAt = DateTime.UtcNow;
+                WriteAllSessions(sessions);
+            }
+        });
     }
 
     // --- 私有方法 ---
@@ -244,23 +223,71 @@ public class JsonlMessageStorage : IMessageStorage
 
     private string GetMessagesFilePath(string sessionId) => Path.Combine(GetSessionDir(sessionId), "messages.jsonl");
 
-    private async Task<List<SessionRecord>> ReadAllSessionsAsync()
-    {
-        var sessionsFile = GetSessionsFilePath();
-        if (!File.Exists(sessionsFile))
-            return [];
+    private Task<List<SessionRecord>> ReadAllSessionsAsync() => Task.Run(ReadAllSessions);
 
-        var lines = await File.ReadAllLinesAsync(sessionsFile);
-        return lines
-            .Where(l => !string.IsNullOrWhiteSpace(l))
-            .Select(l => JsonSerializer.Deserialize<SessionRecord>(l, JsonOptions)!)
-            .ToList();
+    private List<SessionRecord> ReadAllSessions() => ReadJsonl<SessionRecord>(GetSessionsFilePath());
+
+    /// <summary>
+    /// 读取 JSONL 文件。以 FileShare.ReadWrite | FileShare.Delete 打开，
+    /// 不阻塞其他实例的追加/原子替换。
+    /// </summary>
+    private static List<T> ReadJsonl<T>(string path)
+    {
+        return FileIoRetry.Run(() =>
+        {
+            if (!File.Exists(path))
+                return new List<T>();
+
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read,
+                FileShare.ReadWrite | FileShare.Delete);
+            using var reader = new StreamReader(stream);
+
+            var records = new List<T>();
+            while (reader.ReadLine() is { } line)
+            {
+                if (string.IsNullOrWhiteSpace(line))
+                    continue;
+                records.Add(JsonSerializer.Deserialize<T>(line, JsonOptions)!);
+            }
+            return records;
+        });
     }
 
-    private async Task WriteAllSessionsAsync(List<SessionRecord> sessions)
+    /// <summary>
+    /// 向 JSONL 文件追加一行。
+    /// </summary>
+    private static void AppendLine(string path, string line)
+    {
+        FileIoRetry.Run(() =>
+        {
+            using var stream = new FileStream(path, FileMode.Append, FileAccess.Write, FileShare.Read);
+            using var writer = new StreamWriter(stream);
+            writer.WriteLine(line);
+        });
+    }
+
+    /// <summary>
+    /// 重写会话索引：写临时文件后原子替换，避免截断重写在崩溃/冲突时损坏索引。
+    /// 仅可在持有 FileMutex 时调用。
+    /// </summary>
+    private void WriteAllSessions(List<SessionRecord> sessions)
     {
         var sessionsFile = GetSessionsFilePath();
-        var lines = sessions.Select(s => JsonSerializer.Serialize(s, JsonOptions));
-        await File.WriteAllLinesAsync(sessionsFile, lines);
+        var lines = sessions.Select(s => JsonSerializer.Serialize(s, JsonOptions)).ToList();
+        FileIoRetry.Run(() =>
+        {
+            var tempFile = sessionsFile + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                File.WriteAllLines(tempFile, lines);
+                File.Move(tempFile, sessionsFile, overwrite: true);
+            }
+            finally
+            {
+                if (File.Exists(tempFile))
+                    File.Delete(tempFile);
+            }
+            return true;
+        });
     }
 }
