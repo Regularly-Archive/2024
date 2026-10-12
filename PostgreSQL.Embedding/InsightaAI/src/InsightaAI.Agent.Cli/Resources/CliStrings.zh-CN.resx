@@ -130,13 +130,16 @@
     <value>要删除的会话 ID</value>
   </data>
   <data name="SessionsDeleteProjectOption" xml:space="preserve">
-    <value>删除指定项目的全部会话并解除项目注册</value>
+    <value>删除指定项目的全部会话并解除项目注册；未注册路径按工作目录匹配删除</value>
   </data>
   <data name="SessionsDeleteTargetRequired" xml:space="preserve">
     <value>请指定 --sessionId 或 --project 之一。</value>
   </data>
   <data name="SessionsDeleteProjectDoneFormat" xml:space="preserve">
     <value>已删除 {0} 个会话并解除项目注册：{1}</value>
+  </data>
+  <data name="SessionsDeleteProjectPathDoneFormat" xml:space="preserve">
+    <value>已删除 {0} 个会话，路径：{1}</value>
   </data>
   <data name="SessionsRenameDescription" xml:space="preserve">
     <value>重命名会话标题</value>

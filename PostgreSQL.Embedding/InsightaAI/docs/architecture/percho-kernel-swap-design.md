@@ -156,9 +156,15 @@ P2.1 完成前不动 renderer；映射层以**合成 Pi SessionEvent 帧**为产
 
 **实机验证（2026-10-09，Percho 桌面）：**纯文本流式 + thinking 折叠 + 工具卡（whereami 真实执行）+ 权限卡审批 → allowAlways 落盘 → 同会话 3 轮 resume（单 `messages.jsonl` 多轮、无新目录）+ 会话记忆 hook 正常；与 Pi 历史会话并存无冲突。
 
+**进展（2026-10-12，Percho 桌面侧栏）：**
+
+- ✅ 左侧边栏**会话列表与项目列表已可加载**（`sessions list --json` / `project list --json` 投影接入，projects-workdir 链路桌面侧打通）。
+- ✅ **删除项目 bug 已修复**（`project remove` 相关，2026-10-12 修复落地）。
+- ❌ **历史会话读取/加载未支持**：列表可见，但打开历史会话（`getSessionMessages`，`messages.jsonl` → SessionMessage[]）尚未接入——P2.3 未完成。
+
 ## 7.2 下一步目标（2026-10-09 与元培对齐后更新）
 
-1. **P2.3 历史回放**（下一站）：`getSessionMessages` 实现（`messages.jsonl` → SessionMessage[]）；Insighta 会话可恢复（listSessions 集成或固定入口）；标题生成（当前固定 "Insighta"）。验收：重启桌面后 Insighta 会话可打开、历史完整、继续对话不丢上下文。
+1. **P2.3 历史回放**（下一站；2026-10-12 状态：会话/项目列表加载已通，删除项目 bug 已修复，`getSessionMessages` 未实现，打开历史会话仍不可用）：`getSessionMessages` 实现（`messages.jsonl` → SessionMessage[]）；Insighta 会话可恢复（listSessions 集成或固定入口）；标题生成（当前固定 "Insighta"）。验收：重启桌面后 Insighta 会话可打开、历史完整、继续对话不丢上下文。
    - **同期做 TODO #25 中断恢复一致性**：桌面关窗口 = 强杀 run 子进程，悬空 tool_call 概率远高于 CLI；P2.3 验收恰恰依赖 resume 成功，不先修必踩坑。方案已有定论：`GetLlmHistoryAsync()` 投影层注入合成 tool 结果。
    - **同期做 bash 超时兜底**：默认 120s、`Kill(true)` + 保留已收输出。CLI 有人盯可杀进程，桌面端挂死无兜底不可接受。
 2. **P2.4 LAN**：observer 接 bridge 事件流（垫片上提为公共包装或单独接线）；手机端观察 Insighta 实时流 + 远程审批（M2）。**远程设置页红线**：P2.5 起 settings IPC 承载明文敏感配置，LAN 会话不得直读——LAN 投影层禁止 settings 通道或对 apiKey / MCP env / headers 做字段过滤；CLI 输出层不承担此职责（本机信任域原样输出）。

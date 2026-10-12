@@ -26,6 +26,7 @@ public static class CliStrings
     public static string SessionsDeleteProjectOption => Get(nameof(SessionsDeleteProjectOption));
     public static string SessionsDeleteTargetRequired => Get(nameof(SessionsDeleteTargetRequired));
     public static string SessionsDeleteProjectDoneFormat => Get(nameof(SessionsDeleteProjectDoneFormat));
+    public static string SessionsDeleteProjectPathDoneFormat => Get(nameof(SessionsDeleteProjectPathDoneFormat));
     public static string SessionsRenameDescription => Get(nameof(SessionsRenameDescription));
     public static string SessionsRenameSessionIdOption => Get(nameof(SessionsRenameSessionIdOption));
     public static string SessionsRenameTitleOption => Get(nameof(SessionsRenameTitleOption));

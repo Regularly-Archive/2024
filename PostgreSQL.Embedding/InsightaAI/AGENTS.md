@@ -333,6 +333,12 @@ Percho fork 桌面工作台（`docs/architecture/percho-fork-design.md`，分支
 - 存储拆分：`CliConfig` 保存拆写 `config.json`（偏好 + AuthConfig）与 `models.json`（ModelEntry），首次保存自动迁移旧单文件（`MigrateModelsIfNeeded`），实机验证 13 模型 key 一致。
 - **beta4 陷阱**：`SetHandler(handler, symbol)` 只做参数绑定、不注册 symbol——option/argument 必须显式 `AddOption`/`AddArgument`（`ConfigReadWrite.Bind` helper）；漏掉时帮助里无此参数且静默失效。后续所有新子命令都会踩。
 
+### Percho 桌面工作台进展（2026-10-12）
+
+- 桌面左侧边栏**会话列表与项目列表已可加载**（`sessions list --json` / `project list --json` 投影接入，projects-workdir 链路桌面侧打通）。
+- **删除项目 bug 已修复**（`project remove`，2026-10-12）。
+- **历史会话读取/加载未支持**：列表可见，但打开历史会话（`getSessionMessages`）未接入，P2.3 未完成。细节与后续计划见 `docs/architecture/percho-kernel-swap-design.md` §7.1/§7.2 与 `docs/architecture/projects-workdir-design.md`。
+
 ## 当前问题与改进方向
 
 ### 当前待办

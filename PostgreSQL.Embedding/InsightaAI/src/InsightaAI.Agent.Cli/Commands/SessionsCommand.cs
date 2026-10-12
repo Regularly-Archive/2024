@@ -135,11 +135,11 @@ public class SessionsCommand
     /// </summary>
     public async Task<int> ListAsync(string? projectFilter = null, bool json = false)
     {
-        ProjectRecord? project = null;
+        ProjectScope? scope = null;
         if (!string.IsNullOrWhiteSpace(projectFilter))
         {
-            project = await new JsonProjectStore().ResolveAsync(projectFilter);
-            if (project == null)
+            scope = await ResolveScopeAsync(projectFilter!);
+            if (scope == null)
             {
                 Console.Error.WriteLine(CliStrings.Format("ProjectNotFoundFormat", projectFilter));
                 return 1;
@@ -149,14 +149,14 @@ public class SessionsCommand
         // --json 是宿主投影：跳过交互分页，输出过滤后的全量
         if (json)
         {
-            var all = await GetAllAsync(project);
+            var all = await GetAllAsync(scope);
             Console.WriteLine(JsonSerializer.Serialize(
                 all.Select(ToJsonItem).ToList(), JsonOutputOptions));
             return 0;
         }
 
         var pageIndex = 0;
-        var sessions = await GetPageAsync(pageIndex, project);
+        var sessions = await GetPageAsync(pageIndex, scope);
 
         if (Console.IsInputRedirected || Console.IsOutputRedirected || sessions.Count == 0)
         {
@@ -183,7 +183,7 @@ public class SessionsCommand
                 }
 
                 pageIndex--;
-                sessions = await GetPageAsync(pageIndex, project);
+                sessions = await GetPageAsync(pageIndex, scope);
                 reachedEnd = sessions.Count < PageSize;
                 continue;
             }
@@ -193,7 +193,7 @@ public class SessionsCommand
                 continue;
             }
 
-            var nextPage = await GetPageAsync(pageIndex + 1, project);
+            var nextPage = await GetPageAsync(pageIndex + 1, scope);
             if (nextPage.Count == 0)
             {
                 reachedEnd = true;
@@ -248,24 +248,36 @@ public class SessionsCommand
 
     private async Task<int> DeleteByProjectAsync(string projectFilter)
     {
-        var project = await _projectStore.ResolveAsync(projectFilter);
-        if (project == null)
+        var scope = await ResolveScopeAsync(projectFilter);
+        if (scope == null)
         {
             _renderer.ShowError(CliStrings.Format("ProjectNotFoundFormat", projectFilter));
             return 1;
         }
 
-        var sessions = await GetAllAsync(project);
+        var sessions = await GetAllAsync(scope);
         foreach (var session in sessions)
         {
             await _storage.DeleteSessionAsync(session.Id);
         }
 
-        await _projectStore.RemoveAsync(project.Id);
-        _renderer.ShowSuccess(CliStrings.Format(
-            "SessionsDeleteProjectDoneFormat",
-            sessions.Count,
-            Markup.Escape(project.Id)));
+        if (scope.Project != null)
+        {
+            await _projectStore.RemoveAsync(scope.Project.Id);
+            _renderer.ShowSuccess(CliStrings.Format(
+                "SessionsDeleteProjectDoneFormat",
+                sessions.Count,
+                Markup.Escape(scope.Project.Id)));
+        }
+        else
+        {
+            // 未注册路径只清会话，不触碰项目注册表
+            _renderer.ShowSuccess(CliStrings.Format(
+                "SessionsDeleteProjectPathDoneFormat",
+                sessions.Count,
+                Markup.Escape(scope.PathScope!)));
+        }
+
         return 0;
     }
 
@@ -298,28 +310,52 @@ public class SessionsCommand
         return 0;
     }
 
-    private async Task<List<SessionRecord>> GetPageAsync(int pageIndex, ProjectRecord? project = null)
+    private async Task<List<SessionRecord>> GetPageAsync(int pageIndex, ProjectScope? scope = null)
     {
-        if (project == null)
+        if (scope == null)
         {
             return await _storage.GetSessionsAsync(offset: pageIndex * PageSize, limit: PageSize);
         }
 
-        // 按项目过滤：内存过滤 + 分页（历史会话兜底匹配见 MatchesProject）
-        var filtered = await GetAllAsync(project);
+        // 按项目过滤：内存过滤 + 分页（历史会话兜底匹配见 MatchesProject / MatchesPath）
+        var filtered = await GetAllAsync(scope);
         return filtered
             .Skip(pageIndex * PageSize)
             .Take(PageSize)
             .ToList();
     }
 
-    private async Task<List<SessionRecord>> GetAllAsync(ProjectRecord? project)
+    private async Task<List<SessionRecord>> GetAllAsync(ProjectScope? scope)
     {
         var all = await _storage.GetSessionsAsync(offset: 0, limit: int.MaxValue);
-        return project == null
+        return scope == null
             ? all
-            : all.Where(session => MatchesProject(session, project)).ToList();
+            : all.Where(session => MatchesScope(session, scope)).ToList();
     }
+
+    /// <summary>
+    /// 解析 --project 目标：注册项目（Id/名称/路径）或未注册路径兜底。
+    /// 兜底零匹配时返回 null（防 typo），调用方沿用 ProjectNotFoundFormat。
+    /// </summary>
+    private async Task<ProjectScope?> ResolveScopeAsync(string projectFilter)
+    {
+        var project = await _projectStore.ResolveAsync(projectFilter);
+        if (project != null)
+        {
+            return new ProjectScope(project, null);
+        }
+
+        // 宿主按工作目录分组的项目可能从未在 CLI 注册（如临时目录）：按归一化路径兜底
+        var all = await _storage.GetSessionsAsync(offset: 0, limit: int.MaxValue);
+        return all.Any(session => MatchesPath(session, projectFilter))
+            ? new ProjectScope(null, projectFilter)
+            : null;
+    }
+
+    private static bool MatchesScope(SessionRecord session, ProjectScope scope) =>
+        scope.Project != null
+            ? MatchesProject(session, scope.Project)
+            : MatchesPath(session, scope.PathScope!);
 
     private static bool MatchesProject(SessionRecord session, ProjectRecord project)
     {
@@ -333,6 +369,13 @@ public class SessionsCommand
             && !string.IsNullOrEmpty(session.WorkDir)
             && PathNormalizer.Matches(session.WorkDir, project.Path);
     }
+
+    private static bool MatchesPath(SessionRecord session, string path) =>
+        !string.IsNullOrEmpty(session.WorkDir)
+        && PathNormalizer.Matches(session.WorkDir, path);
+
+    /// <summary>--project 解析结果：注册项目或未注册路径兜底作用域。</summary>
+    private sealed record ProjectScope(ProjectRecord? Project, string? PathScope);
 
     private static SessionJsonItem ToJsonItem(SessionRecord session) => new(
         session.Id,

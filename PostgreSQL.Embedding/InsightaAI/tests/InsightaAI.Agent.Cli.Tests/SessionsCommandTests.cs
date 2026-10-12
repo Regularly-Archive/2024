@@ -180,6 +180,73 @@ public class SessionsCommandTests : IDisposable
         Assert.NotNull(await _store.ResolveAsync(otherProject.Id));
     }
 
+    // ---------- delete 未注册路径兜底 ----------
+
+    [Fact]
+    public async Task DeleteAsync_ByProject_UnregisteredPath_ShouldFallbackToWorkDir()
+    {
+        var workDir = NewProjectDir("tmp-work");
+        var otherDir = NewProjectDir("elsewhere");
+        var unregisteredA = await NewSessionAsync(workDir: workDir);
+        // 路径兜底不限 ProjectId：宿主按 cwd 分组，ProjectId 可能指向别处
+        var unregisteredB = await NewSessionAsync(projectId: "proj-x", workDir: workDir);
+        var kept = await NewSessionAsync(workDir: otherDir);
+        var registered = await _store.UpsertAsync(NewProjectDir("keep"));
+
+        var exitCode = await _command.DeleteAsync(null, workDir);
+
+        Assert.Equal(0, exitCode);
+        Assert.Null(await _storage.GetMainSessionAsync(unregisteredA.Id));
+        Assert.Null(await _storage.GetMainSessionAsync(unregisteredB.Id));
+        Assert.NotNull(await _storage.GetMainSessionAsync(kept.Id));
+        // 未注册路径只清会话，不写注册表
+        Assert.Null(await _store.ResolveAsync(workDir));
+        Assert.NotNull(await _store.ResolveAsync(registered.Id));
+    }
+
+    [Fact]
+    public async Task DeleteAsync_ByProject_UnregisteredPath_ShouldFail_WhenNoSessionsMatch()
+    {
+        var kept = await NewSessionAsync(workDir: NewProjectDir("elsewhere"));
+        var emptyDir = NewProjectDir("empty-work");
+
+        var exitCode = await _command.DeleteAsync(null, emptyDir);
+
+        Assert.Equal(1, exitCode);
+        Assert.NotNull(await _storage.GetMainSessionAsync(kept.Id));
+    }
+
+    // ---------- list 未注册路径兜底 ----------
+
+    [Fact]
+    public async Task ListAsync_ByProject_UnregisteredPath_ShouldFilterByWorkDir()
+    {
+        var workDir = NewProjectDir("tmp-work");
+        var mine = await NewSessionAsync(workDir: workDir);
+        var other = await NewSessionAsync(workDir: NewProjectDir("elsewhere"));
+
+        var original = Console.Out;
+        var buffer = new StringWriter();
+        Console.SetOut(buffer);
+        int exitCode;
+        try
+        {
+            exitCode = await _command.ListAsync(workDir, json: true);
+        }
+        finally
+        {
+            Console.SetOut(original);
+        }
+
+        Assert.Equal(0, exitCode);
+        var items = System.Text.Json.JsonSerializer.Deserialize<List<SessionJsonItem>>(
+            buffer.ToString(),
+            new System.Text.Json.JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+        Assert.NotNull(items);
+        Assert.Contains(items!, s => s.Id == mine.Id);
+        Assert.DoesNotContain(items!, s => s.Id == other.Id);
+    }
+
     private string NewProjectDir(string name)
     {
         var dir = Path.Combine(_tempDir, name);
