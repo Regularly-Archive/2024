@@ -1,4 +1,4 @@
-using InsightaAI.Agent.Cli.Models;
+﻿using InsightaAI.Agent.Cli.Models;
 using InsightaAI.Agent.Cli.Run;
 using InsightaAI.Agent.Cli.Services;
 using InsightaAI.Agent.Models;
@@ -101,6 +101,7 @@ public sealed class RunProtocolTests
         var storage = new JsonlMessageStorage(root);
         using var loggerFactory = LoggerFactory.Create(_ => { });
         using var llm = new MockLlmClient(response: "run completed",
+            shortCircuitTitleRequests: true,
             firstResponseToolCalls: useToolAndTelemetry
                 ? [new ToolCallBlock { Id = "clock-call", Name = "whereami", Arguments = JsonSerializer.SerializeToElement(new { }) }]
                 : null);
@@ -221,7 +222,7 @@ public sealed class RunProtocolTests
     {
         var storage = new JsonlMessageStorage(Path.Combine(Path.GetTempPath(), "insighta-run-tests", Guid.NewGuid().ToString("N")));
         using var loggerFactory = LoggerFactory.Create(_ => { });
-        using var llm = new MockLlmClient();
+        using var llm = new MockLlmClient(shortCircuitTitleRequests: true);
         var application = new RunApplication(storage, new AgentFactory(storage, loggerFactory, new InsightaAI.LLM.LlmClientFactory()), new InsightaAI.LLM.LlmClientFactory(), CreateConfig(), CreateAuth(), (_, _) => llm);
         using var output = new StringWriter();
 
@@ -243,7 +244,7 @@ public sealed class RunProtocolTests
     {
         var storage = new JsonlMessageStorage(Path.Combine(Path.GetTempPath(), "insighta-run-tests", Guid.NewGuid().ToString("N")));
         using var loggerFactory = LoggerFactory.Create(_ => { });
-        using var llm = new MockLlmClient();
+        using var llm = new MockLlmClient(shortCircuitTitleRequests: true);
         var profile = new InsightaSubagentDefinition { Id = "runner", Name = "Runner", ToolNames = ["read_file"] };
         var application = new RunApplication(
             storage, new AgentFactory(storage, loggerFactory, new InsightaAI.LLM.LlmClientFactory()), new InsightaAI.LLM.LlmClientFactory(), CreateConfig(), CreateAuth(), (_, _) => llm,
@@ -272,7 +273,7 @@ public sealed class RunProtocolTests
         var storage = new JsonlMessageStorage(
             Path.Combine(Path.GetTempPath(), "insighta-run-thinking-tests", Guid.NewGuid().ToString("N")));
         using var loggerFactory = LoggerFactory.Create(_ => { });
-        using var llm = new MockLlmClient(response: "run completed");
+        using var llm = new MockLlmClient(response: "run completed", shortCircuitTitleRequests: true);
         var application = new RunApplication(
             storage,
             new AgentFactory(storage, loggerFactory, new InsightaAI.LLM.LlmClientFactory()),
@@ -286,8 +287,8 @@ public sealed class RunProtocolTests
             new RunRequest { Input = "say hello", Thinking = thinking }, output);
 
         Assert.Equal(ExitCodes.Success, result.ExitCode);
-        // [0] = the main turn; later entries are summary-service calls sharing the same mock.
-        Assert.Equal(thinking, llm.Requests[0].ReasoningPreference);
+        // [0] may be the title request; the main turn is the first non-title request.
+        Assert.Equal(thinking, MainTurnRequest(llm.Requests).ReasoningPreference);
     }
 
     [Fact]
@@ -296,7 +297,7 @@ public sealed class RunProtocolTests
         var storage = new JsonlMessageStorage(
             Path.Combine(Path.GetTempPath(), "insighta-run-thinking-tests", Guid.NewGuid().ToString("N")));
         using var loggerFactory = LoggerFactory.Create(_ => { });
-        using var llm = new MockLlmClient(response: "run completed");
+        using var llm = new MockLlmClient(response: "run completed", shortCircuitTitleRequests: true);
         var application = new RunApplication(
             storage,
             new AgentFactory(storage, loggerFactory, new InsightaAI.LLM.LlmClientFactory()),
@@ -309,8 +310,72 @@ public sealed class RunProtocolTests
         var result = await application.ExecuteAsync(new RunRequest { Input = "say hello" }, output);
 
         Assert.Equal(ExitCodes.Success, result.ExitCode);
-        Assert.Equal(ReasoningPreference.Default, llm.Requests[0].ReasoningPreference);
+        Assert.Equal(ReasoningPreference.Default, MainTurnRequest(llm.Requests).ReasoningPreference);
     }
+
+    [Fact]
+    public async Task RunApplication_Should_Generate_Title_For_New_Session()
+    {
+        var storage = new JsonlMessageStorage(
+            Path.Combine(Path.GetTempPath(), "insighta-run-title-tests", Guid.NewGuid().ToString("N")));
+        using var loggerFactory = LoggerFactory.Create(_ => { });
+        using var llm = new MockLlmClient(response: "run completed", shortCircuitTitleRequests: true);
+        var application = new RunApplication(
+            storage,
+            new AgentFactory(storage, loggerFactory, new InsightaAI.LLM.LlmClientFactory()),
+            new InsightaAI.LLM.LlmClientFactory(),
+            CreateConfig(),
+            CreateAuth(),
+            (_, _) => llm);
+        using var output = new StringWriter();
+
+        var result = await application.ExecuteAsync(new RunRequest { Input = "say hello" }, output);
+
+        Assert.Equal(ExitCodes.Success, result.ExitCode);
+        Assert.Equal(1, CountTitleRequests(llm.Requests));
+        var session = await storage.GetMainSessionAsync(result.SessionId!);
+        Assert.False(string.IsNullOrWhiteSpace(session!.Title));
+    }
+
+    [Fact]
+    public async Task RunApplication_Should_Not_Regenerate_Title_When_Already_Set()
+    {
+        var storage = new JsonlMessageStorage(
+            Path.Combine(Path.GetTempPath(), "insighta-run-title-tests", Guid.NewGuid().ToString("N")));
+        using var loggerFactory = LoggerFactory.Create(_ => { });
+        using var llm = new MockLlmClient(response: "run completed", shortCircuitTitleRequests: true);
+        var application = new RunApplication(
+            storage,
+            new AgentFactory(storage, loggerFactory, new InsightaAI.LLM.LlmClientFactory()),
+            new InsightaAI.LLM.LlmClientFactory(),
+            CreateConfig(),
+            CreateAuth(),
+            (_, _) => llm);
+        using var output = new StringWriter();
+
+        var first = await application.ExecuteAsync(new RunRequest { Input = "say hello" }, output);
+        await storage.UpdateSessionTitleAsync(first.SessionId!, "Existing title");
+        var titleRequestsAfterFirstRun = CountTitleRequests(llm.Requests);
+
+        await application.ExecuteAsync(
+            new RunRequest { Input = "again", SessionId = first.SessionId }, output);
+
+        var session = await storage.GetMainSessionAsync(first.SessionId!);
+        Assert.Equal("Existing title", session!.Title);
+        Assert.Equal(titleRequestsAfterFirstRun, CountTitleRequests(llm.Requests));
+    }
+
+    private static int CountTitleRequests(IReadOnlyList<LlmRequest> requests) =>
+        requests.Count(IsTitleRequest);
+
+    private static bool IsTitleRequest(LlmRequest request) =>
+        request.Messages.Any(message =>
+            message.Content.Any(block => block is TextBlock { Text: not null } text &&
+                text.Text.Contains("<initial-user-message>", StringComparison.Ordinal)));
+
+    /// <summary>The main-turn request, skipping auxiliary calls (title generation, summaries).</summary>
+    private static LlmRequest MainTurnRequest(IReadOnlyList<LlmRequest> requests) =>
+        requests.First(request => !IsTitleRequest(request));
 
     [Fact]
     public async Task RunStarted_Should_Carry_Timestamp_And_Session_Title()
@@ -318,7 +383,7 @@ public sealed class RunProtocolTests
         var storage = new JsonlMessageStorage(
             Path.Combine(Path.GetTempPath(), "insighta-run-thinking-tests", Guid.NewGuid().ToString("N")));
         using var loggerFactory = LoggerFactory.Create(_ => { });
-        using var llm = new MockLlmClient(response: "run completed");
+        using var llm = new MockLlmClient(response: "run completed", shortCircuitTitleRequests: true);
         var application = new RunApplication(
             storage,
             new AgentFactory(storage, loggerFactory, new InsightaAI.LLM.LlmClientFactory()),
@@ -334,7 +399,8 @@ public sealed class RunProtocolTests
         var lines = output.ToString().Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries);
         var started = JsonDocument.Parse(lines[0]).RootElement;
         Assert.Equal("run.started", started.GetProperty("type").GetString());
-        Assert.Null(started.GetProperty("title").GetString()); // fresh run: no title yet
+        // Title generation runs before the main turn, so a fresh run already carries its name.
+        Assert.False(string.IsNullOrWhiteSpace(started.GetProperty("title").GetString()));
         var timestamp = DateTime.Parse(started.GetProperty("timestamp").GetString()!);
         Assert.True(timestamp > DateTime.UtcNow.AddMinutes(-1), "timestamp should be a recent UTC instant.");
 

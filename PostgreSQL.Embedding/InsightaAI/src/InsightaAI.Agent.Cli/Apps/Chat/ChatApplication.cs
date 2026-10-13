@@ -276,12 +276,9 @@ public sealed class ChatApplication : IChatApplication
                 continue;
             }
 
-            if (session.TryBeginTitleGeneration())
-            {
-                // Title generation is auxiliary work. It must not delay the next user prompt
-                // after the main agent response has already completed.
-                _ = GenerateAndSaveSessionTitleAsync(session, summaryService, userInput);
-            }
+            // Title generation is auxiliary work. It must not delay the next user prompt
+            // after the main agent response has already completed.
+            _ = session.GenerateTitleIfNeededAsync(summaryService, userInput);
 
             // 构建上下文（用户消息由 Agent 自动持久化）
             var context = new AgentContext
@@ -292,24 +289,6 @@ public sealed class ChatApplication : IChatApplication
 
             // 执行 Agent（消息持久化由 Agent 通过 IMessageStorage 自动处理）
             await ExecuteAgentAsync(currentAgent, userInput, context);
-        }
-    }
-
-    private static async Task GenerateAndSaveSessionTitleAsync(
-        ChatSession session,
-        ISummaryService summaryService,
-        string initialUserMessage)
-    {
-        try
-        {
-            var title = await summaryService.GenerateTitleAsync(initialUserMessage);
-
-            if (!string.IsNullOrWhiteSpace(title))
-                await session.UpdateTitleAsync(title);
-        }
-        catch
-        {
-            // Title generation is best-effort and must not affect the chat loop.
         }
     }
 

@@ -86,6 +86,7 @@ Pi 侧词汇表提取自 transcript reducer/mapping 实际处理的变体：
 | compaction_start / compaction_end | AgentContextCompactedEvent（含 strategy / pre-post tokens / messages 指标） | ✅ **直通**——事件已存在，run 协议经 agent.event 原样透出（`$type=agentContextCompacted`，序列化测试锁定）；Pi 侧 start/end 可由单事件合成 |
 | auto_retry_start / auto_retry_end | LLM Resilience OnRetry（现仅 Warning 日志） | ❌ v1 丢弃（2026-10-04 元培确认） |
 | queue_update | Percho 自有排队（backend 实现，与内核无关） | ✅ 不经内核 |
+| session_info_changed（🆕 2026-10-13 补，初版漏提取：处理在 use-session-event-bridge 而非 transcript reducer） | Insighta `run.started.title` 字段合成（标题主回合前同步生成，帧必带；bridge.wireRun 翻译，desktop 会话命名修复） | ✅ 事件合成（同 compaction 的合成模式）；renderer 零改动 |
 | bash / edit / read / write / grep / glob / ls / image（工具特化卡片） | 按工具名特化渲染 → 改挂 Insighta 工具名（read_file/edit_file/bash/web_fetch...） | 🔄 改映射表 |
 | stream_guard_tripped / subagent_mutex | Percho 自有合成事件 | ✅ 保留机制 |
 

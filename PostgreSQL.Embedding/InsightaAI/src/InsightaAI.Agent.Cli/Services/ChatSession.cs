@@ -1,3 +1,4 @@
+using InsightaAI.Agent.Context.Summary;
 using InsightaAI.Agent.Storage;
 using InsightaAI.LLM.Models;
 
@@ -47,6 +48,27 @@ public class ChatSession
 
         _titleGenerationAttempted = true;
         return true;
+    }
+
+    /// <summary>
+    /// Generates and persists the session title for the first user input (best-effort).
+    /// Shared by the chat loop (fire-and-forget) and the run protocol (awaited before exit).
+    /// </summary>
+    public async Task GenerateTitleIfNeededAsync(ISummaryService summaryService, string initialUserMessage)
+    {
+        if (!TryBeginTitleGeneration())
+            return;
+
+        try
+        {
+            var title = await summaryService.GenerateTitleAsync(initialUserMessage).ConfigureAwait(false);
+            if (!string.IsNullOrWhiteSpace(title))
+                await UpdateTitleAsync(title).ConfigureAwait(false);
+        }
+        catch
+        {
+            // Title generation is best-effort and must not affect the main loop.
+        }
     }
 
     /// <summary>

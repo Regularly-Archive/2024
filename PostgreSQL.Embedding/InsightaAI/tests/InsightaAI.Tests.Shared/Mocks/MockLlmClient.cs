@@ -16,6 +16,7 @@ public class MockLlmClient : ILlmClient
     private readonly ToolCallBlock[]? _alwaysToolCalls;
     private readonly DoneReason _firstFinishReason;
     private readonly DoneReason _secondFinishReason;
+    private readonly bool _shortCircuitTitleRequests;
     private int _callCount = 0;
 
     public int CallCount => _callCount;
@@ -30,7 +31,8 @@ public class MockLlmClient : ILlmClient
         string? secondResponse = null,
         ToolCallBlock[]? alwaysToolCalls = null,
         DoneReason firstFinishReason = DoneReason.Complete,
-        DoneReason secondFinishReason = DoneReason.Complete)
+        DoneReason secondFinishReason = DoneReason.Complete,
+        bool shortCircuitTitleRequests = false)
     {
         _response = response ?? "Default response";
         _firstResponseToolCalls = firstResponseToolCalls;
@@ -38,12 +40,20 @@ public class MockLlmClient : ILlmClient
         _alwaysToolCalls = alwaysToolCalls;
         _firstFinishReason = firstFinishReason;
         _secondFinishReason = secondFinishReason;
+        _shortCircuitTitleRequests = shortCircuitTitleRequests;
     }
 
     public LlmStream Streaming(LlmRequest request)
     {
-        _callCount++;
         Requests.Add(request);
+
+        // Title-generation calls ride the same client; when short-circuiting is on they
+        // must not consume the scripted main-turn sequence (_callCount drives
+        // firstResponseToolCalls / second responses).
+        if (_shortCircuitTitleRequests && IsTitleGenerationRequest(request))
+            return new MockLlmStream(_response ?? "Default response");
+
+        _callCount++;
 
         ToolCallBlock[]? toolCalls = null;
         string text;
@@ -72,8 +82,21 @@ public class MockLlmClient : ILlmClient
 
     public Task<LlmResponse> CompleteAsync(LlmRequest request, CancellationToken cancellationToken = default)
     {
-        _callCount++;
         Requests.Add(request);
+
+        if (_shortCircuitTitleRequests && IsTitleGenerationRequest(request))
+        {
+            var titleText = _response ?? "Default response";
+            return Task.FromResult(new LlmResponse
+            {
+                Model = request.Model,
+                Content = [new TextBlock { Text = titleText }],
+                FinishReason = DoneReason.Complete,
+                Usage = new TokenUsage { InputTokens = 10, OutputTokens = 20 }
+            });
+        }
+
+        _callCount++;
         var text = _callCount == 1 ? _response : (_secondResponse ?? _response);
 
         var content = new List<ContentBlock> { new TextBlock { Text = text } };
@@ -93,6 +116,11 @@ public class MockLlmClient : ILlmClient
             Usage = new TokenUsage { InputTokens = 10, OutputTokens = 20 }
         });
     }
+
+    private static bool IsTitleGenerationRequest(LlmRequest request) =>
+        request.Messages.Any(message => message.Content.Any(block =>
+            block is TextBlock { Text: not null } text &&
+            text.Text.Contains("<initial-user-message>", StringComparison.Ordinal)));
 }
 
 /// <summary>

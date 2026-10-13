@@ -133,6 +133,12 @@ public sealed class RunApplication
             sessionId = session.SessionId;
             options = options with { SessionId = session.SessionId };
 
+            // The host (desktop) refreshes its session list as soon as the run completes, so
+            // unlike chat's fire-and-forget the title must exist before the main turn starts:
+            // run.started already carries the fresh title and the list never shows a fallback.
+            await GenerateTitleBeforeRunAsync(session, options.SummaryService, request.Input, cancellationToken)
+                .ConfigureAwait(false);
+
             agent = await _agentFactory.CreateAsync(options, cancellationToken).ConfigureAwait(false);
 
             if (request.Permission == RunPermissionMode.Ipc)
@@ -214,6 +220,28 @@ public sealed class RunApplication
 
     /// <summary>Max time a tool call may stay suspended waiting for a host decision.</summary>
     private static readonly TimeSpan IpcPermissionTimeout = TimeSpan.FromMinutes(10);
+
+    /// <summary>Max time title generation may delay the main turn.</summary>
+    private static readonly TimeSpan TitleGenerationBudget = TimeSpan.FromSeconds(10);
+
+    /// <summary>
+    /// Generates the session title within a bounded budget before the main turn starts.
+    /// Best-effort: sessions without a title stay unnamed on timeout and a later resume
+    /// run retries; an existing title (resumed sessions) skips generation entirely.
+    /// </summary>
+    private static async Task GenerateTitleBeforeRunAsync(
+        ChatSession session, ISummaryService summaryService, string input, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await session.GenerateTitleIfNeededAsync(summaryService, input)
+                .WaitAsync(TitleGenerationBudget, cancellationToken).ConfigureAwait(false);
+        }
+        catch (TimeoutException)
+        {
+            // The abandoned task must not keep delaying the run; the title simply stays unset.
+        }
+    }
 
     private static async Task StartPermissionResponseReaderAsync(
         TextReader stdin,
