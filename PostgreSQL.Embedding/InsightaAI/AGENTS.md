@@ -333,11 +333,19 @@ Percho fork 桌面工作台（`docs/architecture/percho-fork-design.md`，分支
 - 存储拆分：`CliConfig` 保存拆写 `config.json`（偏好 + AuthConfig）与 `models.json`（ModelEntry），首次保存自动迁移旧单文件（`MigrateModelsIfNeeded`），实机验证 13 模型 key 一致。
 - **beta4 陷阱**：`SetHandler(handler, symbol)` 只做参数绑定、不注册 symbol——option/argument 必须显式 `AddOption`/`AddArgument`（`ConfigReadWrite.Bind` helper）；漏掉时帮助里无此参数且静默失效。后续所有新子命令都会踩。
 
-### Percho 桌面工作台进展（2026-10-12）
+### Percho 桌面工作台进展（2026-10-13）
 
-- 桌面左侧边栏**会话列表与项目列表已可加载**（`sessions list --json` / `project list --json` 投影接入，projects-workdir 链路桌面侧打通）。
-- **删除项目 bug 已修复**（`project remove`，2026-10-12）。
-- **历史会话读取/加载未支持**：列表可见，但打开历史会话（`getSessionMessages`）未接入，P2.3 未完成。细节与后续计划见 `docs/architecture/percho-kernel-swap-design.md` §7.1/§7.2 与 `docs/architecture/projects-workdir-design.md`。
+- 桌面左侧边栏**会话列表与项目列表已可加载**（`sessions list --json` / `project list --json` 投影接入，projects-workdir 链路桌面侧打通）；**删除项目 bug 已修复**（`project remove`，2026-10-12）。
+- **P2.3 历史回放主体已完成**（2026-10-12/13）：session replay（desktop `c72e2de`，`messages.jsonl` → SessionMessage 投影 + EISDIR 容错）、resume via registerHandle（`6845671`）、标题链路（run.started.title 有界生成 + `session_info_changed` 回填，desktop `25b0a02` / 主仓库 `2c7757a`，CLI 版本 alpha.5）。验收正常路径已通。
+- **品牌重命名**：桌面 UI 文案 Percho → Insighta（`3a464d7`）；协议名不动（`@percho/*`、`window.PerchoUI`、`percho-lan-token`、`~/.percho/`）。
+- **数据源决策（元培 2026-10-13）**：`~/.percho/daily` 旧数据不迁移，desktop 完全以 Insighta 会话为数据源。
+- **遗留**：TODO #25 强杀后悬空 tool_call resume 400（分析定论、修复暂缓）；下一站 P2.5 设置域切换（`run --model` + `config get --json` 契约面），P2.4 LAN 靠后。
+
+### Bash 执行超时兜底（9a2e2dd，2026-10-13）
+
+- `LocalShellExecutor` 默认 **120s**（`DefaultTimeout` 常量，构造可覆盖）：超时 `Kill(true)` 进程树 → 排空管道（5s 上限防挂）→ 保留已收输出，`ShellResult.TimedOut` 标记 + `ExitCode = -1`；外部取消语义不变（OCE 传播）。超时与取消共用 linked CTS 的一个 Kill 注册。
+- `BashTool` 超时结果追加 `[timeout]` 行（指引拆小任务/后台运行），`Description` 声明 120s 上限。**每次调用级 timeout 故意不暴露**：超时是宿主策略，不可被模型参数绕过；配置化走 `CliConfig`/`AgentConfig` → 构造函数注入（未做，120s 暂够用）。
+- 动机：桌面端（Percho）无人值守，挂死命令必须有兜底；percho-kernel-swap-design §7.2 P2.3 前置项。
 
 ## 当前问题与改进方向
 
@@ -364,6 +372,7 @@ Agent 服务生命周期已明确：当前 Agent 私有 Provider 只支持 Singl
 - 2026-09-20：read_image 视觉工具实机验证：本地路径 + sinaimg URL + 中文 prompt 透传 + 未配置错误分支全部通过；glm-5.3-flash 实测收图。完整测试 598 项通过（新增 30 项）。
 - 2026-10-03：输出收尾管线实机验证——researcher 子 Agent 空文本（thinking 截断）→ 指令重试 ×2 → 续写 ×2 → 收敛全链路；同日两个真实调研任务（孙燕姿/田馥甄横向对比）各触发 1 轮续写（output 11.6K/17.3K tokens）后 Completed，会话历史无空 assistant 消息、最终消息单条完整。全量测试 616/616。
 - 2026-10-08：IPC stdin 阻塞修复 roundtrip 实测通过（19.1s，7 项全 PASS）；会话级权限持久化实弹验证——run1 回 allowAlways 后 permissions.json 落盘，run2 resume 同会话 0 次 permission.request 且 bash 正常执行。全量测试 420/420（新增 8）。
+- 2026-10-13：bash 超时兜底定向测试 4 项（超时终止+保留部分输出、外部取消 OCE、正常完成、BashTool 渲染）；`InsightaAI.Agent.Tests` 390/390、`InsightaAI.Agent.Cli.Tests` 103/103。
 
 ## 愿景与里程碑
 
