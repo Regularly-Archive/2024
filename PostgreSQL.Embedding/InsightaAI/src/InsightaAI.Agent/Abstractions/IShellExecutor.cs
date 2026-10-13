@@ -60,4 +60,9 @@ public record ShellResult
     /// 执行耗时
     /// </summary>
     public TimeSpan Duration { get; init; }
+
+    /// <summary>
+    /// 命令是否因超出执行超时被终止（ExitCode 为 -1，已产生的输出仍保留在 Stdout/Stderr）
+    /// </summary>
+    public bool TimedOut { get; init; }
 }

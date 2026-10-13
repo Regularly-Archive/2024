@@ -166,7 +166,7 @@ P2.1 完成前不动 renderer；映射层以**合成 Pi SessionEvent 帧**为产
 
 1. **P2.3 历史回放**（下一站；2026-10-12 状态：会话/项目列表加载已通，删除项目 bug 已修复，`getSessionMessages` 未实现，打开历史会话仍不可用）：`getSessionMessages` 实现（`messages.jsonl` → SessionMessage[]）；Insighta 会话可恢复（listSessions 集成或固定入口）；标题生成（当前固定 "Insighta"）。验收：重启桌面后 Insighta 会话可打开、历史完整、继续对话不丢上下文。
    - **同期做 TODO #25 中断恢复一致性**：桌面关窗口 = 强杀 run 子进程，悬空 tool_call 概率远高于 CLI；P2.3 验收恰恰依赖 resume 成功，不先修必踩坑。方案已有定论：`GetLlmHistoryAsync()` 投影层注入合成 tool 结果。
-   - **同期做 bash 超时兜底**：默认 120s、`Kill(true)` + 保留已收输出。CLI 有人盯可杀进程，桌面端挂死无兜底不可接受。
+   - **同期做 bash 超时兜底**（2026-10-13 完成）：`LocalShellExecutor` 默认 120s（构造可覆盖），超时 `Kill(true)` 进程树后排空管道、保留已收输出，`ShellResult.TimedOut` 标记 + BashTool 渲染 `[timeout]` 行指引模型拆步或后台运行；外部取消语义不变（OCE 传播）。
 2. **P2.4 LAN**：observer 接 bridge 事件流（垫片上提为公共包装或单独接线）；手机端观察 Insighta 实时流 + 远程审批（M2）。**远程设置页红线**：P2.5 起 settings IPC 承载明文敏感配置，LAN 会话不得直读——LAN 投影层禁止 settings 通道或对 apiKey / MCP env / headers 做字段过滤；CLI 输出层不承担此职责（本机信任域原样输出）。
 3. **P2.5 设置域切换**（2026-10-09 新增，元培确认）：桌面设置页从 Pi 域配置切到 Insighta 配置，**CLI 命令面作为契约**，桌面不直读 `~/.insighta/` 配置文件——配置分层合并（默认值 < 配置文件 < 环境变量 < 部署覆盖）后的有效视图只在 C# 侧，桌面复刻合并语义必然漂移。
    - **现状缝隙**：`agent-host.ts` spawn 不传 model/provider，桌面设置页写的是 Pi 域配置，对 Insighta 会话完全不生效（用户选了模型、会话仍用 CLI 默认模型）。

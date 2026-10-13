@@ -21,6 +21,26 @@ public sealed class BashToolTests
     }
 
     [Fact]
+    public async Task ExecuteAsync_ShouldAnnotateTimedOutResults()
+    {
+        var tool = new BashTool(new StubShellExecutor(new ShellResult
+        {
+            Stdout = "partial output",
+            ExitCode = -1,
+            TimedOut = true
+        }));
+
+        var result = await tool.ExecuteAsync(
+            new Dictionary<string, object> { ["command"] = "test" }, CreateContext());
+
+        var text = result.Content.OfType<TextBlock>().Single().Text;
+        Assert.Contains("partial output", text);
+        Assert.Contains("[timeout]", text);
+        Assert.Contains("120s", text);
+        Assert.Contains("[exit_code] -1", text);
+    }
+
+    [Fact]
     public async Task ExecuteAsync_ShouldPropagateCancellation()
     {
         var tool = new BashTool(new StubShellExecutor(new OperationCanceledException()));

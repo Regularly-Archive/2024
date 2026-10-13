@@ -15,7 +15,8 @@ public sealed record ShellCommandLog
     public string? WorkingDirectory { get; init; }
     public int ExitCode { get; init; }
     public TimeSpan Duration { get; init; }
-    public bool Success => ExitCode == 0;
+    public bool TimedOut { get; init; }
+    public bool Success => ExitCode == 0 && !TimedOut;
 }
 
 /// <summary>
@@ -24,16 +25,24 @@ public sealed record ShellCommandLog
 /// </summary>
 public class LocalShellExecutor : IStreamingShellExecutor
 {
+    /// <summary>
+    /// 默认执行超时。CLI 场景有人盯可以手动中止，桌面端（Percho）无人值守，
+    /// 挂死的命令必须有兜底，否则整个会话卡死在工具执行上。
+    /// </summary>
+    public static readonly TimeSpan DefaultTimeout = TimeSpan.FromSeconds(120);
+
     private readonly bool _isWindows;
+    private readonly TimeSpan _timeout;
 
     /// <summary>
     /// 命令执行日志事件（用于审计）
     /// </summary>
     public static event Action<ShellCommandLog>? OnCommandExecuted;
 
-    public LocalShellExecutor()
+    public LocalShellExecutor(TimeSpan? timeout = null)
     {
         _isWindows = RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
+        _timeout = timeout ?? DefaultTimeout;
     }
 
     public async Task<ShellResult> ExecuteAsync(
@@ -94,11 +103,32 @@ public class LocalShellExecutor : IStreamingShellExecutor
             var stdoutTask = ReadOutputAsync(process.StandardOutput, ToolOutputStream.Stdout, stdoutBuilder, onOutput, cancellationToken);
             var stderrTask = ReadOutputAsync(process.StandardError, ToolOutputStream.Stderr, stderrBuilder, onOutput, cancellationToken);
 
-            // 等待进程完成或取消
-            using var reg = cancellationToken.Register(() =>
+            // 超时与取消共用一个 Kill 注册：外部取消传播到 linked token 时杀进程，
+            // CancelAfter 到期时同样杀进程。两者通过外部 token 是否已取消来区分。
+            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeoutCts.CancelAfter(_timeout);
+            using var killReg = timeoutCts.Token.Register(() =>
             {
                 try { process.Kill(true); } catch { }
             });
+
+            var timedOut = false;
+            try
+            {
+                await process.WaitForExitAsync(timeoutCts.Token);
+            }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+            {
+                // 超时（外部 token 未取消）：进程树已被 Kill，读取任务在管道关闭后读到
+                // EOF 自然结束，已产生的输出保留在 builder 中不丢失。排空等待设上限，
+                // 防御病态情况下挂死整个工具调用。
+                timedOut = true;
+                try
+                {
+                    await Task.WhenAll(stdoutTask, stderrTask).WaitAsync(TimeSpan.FromSeconds(5));
+                }
+                catch { /* 排空失败则放弃剩余输出 */ }
+            }
 
             await process.WaitForExitAsync(cancellationToken);
             await Task.WhenAll(stdoutTask, stderrTask);
@@ -107,10 +137,11 @@ public class LocalShellExecutor : IStreamingShellExecutor
 
             var result = new ShellResult
             {
-                ExitCode = process.ExitCode,
+                ExitCode = timedOut ? -1 : process.ExitCode,
                 Stdout = stdoutBuilder.ToString().TrimEnd(),
                 Stderr = stderrBuilder.ToString().TrimEnd(),
-                Duration = stopwatch.Elapsed
+                Duration = stopwatch.Elapsed,
+                TimedOut = timedOut
             };
 
             // 记录命令执行日志（审计）
@@ -121,7 +152,8 @@ public class LocalShellExecutor : IStreamingShellExecutor
                     Command = command,
                     WorkingDirectory = workingDirectory,
                     ExitCode = result.ExitCode,
-                    Duration = result.Duration
+                    Duration = result.Duration,
+                    TimedOut = result.TimedOut
                 });
             }
             catch { /* 日志记录失败不影响主流程 */ }

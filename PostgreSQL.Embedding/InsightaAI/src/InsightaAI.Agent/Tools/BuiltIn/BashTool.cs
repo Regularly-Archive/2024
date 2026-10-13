@@ -1,5 +1,6 @@
 using System.Text.Json;
 using InsightaAI.Agent.Abstractions;
+using InsightaAI.Agent.Harness.Local;
 using InsightaAI.LLM.Models;
 
 namespace InsightaAI.Agent.Tools.BuiltIn;
@@ -24,6 +25,8 @@ public class BashTool : ITool, IToolResultProjector
         {
             Name = Name,
             Description = "Execute shell commands. Suitable for running system commands, scripts, building code, etc." +
+                         $" Commands are terminated after {(int)LocalShellExecutor.DefaultTimeout.TotalSeconds} seconds; partial output is preserved." +
+                         " Split long-running work into smaller steps or run it in the background." +
                          "On Windows, uses PowerShell; on Linux/Mac, uses Bash." +
                          "On Windows, prefer PowerShell cmdlets over native commands (Chinese output may be garbled)." +
                          "Common mappings: ipconfig → Get-NetIPAddress, tasklist → Get-Process, dir → Get-ChildItem, " +
@@ -103,6 +106,13 @@ public class BashTool : ITool, IToolResultProjector
             if (!string.IsNullOrEmpty(result.Stderr))
             {
                 sb.AppendLine($"[stderr] {result.Stderr}");
+            }
+
+            if (result.TimedOut)
+            {
+                sb.AppendLine(
+                    $"[timeout] Command was terminated after exceeding the {(int)LocalShellExecutor.DefaultTimeout.TotalSeconds}s execution timeout. " +
+                    "Partial output above was preserved. Split the work into smaller steps or run the command in the background.");
             }
 
             sb.AppendLine($"[exit_code] {result.ExitCode}");
