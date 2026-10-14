@@ -1,6 +1,7 @@
 ﻿using System.Text.Json;
 using InsightaAI.Agent.Cli.Commands;
 using InsightaAI.Agent.Cli.Models;
+using InsightaAI.Agent.Models;
 using Xunit;
 
 namespace InsightaAI.Agent.Cli.Tests;
@@ -28,7 +29,7 @@ public class ConfigReadWriteTests
             BaseUrl = "https://api.example.com/v1"
         };
 
-        var item = ConfigReadWrite.ToProviderJsonItem("mimo", entry);
+        var item = ConfigReadWrite.ToProviderJsonItem("mimo", entry, new Dictionary<string, ModelEntry>());
 
         Assert.Equal("mimo", item.Name);
         Assert.Equal("openai-response", item.Adapter);
@@ -41,7 +42,7 @@ public class ConfigReadWriteTests
     {
         var entry = new ProviderEntry { Adapter = "anthropic", ApiKey = "" };
 
-        var item = ConfigReadWrite.ToProviderJsonItem("x", entry);
+        var item = ConfigReadWrite.ToProviderJsonItem("x", entry, new Dictionary<string, ModelEntry>());
 
         Assert.Null(item.ApiKey);
     }
@@ -50,13 +51,15 @@ public class ConfigReadWriteTests
     public void ProviderJsonItem_Serialization_CamelCaseContract()
     {
         var item = new ConfigReadWrite.ProviderJsonItem(
-            "mimo", "openai-response", "https://api.example.com/v1", "sk-abcdefgh12345678");
+            "mimo", "openai-response", "https://api.example.com/v1", "sk-abcdefgh12345678", new List<string>(), "enabled");
         var json = Serialize(item);
 
         Assert.Contains("\"name\"", json);
         Assert.Contains("\"adapter\"", json);
         Assert.Contains("\"baseUrl\"", json);
         Assert.Contains("\"apiKey\"", json);
+        Assert.Contains("\"state\"", json);
+        Assert.Contains("\"usedBy\"", json);
         // 明文契约：完整 key 原样输出，掩码由 Desktop 层负责
         Assert.Contains("sk-abcdefgh12345678", json);
     }
@@ -92,7 +95,7 @@ public class ConfigReadWriteTests
     [Fact]
     public void ModelJsonItem_Serialization_CamelCaseContract()
     {
-        var item = new ConfigReadWrite.ModelJsonItem("zhipu/m2", "glm-m2", 8192, 131072, false, true);
+        var item = new ConfigReadWrite.ModelJsonItem("zhipu/m2", "glm-m2", 8192, 131072, false, true, "zhipu", true, new List<string> { "multimodal" });
         var json = Serialize(item);
 
         Assert.Contains("\"modelId\"", json);
@@ -135,7 +138,7 @@ public class ConfigReadWriteTests
     {
         var item = new ConfigReadWrite.ConfigJsonItem(
             "zh-CN", "p/m", null, null, "", 32, true, false,
-            new Dictionary<string, string>(), new SecurityConfig());
+            new Dictionary<string, string>(), new SecurityConfig(), new ModelSelectionSet());
         var json = Serialize(item);
 
         Assert.Contains("\"primaryModel\"", json);

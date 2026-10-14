@@ -1,10 +1,12 @@
-﻿using System.CommandLine;
+using System.CommandLine;
+using System.CommandLine.Invocation;
 using System.Globalization;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using InsightaAI.Agent.Cli.Localization;
 using InsightaAI.Agent.Cli.Models;
+using InsightaAI.Agent.Models;
 using Spectre.Console;
 
 namespace InsightaAI.Agent.Cli.Commands;
@@ -75,13 +77,14 @@ public static class ConfigReadWrite
             nameArgument, addAdapterOption, baseUrlOption, apiKeyOption, apiKeyEnvOption);
 
         var setAdapterOption = new Option<string?>("--adapter", CliStrings.CommonAdapterOptionDescription);
+        var setEnabledOption = new Option<bool?>("--enabled", CliStrings.CommonProviderEnabledOptionDescription);
         var setCommand = Bind(
             new Command("set", CliStrings.ConfigProviderSetDescription),
-            nameArgument, setAdapterOption, baseUrlOption, clearBaseUrlOption, apiKeyOption, apiKeyEnvOption);
+            nameArgument, setAdapterOption, baseUrlOption, clearBaseUrlOption, apiKeyOption, apiKeyEnvOption, setEnabledOption);
         setCommand.SetHandler(
-            (string name, string? adapter, string? baseUrl, bool clearBaseUrl, string? apiKey, string? apiKeyEnv) =>
-                ProviderSetAsync(name, adapter, baseUrl, clearBaseUrl, apiKey, apiKeyEnv),
-            nameArgument, setAdapterOption, baseUrlOption, clearBaseUrlOption, apiKeyOption, apiKeyEnvOption);
+            (string name, string? adapter, string? baseUrl, bool clearBaseUrl, string? apiKey, string? apiKeyEnv, bool? enabled) =>
+                ProviderSetAsync(name, adapter, baseUrl, clearBaseUrl, apiKey, apiKeyEnv, enabled),
+            nameArgument, setAdapterOption, baseUrlOption, clearBaseUrlOption, apiKeyOption, apiKeyEnvOption, setEnabledOption);
 
         var removeCommand = Bind(
             new Command("remove", CliStrings.ConfigProviderRemoveDescription), nameArgument);
@@ -108,22 +111,39 @@ public static class ConfigReadWrite
         getCommand.SetHandler((string key, bool json) => ModelGetAsync(key, json), keyArgument, jsonOption);
 
         var addModelIdOption = new Option<string>("--model-id", CliStrings.CommonModelIdOptionDescription);
+        var addEnabledOption = new Option<bool>("--enabled", CliStrings.CommonEnabledOptionDescription);
+        var addCapabilitiesOption = new Option<string?>("--capabilities", CliStrings.CommonCapabilitiesOptionDescription);
         var addCommand = Bind(
             new Command("add", CliStrings.ConfigModelAddDescription),
-            keyArgument, addModelIdOption, maxTokensOption, contextWindowOption);
+            keyArgument, addModelIdOption, maxTokensOption, contextWindowOption, addEnabledOption, addCapabilitiesOption);
         addCommand.SetHandler(
-            (string key, string modelId, int? maxTokens, int? contextWindow) =>
-                ModelAddAsync(key, modelId, maxTokens, contextWindow),
-            keyArgument, addModelIdOption, maxTokensOption, contextWindowOption);
+            (string key, string modelId, int? maxTokens, int? contextWindow, bool enabled, string? capabilities) =>
+                ModelAddAsync(key, modelId, maxTokens, contextWindow, enabled, capabilities),
+            keyArgument, addModelIdOption, maxTokensOption, contextWindowOption, addEnabledOption, addCapabilitiesOption);
 
         var setModelIdOption = new Option<string?>("--model-id", CliStrings.CommonModelIdOptionDescription);
+        var setEnabledOption = new Option<bool?>("--enabled", CliStrings.CommonKeepEnabledOptionDescription);
+        var setCapabilitiesOption = new Option<string?>("--capabilities", CliStrings.CommonCapabilitiesOptionDescription);
+        var clearCapabilitiesOption = new Option<bool>("--clear-capabilities", CliStrings.CommonClearCapabilitiesOption);
         var setCommand = Bind(
             new Command("set", CliStrings.ConfigModelSetDescription),
-            keyArgument, setModelIdOption, maxTokensOption, clearMaxTokensOption, contextWindowOption, clearContextWindowOption);
-        setCommand.SetHandler(
-            (string key, string? modelId, int? maxTokens, bool clearMaxTokens, int? contextWindow, bool clearContextWindow) =>
-                ModelSetAsync(key, modelId, maxTokens, clearMaxTokens, contextWindow, clearContextWindow),
-            keyArgument, setModelIdOption, maxTokensOption, clearMaxTokensOption, contextWindowOption, clearContextWindowOption);
+            keyArgument, setModelIdOption, maxTokensOption, clearMaxTokensOption, contextWindowOption, clearContextWindowOption,
+            setEnabledOption, setCapabilitiesOption, clearCapabilitiesOption);
+        // model set 的 9 个绑定参数超出 SetHandler 泛型重载上限（8），改用 InvocationContext 手动取值。
+        setCommand.SetHandler(async (InvocationContext ctx) =>
+        {
+            var pr = ctx.ParseResult;
+            ctx.ExitCode = await ModelSetAsync(
+                pr.GetValueForArgument(keyArgument),
+                pr.GetValueForOption(setModelIdOption),
+                pr.GetValueForOption(maxTokensOption),
+                pr.GetValueForOption(clearMaxTokensOption),
+                pr.GetValueForOption(contextWindowOption),
+                pr.GetValueForOption(clearContextWindowOption),
+                pr.GetValueForOption(setEnabledOption),
+                pr.GetValueForOption(setCapabilitiesOption),
+                pr.GetValueForOption(clearCapabilitiesOption));
+        });
 
         var removeCommand = Bind(
             new Command("remove", CliStrings.ConfigModelRemoveDescription), keyArgument);
@@ -167,7 +187,7 @@ public static class ConfigReadWrite
             var item = new ConfigJsonItem(
                 config.Language, config.PrimaryModel, config.SecondaryModel, config.VisionModel,
                 config.CustomInstructions, config.MaxToolRounds, config.EnableBuiltInTools,
-                config.ParallelToolExecution, config.Envs, config.Security);
+                config.ParallelToolExecution, config.Envs, config.Security, config.ModelDefaults);
             if (json)
             {
                 WriteJson(item);
@@ -184,6 +204,7 @@ public static class ConfigReadWrite
                 AnsiConsole.MarkupLine($"parallel_tool_execution = {config.ParallelToolExecution}");
                 AnsiConsole.MarkupLine($"envs                 = {JsonSerializer.Serialize(config.Envs)}");
                 AnsiConsole.MarkupLine($"security             = {JsonSerializer.Serialize(config.Security)}");
+                AnsiConsole.MarkupLine($"model_defaults       = {Markup.Escape(FormatModelSelectionSet(config.ModelDefaults))}");
             }
 
             return Task.FromResult(0);
@@ -243,6 +264,7 @@ public static class ConfigReadWrite
                 }
 
                 config.PrimaryModel = value;
+                WarnIfModelDisabled(config, value);
                 break;
             }
 
@@ -264,6 +286,7 @@ public static class ConfigReadWrite
                     config.VisionModel = trimmed.Length == 0 ? null : trimmed;
                 }
 
+                WarnIfModelDisabled(config, trimmed);
                 break;
             }
 
@@ -348,7 +371,7 @@ public static class ConfigReadWrite
     private static Task<int> ProviderListAsync(bool json)
     {
         var auth = AuthConfig.Load();
-        var items = BuildProviderItems(auth);
+        var items = BuildProviderItems(auth, CliConfig.Load());
 
         if (json)
         {
@@ -373,7 +396,7 @@ public static class ConfigReadWrite
             return Task.FromResult(Fail(CliStrings.ConfigProviderNotFoundFormat, name));
         }
 
-        var item = ToProviderJsonItem(name, entry);
+        var item = ToProviderJsonItem(name, entry, CliConfig.Load().Models);
         if (json)
         {
             WriteJson(item);
@@ -418,52 +441,101 @@ public static class ConfigReadWrite
     }
 
     private static Task<int> ProviderSetAsync(
-        string name, string? adapter, string? baseUrl, bool clearBaseUrl, string? apiKey, string? apiKeyEnv)
+        string name, string? adapter, string? baseUrl, bool clearBaseUrl, string? apiKey, string? apiKeyEnv, bool? enabled)
     {
-        var auth = AuthConfig.Load();
-        if (!auth.Providers.TryGetValue(name, out var entry))
-        {
-            return Task.FromResult(Fail(CliStrings.ConfigProviderNotFoundFormat, name));
-        }
-
         if (baseUrl != null && clearBaseUrl)
         {
             return Task.FromResult(Fail(CliStrings.CommonExclusiveOptionsFormat, "--base-url", "--clear-base-url"));
         }
 
-        if (adapter != null)
-        {
-            if (!KnownAdapters.Contains(adapter, StringComparer.Ordinal))
-            {
-                return Task.FromResult(Fail(CliStrings.ConfigAdapterInvalidFormat, adapter, string.Join(", ", KnownAdapters)));
-            }
+        var auth = AuthConfig.Load();
+        auth.Providers.TryGetValue(name, out var entry);
 
-            entry.Adapter = adapter;
+        // Auth 字段变更要求 auth.json 中存在 provider 条目（派生 provider 只有 models.json 模型键）
+        var touchesAuth = adapter != null || baseUrl != null || clearBaseUrl ||
+            apiKey != null || apiKeyEnv != null;
+        if (touchesAuth && entry is null)
+        {
+            return Task.FromResult(Fail(CliStrings.ConfigProviderNotFoundFormat, name));
         }
 
-        if (baseUrl != null)
+        // 校验前置：任何失败都不落盘
+        if (adapter != null && !KnownAdapters.Contains(adapter, StringComparer.Ordinal))
         {
-            entry.BaseUrl = baseUrl.Trim();
-        }
-        else if (clearBaseUrl)
-        {
-            entry.BaseUrl = null;
+            return Task.FromResult(Fail(CliStrings.ConfigAdapterInvalidFormat, adapter, string.Join(", ", KnownAdapters)));
         }
 
+        string? resolvedKey = null;
         if (apiKey != null || apiKeyEnv != null)
         {
-            if (TryResolveApiKey(apiKey, apiKeyEnv, out var resolvedKey) != 0)
+            if (TryResolveApiKey(apiKey, apiKeyEnv, out resolvedKey) != 0)
             {
                 return Task.FromResult(1);
             }
-
-            entry.ApiKey = resolvedKey ?? string.Empty;
         }
 
-        auth.Save();
+        var modelsConfig = CliConfig.Load();
+        var matchedModels = false;
+        var modelsChanged = false;
+        if (enabled.HasValue)
+        {
+            // 批量开关：一次读写 models.json，覆盖该 provider 下全部模型（设计 §4.2）
+            var providerPrefix = name + "/";
+            foreach (var modelEntry in modelsConfig.Models
+                .Where(kvp => kvp.Key.StartsWith(providerPrefix, StringComparison.OrdinalIgnoreCase))
+                .Select(kvp => kvp.Value))
+            {
+                matchedModels = true;
+                if (modelEntry.Enabled != enabled.Value)
+                {
+                    modelEntry.Enabled = enabled.Value;
+                    modelsChanged = true;
+                }
+            }
+        }
 
-        AnsiConsole.MarkupLine($"[green]{CliStrings.ConfigSaved}[/]");
-        AnsiConsole.MarkupLine($"[dim]  Auth: {Markup.Escape(AuthConfig.AuthConfigPath)}[/]");
+        // 既无 auth 条目又无模型键：provider 不存在
+        if (entry is null && !matchedModels)
+        {
+            return Task.FromResult(Fail(CliStrings.ConfigProviderNotFoundFormat, name));
+        }
+
+        if (touchesAuth)
+        {
+            if (adapter != null)
+            {
+                entry!.Adapter = adapter;
+            }
+
+            if (baseUrl != null)
+            {
+                entry!.BaseUrl = baseUrl.Trim();
+            }
+            else if (clearBaseUrl)
+            {
+                entry!.BaseUrl = null;
+            }
+
+            if (apiKey != null || apiKeyEnv != null)
+            {
+                entry!.ApiKey = resolvedKey ?? string.Empty;
+            }
+
+            auth.Save();
+            AnsiConsole.MarkupLine($"[green]{CliStrings.ConfigSaved}[/]");
+            AnsiConsole.MarkupLine($"[dim]  Auth: {Markup.Escape(AuthConfig.AuthConfigPath)}[/]");
+        }
+
+        if (enabled.HasValue && modelsChanged)
+        {
+            modelsConfig.Save();
+        }
+
+        if (enabled.HasValue)
+        {
+            AnsiConsole.MarkupLine($"[dim]  Models: {Markup.Escape(CliConfig.ModelsPath)}[/]");
+        }
+
         return Task.FromResult(0);
     }
 
@@ -493,27 +565,48 @@ public static class ConfigReadWrite
         return Task.FromResult(0);
     }
 
-    private static List<ProviderJsonItem> BuildProviderItems(AuthConfig auth)
+    private static List<ProviderJsonItem> BuildProviderItems(AuthConfig auth, CliConfig config)
     {
         return auth.Providers
-            .Select(kvp => ToProviderJsonItem(kvp.Key, kvp.Value))
+            .Select(kvp => ToProviderJsonItem(kvp.Key, kvp.Value, config.Models))
             .OrderBy(p => p.Name, StringComparer.OrdinalIgnoreCase)
             .ToList();
     }
 
-    public static ProviderJsonItem ToProviderJsonItem(string name, ProviderEntry entry) => new(
-        name,
-        entry.Adapter,
-        entry.BaseUrl,
-        string.IsNullOrWhiteSpace(entry.ApiKey) ? null : entry.ApiKey);
+    public static ProviderJsonItem ToProviderJsonItem(string name, ProviderEntry entry, IReadOnlyDictionary<string, ModelEntry> models)
+    {
+        var usedBy = models.Keys
+            .Where(k => k.StartsWith(name + "/", StringComparison.OrdinalIgnoreCase))
+            .OrderBy(k => k, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        var entries = usedBy.Select(k => models[k]).ToList();
+
+        var state = entries.Count == 0 || entries.All(m => m.Enabled)
+            ? "enabled"
+            : entries.All(m => !m.Enabled) ? "disabled" : "partial";
+
+        return new ProviderJsonItem(
+            name,
+            entry.Adapter,
+            entry.BaseUrl,
+            string.IsNullOrWhiteSpace(entry.ApiKey) ? null : entry.ApiKey,
+            usedBy,
+            state);
+    }
 
     private static void WriteProviderLine(ProviderJsonItem item)
     {
         var keyDisplay = string.IsNullOrEmpty(item.ApiKey)
             ? "-"
             : $"***{item.ApiKey[^Math.Min(4, item.ApiKey.Length)..]}";
+        var stateSuffix = item.State switch
+        {
+            "enabled" => string.Empty,
+            "disabled" => "  [red]disabled[/]",
+            _ => "  [yellow]partial[/]"
+        };
         AnsiConsole.MarkupLine(
-            $"[green]{Markup.Escape(item.Name)}[/] [dim]({Markup.Escape(item.Adapter)})[/] {Markup.Escape(item.BaseUrl ?? "-")} key:{keyDisplay}");
+            $"[green]{Markup.Escape(item.Name)}[/] [dim]({Markup.Escape(item.Adapter)})[/] {Markup.Escape(item.BaseUrl ?? "-")} key:{keyDisplay} [dim]models:{item.UsedBy.Count}[/]{stateSuffix}");
     }
 
     #endregion
@@ -561,9 +654,10 @@ public static class ConfigReadWrite
         return Task.FromResult(0);
     }
 
-    private static Task<int> ModelAddAsync(string key, string modelId, int? maxTokens, int? contextWindow)
+    private static Task<int> ModelAddAsync(string key, string modelId, int? maxTokens, int? contextWindow, bool enabled, string? capabilities)
     {
         var config = CliConfig.Load();
+
         if (!key.Contains('/'))
         {
             return Task.FromResult(Fail(CliStrings.ConfigModelKeyInvalidFormat));
@@ -574,25 +668,33 @@ public static class ConfigReadWrite
             return Task.FromResult(Fail(CliStrings.ConfigModelKeyExistsFormat, key));
         }
 
-        if ((maxTokens is <= 0) || (contextWindow is <= 0))
+        if ((maxTokens.HasValue && maxTokens.Value <= 0) || (contextWindow.HasValue && contextWindow.Value <= 0))
         {
-            return Task.FromResult(Fail(CliStrings.ConfigInvalidIntFormat, maxTokens is <= 0 ? maxTokens : contextWindow));
+            return Task.FromResult(Fail(CliStrings.ConfigInvalidIntFormat,
+                maxTokens.HasValue && maxTokens.Value <= 0 ? maxTokens : contextWindow));
+        }
+
+        if (!TryParseCapabilities(capabilities, out var parsedCapabilities))
+        {
+            return Task.FromResult(1);
         }
 
         config.Models[key] = new ModelEntry
         {
             ModelId = modelId,
             MaxTokens = maxTokens,
-            ContextWindow = contextWindow
+            ContextWindow = contextWindow,
+            Enabled = enabled,
+            Capabilities = parsedCapabilities
         };
         config.Save();
-
         WriteModelSaved();
         return Task.FromResult(0);
     }
 
     private static Task<int> ModelSetAsync(
-        string key, string? modelId, int? maxTokens, bool clearMaxTokens, int? contextWindow, bool clearContextWindow)
+        string key, string? modelId, int? maxTokens, bool clearMaxTokens, int? contextWindow, bool clearContextWindow,
+        bool? enabled, string? capabilities, bool clearCapabilities)
     {
         var config = CliConfig.Load();
         if (!config.Models.TryGetValue(key, out var entry))
@@ -610,9 +712,20 @@ public static class ConfigReadWrite
             return Task.FromResult(Fail(CliStrings.CommonExclusiveOptionsFormat, "--context-window", "--clear-context-window"));
         }
 
-        if (maxTokens is <= 0 || contextWindow is <= 0)
+        if (capabilities != null && clearCapabilities)
         {
-            return Task.FromResult(Fail(CliStrings.ConfigInvalidIntFormat, maxTokens is <= 0 ? maxTokens : contextWindow));
+            return Task.FromResult(Fail(CliStrings.CommonExclusiveOptionsFormat, "--capabilities", "--clear-capabilities"));
+        }
+
+        if ((maxTokens.HasValue && maxTokens.Value <= 0) || (contextWindow.HasValue && contextWindow.Value <= 0))
+        {
+            return Task.FromResult(Fail(CliStrings.ConfigInvalidIntFormat,
+                maxTokens.HasValue && maxTokens.Value <= 0 ? maxTokens : contextWindow));
+        }
+
+        if (!TryParseCapabilities(capabilities, out var parsedCapabilities))
+        {
+            return Task.FromResult(1);
         }
 
         if (modelId != null)
@@ -638,8 +751,21 @@ public static class ConfigReadWrite
             entry.ContextWindow = null;
         }
 
-        config.Save();
+        if (enabled.HasValue)
+        {
+            entry.Enabled = enabled.Value;
+        }
 
+        if (capabilities != null)
+        {
+            entry.Capabilities = parsedCapabilities;
+        }
+        else if (clearCapabilities)
+        {
+            entry.Capabilities = null;
+        }
+
+        config.Save();
         WriteModelSaved();
         return Task.FromResult(0);
     }
@@ -652,22 +778,22 @@ public static class ConfigReadWrite
             return Task.FromResult(Fail(CliStrings.ConfigModelKeyNotFoundFormat, key));
         }
 
-        foreach (var (field, current) in new (string Field, string? Current)[]
-                 {
-                     ("primary_model", config.PrimaryModel),
-                     ("secondary_model", config.SecondaryModel),
-                     ("vision_model", config.VisionModel)
-                 })
+        (string Key, string? Value)[] references =
+        [
+            ("primary_model", config.PrimaryModel),
+            ("secondary_model", config.SecondaryModel),
+            ("vision_model", config.VisionModel)
+        ];
+        foreach (var (refKey, refValue) in references)
         {
-            if (current == key)
+            if (refValue == key)
             {
-                return Task.FromResult(Fail(CliStrings.ConfigModelReferencedFormat, key, field));
+                return Task.FromResult(Fail(CliStrings.ConfigModelReferencedFormat, key, refKey));
             }
         }
 
         config.Models.Remove(key);
         config.Save();
-
         WriteModelSaved();
         return Task.FromResult(0);
     }
@@ -686,24 +812,36 @@ public static class ConfigReadWrite
         entry.MaxTokens,
         entry.ContextWindow,
         entry.Reasoning != null,
-        key == primaryModel);
+        key == primaryModel,
+        CliConfig.ParseModelReference(key).ProviderName,
+        entry.Enabled,
+        entry.Capabilities);
 
     private static void WriteModelLine(ModelJsonItem item)
     {
-        var extras = new List<string>();
+        var tags = new List<string>();
         if (item.IsPrimary)
         {
-            extras.Add("[green]primary[/]");
+            tags.Add("[green]primary[/]");
         }
 
         if (item.HasReasoning)
         {
-            extras.Add("[dim]reasoning override[/]");
+            tags.Add("[dim]reasoning override[/]");
         }
 
-        var suffix = extras.Count > 0 ? $"  [{string.Join(" ", extras)}]" : string.Empty;
-        AnsiConsole.MarkupLine(
-            $"[green]{Markup.Escape(item.Key)}[/] [dim]→[/] {Markup.Escape(item.ModelId)}{suffix}");
+        if (!item.Enabled)
+        {
+            tags.Add("[red]disabled[/]");
+        }
+
+        if (item.Capabilities is { Count: > 0 })
+        {
+            tags.Add($"[dim]{Markup.Escape(string.Join(",", item.Capabilities))}[/]");
+        }
+
+        var suffix = tags.Count > 0 ? "  " + string.Join(" ", tags) : string.Empty;
+        AnsiConsole.MarkupLine($"[green]{Markup.Escape(item.Key)}[/] [dim]→[/] {Markup.Escape(item.ModelId)}{suffix}");
     }
 
     private static void WriteModelSaved()
@@ -715,13 +853,7 @@ public static class ConfigReadWrite
 
     #endregion
 
-    #region 共用工具
-
-    /// <summary>
-    /// 解析 API key：--api-key 与 --api-key-env 互斥；env 变量缺失时报错；
-    /// 两者都未提供时，交互终端回退到 secret prompt，非交互 stdin 报错。
-    /// 返回 0 表示成功，非 0 表示已输出错误。
-    /// </summary>
+    #region config helpers
     private static int TryResolveApiKey(string? apiKey, string? apiKeyEnv, out string? resolved)
     {
         resolved = null;
@@ -759,7 +891,66 @@ public static class ConfigReadWrite
         return Fail(CliStrings.ConfigApiKeyRequired);
     }
 
+    /// <summary>
+    /// config set *_model 指向已禁用模型时警告不拒绝（设计 §4.4：批量操作顺序自由）。
+    /// </summary>
+    private static void WarnIfModelDisabled(CliConfig config, string? modelKey)
+    {
+        if (string.IsNullOrWhiteSpace(modelKey))
+        {
+            return;
+        }
+
+        if (config.Models.TryGetValue(modelKey.Trim(), out var entry) && !entry.Enabled)
+        {
+            AnsiConsole.MarkupLine(
+                $"[yellow]{Markup.Escape(string.Format(CliStrings.ConfigModelDisabledWarningFormat, modelKey.Trim()))}[/]");
+        }
+    }
+
     private static string FormatNullable(string? value) => value ?? "-";
+
+    private static string FormatModelSelectionSet(ModelSelectionSet set) =>
+        $"primary={FormatModelSelection(set.Primary)}, secondary={FormatModelSelection(set.Secondary)}, vision={FormatModelSelection(set.Vision)}";
+
+    private static string FormatModelSelection(ModelSelection selection) =>
+        selection.Model is null
+            ? "-"
+            : selection.Thinking is null
+                ? selection.Model
+                : $"{selection.Model} ({selection.Thinking})";
+
+    /// <summary>
+    /// 解析 --capabilities 逗号列表（值域 = ModelEntry.KnownCapabilities）。
+    /// 未知值报错并返回 false；未提供（null）返回 true 且列表为 null（= 不修改）。
+    /// </summary>
+    private static bool TryParseCapabilities(string? raw, out List<string>? capabilities)
+    {
+        capabilities = null;
+        if (raw is null)
+        {
+            return true;
+        }
+
+        var parsed = new List<string>();
+        foreach (var piece in raw.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            if (!ModelEntry.KnownCapabilities.Contains(piece, StringComparer.OrdinalIgnoreCase))
+            {
+                Fail(CliStrings.ConfigModelCapabilityInvalidFormat,
+                    piece, string.Join(", ", ModelEntry.KnownCapabilities));
+                return false;
+            }
+
+            if (!parsed.Contains(piece, StringComparer.OrdinalIgnoreCase))
+            {
+                parsed.Add(piece);
+            }
+        }
+
+        capabilities = parsed.Count > 0 ? parsed : null;
+        return true;
+    }
 
     private static string? EmptyToNull(string value) => value.Length == 0 ? null : value;
 
@@ -805,7 +996,8 @@ public static class ConfigReadWrite
         bool EnableBuiltinTools,
         bool ParallelToolExecution,
         Dictionary<string, string> Envs,
-        SecurityConfig Security);
+        SecurityConfig Security,
+        ModelSelectionSet ModelDefaults);
 
     /// <summary>config get &lt;key&gt; 单键投影。</summary>
     public sealed record ConfigKeyJsonItem(string Key, object? Value);
@@ -815,7 +1007,9 @@ public static class ConfigReadWrite
         string Name,
         string Adapter,
         string? BaseUrl,
-        string? ApiKey);
+        string? ApiKey,
+        List<string> UsedBy,
+        string State);
 
     /// <summary>config model list/get 投影。</summary>
     public sealed record ModelJsonItem(
@@ -824,7 +1018,10 @@ public static class ConfigReadWrite
         int? MaxTokens,
         int? ContextWindow,
         bool HasReasoning,
-        bool IsPrimary);
+        bool IsPrimary,
+        string Provider,
+        bool Enabled,
+        List<string>? Capabilities);
 
     #endregion
 }
