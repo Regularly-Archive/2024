@@ -688,6 +688,21 @@ CliConfig (config.json) ←最终配置链路─ AgentFactory 映射 → AgentCo
 - [ ] **跨会话授权作用域**：当前授权严格限定单会话。若未来需要项目级/全局级（如 `~/.insighta/permissions.json` 或项目 `.insighta/`），需先解决授权证据的安全面（谁写入、如何审计、如何过期）。
 - [x] **宿主侧过渡方案**：宿主可在 IPC 层自行记忆 allowAlways 决策并自动应答后续同名 request（协议不变，零 CLI 改动）；权限持久化落地后此方案仅作为宿主不依赖会话复用时的兜底。
 
+### 27. Bash 执行超时配置化（暂缓，2026-10-14）
+
+**背景**：`LocalShellExecutor` 默认 120s 超时为硬编码常量（commit `9a2e2dd`）。元培决定（2026-10-14）：暂不做配置化，维持现状。
+
+- [ ] 若未来确有需要：经 `CliConfig` / `AgentConfig` → 构造函数注入传入；每次调用级 timeout 参数继续不暴露给模型——超时是宿主策略，不可被模型参数绕过。
+
+### 28. config 命令 Application 化拆分（2026-10-15 工作目标）
+
+**背景**：`ConfigReadWrite.cs` 恢复后千余行，混合参数绑定、语义校验、文件读写与呈现四层职责。与 Run / Chat 的 Command → Application 分层对齐（2026-10-14 与元培对齐）。
+
+- [ ] **第一刀只做 Command/Application 分层**：`ConfigCommand` 纯参数定义，`ConfigApplication`（实例类）接手全部逻辑，内部按 get/set、provider、model 分区或 partial，不再往下抽象；拆完仍觉得重再按 provider/model 拆类，别一步到位
+- [ ] **顺手收掉已知坑**：`Bind` helper 与「option 必须显式 `AddOption`」的 beta4 陷阱集中到一处；交互式 `TryResolveApiKey` 走注入的 `TextWriter`/输入流，不再直接摸 `Console`
+- [ ] **验收**：`ConfigReadWriteTests` 125 项不改断言全绿；CLI 实测 `config get/set`、`provider set`、`model add/set/remove` 行为与现状一致（纯搬家 + 去静态，行为零变更）
+- [ ] **下游价值**：Percho P2.5 设置域消费 `config get/set --json` 契约，Application 化后桌面对接与维护成本更低
+
 ---
 
 ## 当前优先级
