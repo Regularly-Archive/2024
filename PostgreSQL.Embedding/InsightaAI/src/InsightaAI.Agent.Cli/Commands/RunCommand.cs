@@ -2,6 +2,7 @@ using InsightaAI.Agent.Cli.Run;
 using InsightaAI.LLM.Models;
 using Microsoft.Extensions.DependencyInjection;
 using System.CommandLine;
+using System.CommandLine.Invocation;
 
 namespace InsightaAI.Agent.Cli.Commands;
 
@@ -29,6 +30,12 @@ public static class RunCommand
             "Thinking level: default, fast, off, balance, or deep. Ignored with --profile.");
         var workdirOption = new Option<string?>("--workdir",
             "Working directory for a new session. Cannot be combined with --session.");
+        var modelOption = new Option<string?>("--model",
+            "Override the primary model for this run only (provider/model). Cannot be combined with --profile.");
+        var secondaryModelOption = new Option<string?>("--secondary-model",
+            "Override the secondary model for this run only (provider/model). Cannot be combined with --profile.");
+        var visionModelOption = new Option<string?>("--vision-model",
+            "Override the vision model for this run only (provider/model). Cannot be combined with --profile.");
 
         command.AddArgument(taskArgument);
         command.AddOption(sessionOption);
@@ -38,18 +45,28 @@ public static class RunCommand
         command.AddOption(permissionModeOption);
         command.AddOption(thinkingOption);
         command.AddOption(workdirOption);
+        command.AddOption(modelOption);
+        command.AddOption(secondaryModelOption);
+        command.AddOption(visionModelOption);
 
-        command.SetHandler(
-            (task, sessionId, profileId, taskFile, allowedTools, permissionMode, thinking, workDir) => ExecuteAsync(
-                scopeFactory, task, sessionId, profileId, taskFile, ParseAllowedTools(allowedTools), permissionMode, thinking, workDir),
-            taskArgument,
-            sessionOption,
-            profileOption,
-            taskFileOption,
-            allowedToolsOption,
-            permissionModeOption,
-            thinkingOption,
-            workdirOption);
+        // 11 个绑定参数超出 SetHandler 泛型重载上限（8），改用 InvocationContext 手动取值。
+        command.SetHandler(async (InvocationContext ctx) =>
+        {
+            var pr = ctx.ParseResult;
+            ctx.ExitCode = await ExecuteAsync(
+                scopeFactory,
+                pr.GetValueForArgument(taskArgument),
+                pr.GetValueForOption(sessionOption),
+                pr.GetValueForOption(profileOption),
+                pr.GetValueForOption(taskFileOption),
+                ParseAllowedTools(pr.GetValueForOption(allowedToolsOption)),
+                pr.GetValueForOption(permissionModeOption),
+                pr.GetValueForOption(thinkingOption),
+                pr.GetValueForOption(workdirOption),
+                pr.GetValueForOption(modelOption),
+                pr.GetValueForOption(secondaryModelOption),
+                pr.GetValueForOption(visionModelOption));
+        });
 
         return command;
     }
@@ -63,7 +80,10 @@ public static class RunCommand
         IReadOnlyList<string>? allowedTools,
         string? permissionMode,
         string? thinking,
-        string? workDir)
+        string? workDir,
+        string? model,
+        string? secondaryModel,
+        string? visionModel)
     {
         var permission = ParsePermissionMode(permissionMode);
         if (permission is null)
@@ -107,7 +127,10 @@ public static class RunCommand
             AllowedToolNames = allowedTools,
             Permission = permission.Value,
             Thinking = thinkingPreference,
-            WorkDir = workDir
+            WorkDir = workDir,
+            Model = model,
+            SecondaryModel = secondaryModel,
+            VisionModel = visionModel
         }, Console.Out);
         return result.ExitCode;
     }
@@ -116,7 +139,7 @@ public static class RunCommand
     /// Parses the thinking level. Returns false for an unknown value; sets
     /// <paramref name="preference"/> to null when omitted or "default" (model default).
     /// </summary>
-    private static bool TryParseThinking(string? thinking, out ReasoningPreference? preference)
+    internal static bool TryParseThinking(string? thinking, out ReasoningPreference? preference)
     {
         preference = null;
         if (string.IsNullOrWhiteSpace(thinking) || thinking.Equals("default", StringComparison.OrdinalIgnoreCase))

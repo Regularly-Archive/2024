@@ -827,4 +827,23 @@
   <data name="CommonClearMaxTokensOption" xml:space="preserve"><value>清除 max tokens</value></data>
   <data name="CommonClearContextWindowOption" xml:space="preserve"><value>清除 context window</value></data>
   <data name="CommonExclusiveOptionsFormat" xml:space="preserve"><value>选项 {0} 与 {1} 不能同时使用</value></data>
+  <data name="CommonEnabledOptionDescription" xml:space="preserve"><value>启用或禁用模型（默认：启用）</value></data>
+  <data name="CommonKeepEnabledOptionDescription" xml:space="preserve"><value>启用或禁用模型（省略则不修改）</value></data>
+  <data name="CommonCapabilitiesOptionDescription" xml:space="preserve"><value>能力集，逗号分隔：multimodal、reasoning、tools（省略则不修改）</value></data>
+  <data name="CommonClearCapabilitiesOption" xml:space="preserve"><value>清除已声明的能力集</value></data>
+  <data name="CommonProviderEnabledOptionDescription" xml:space="preserve"><value>批量启用或禁用该供应商下的全部模型</value></data>
+  <data name="ConfigModelCapabilityInvalidFormat" xml:space="preserve"><value>未知能力 '{0}'。已知值：{1}。</value></data>
+  <data name="ConfigModelDisabledWarningFormat" xml:space="preserve"><value>警告：模型 '{0}' 已禁用，run 与 chat 启动时将拒绝使用。</value></data>
+  <data name="SessionsUpdateDescription" xml:space="preserve"><value>更新会话的模型选择（会话级覆盖）</value></data>
+  <data name="SessionsUpdateSessionIdOption" xml:space="preserve"><value>要更新的会话 ID</value></data>
+  <data name="SessionsUpdateModelOption" xml:space="preserve"><value>主模型（provider/model）</value></data>
+  <data name="SessionsUpdateSecondaryModelOption" xml:space="preserve"><value>副模型（provider/model）</value></data>
+  <data name="SessionsUpdateVisionModelOption" xml:space="preserve"><value>视觉模型（provider/model）</value></data>
+  <data name="SessionsUpdateThinkingOption" xml:space="preserve"><value>推理强度：default、fast、off、balance、deep（default 恢复模型默认）</value></data>
+  <data name="SessionsUpdateClearModelOption" xml:space="preserve"><value>清除主模型覆盖（跟随全局默认）</value></data>
+  <data name="SessionsUpdateClearSecondaryModelOption" xml:space="preserve"><value>清除副模型覆盖（跟随全局默认）</value></data>
+  <data name="SessionsUpdateClearVisionModelOption" xml:space="preserve"><value>清除视觉模型覆盖（跟随全局默认）</value></data>
+  <data name="SessionsUpdateDoneFormat" xml:space="preserve"><value>会话 '{0}' 的模型选择已更新。</value></data>
+  <data name="SessionsUpdateInvalidThinkingFormat" xml:space="preserve"><value>未知推理强度 '{0}'，可选：default、fast、off、balance、deep。</value></data>
+  <data name="SessionsUpdateNothingFormat" xml:space="preserve"><value>无事可更新：请至少提供一个模型、推理强度或清除选项。</value></data>
 </root>

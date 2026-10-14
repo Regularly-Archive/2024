@@ -57,7 +57,6 @@ public class ModelEntry
     /// 缺省 true，旧 models.json 无此字段时保持可用。
     /// </summary>
     [JsonPropertyName("enabled")]
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool Enabled { get; set; } = true;
 
     /// <summary>
@@ -300,22 +299,51 @@ public class CliConfig
     public Dictionary<string, ModelEntry> Models { get; set; } = [];
 
     /// <summary>
-    /// 当前激活的模型，格式为 "provider/model_key"
+    /// 全局默认模型选择集（新会话的初始参数，copy-on-create 快照进 SessionRecord.model_overrides）。
+    /// 三槽位复用 ModelSelectionSet；解析链：run 覆盖 > 会话 model_overrides > 此默认集 > 主模型兜底。
     /// </summary>
+    [JsonPropertyName("model_defaults")]
+    public InsightaAI.Agent.Models.ModelSelectionSet ModelDefaults { get; set; } = new();
+
+    // ---- 旧键迁移遗留字段（primary_model/secondary_model/vision_model，扁平字符串）----
+    // 读取时由 MigrateModelDefaultsIfNeeded 迁入 model_defaults 并清空（保存后不再写出）。
     [JsonPropertyName("primary_model")]
-    public string PrimaryModel { get; set; } = "openai/gpt-4o-mini";
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? LegacyPrimaryModel { get; set; }
 
-    /// <summary>
-    /// 摘要模型（可选，格式为 "provider/model_key"，用于上下文压缩）
-    /// </summary>
     [JsonPropertyName("secondary_model")]
-    public string? SecondaryModel { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? LegacySecondaryModel { get; set; }
 
-    /// <summary>
-    /// 视觉模型（可选，格式为 "provider/model_key"，用于 read_image 等视觉工具）
-    /// </summary>
     [JsonPropertyName("vision_model")]
-    public string? VisionModel { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? LegacyVisionModel { get; set; }
+
+    private const string DefaultPrimaryModel = "openai/gpt-4o-mini";
+
+    /// <summary>主模型引用（过渡计算属性，委托 model_defaults.primary.model）</summary>
+    [JsonIgnore]
+    public string PrimaryModel
+    {
+        get => ModelDefaults.Primary.Model ?? DefaultPrimaryModel;
+        set => ModelDefaults.Primary.Model = value;
+    }
+
+    /// <summary>副模型引用（过渡计算属性，委托 model_defaults.secondary.model）</summary>
+    [JsonIgnore]
+    public string? SecondaryModel
+    {
+        get => ModelDefaults.Secondary.Model;
+        set => ModelDefaults.Secondary.Model = value;
+    }
+
+    /// <summary>视觉模型引用（过渡计算属性，委托 model_defaults.vision.model）</summary>
+    [JsonIgnore]
+    public string? VisionModel
+    {
+        get => ModelDefaults.Vision.Model;
+        set => ModelDefaults.Vision.Model = value;
+    }
 
     /// <summary>
     /// 用户自定义指令（作为动态 System Prompt 的 Layer 3）
@@ -354,6 +382,29 @@ public class CliConfig
     public (string ProviderName, string ModelKey) ParsePrimaryModel()
     {
         return ParseModelReference(PrimaryModel);
+    }
+
+    /// <summary>
+    /// copy-on-create 快照（设计 §6.2）：主模型必填、始终快照（含 thinking）；
+    /// 辅助槽位全局未配置不落快照、保持 null = 跟随全局。
+    /// run 与 chat 的会话创建共用此规则，避免两处漂移。
+    /// </summary>
+    public InsightaAI.Agent.Models.ModelSelectionSet BuildInitialModelOverrides(string? primaryKey = null)
+    {
+        var set = new InsightaAI.Agent.Models.ModelSelectionSet();
+        set.Primary.Model = primaryKey ?? PrimaryModel;
+        set.Primary.Thinking = ModelDefaults.Primary.Thinking;
+        if (!string.IsNullOrWhiteSpace(ModelDefaults.Secondary.Model))
+        {
+            set.Secondary.Model = ModelDefaults.Secondary.Model;
+            set.Secondary.Thinking = ModelDefaults.Secondary.Thinking;
+        }
+        if (!string.IsNullOrWhiteSpace(ModelDefaults.Vision.Model))
+        {
+            set.Vision.Model = ModelDefaults.Vision.Model;
+            set.Vision.Thinking = ModelDefaults.Vision.Thinking;
+        }
+        return set;
     }
 
     /// <summary>
@@ -460,6 +511,7 @@ public class CliConfig
         }
 
         MigrateModelsIfNeeded(config, configPath, modelsPath);
+        MigrateModelDefaultsIfNeeded(config, configPath);
 
         if (File.Exists(modelsPath))
         {
@@ -489,6 +541,39 @@ public class CliConfig
 
         var json = JsonSerializer.SerializeToNode(config, CreateJsonOptions()) as JsonObject;
         json?.Remove("models");
+        File.WriteAllText(configPath, json?.ToString() ?? string.Empty);
+    }
+
+    /// <summary>
+    /// 一次性迁移：config.json 仍带扁平 primary_model/secondary_model/vision_model 键时，
+    /// 迁入 model_defaults 对应槽位（新结构已设值优先）并重写 config.json 清掉旧键。
+    /// </summary>
+    private static void MigrateModelDefaultsIfNeeded(CliConfig config, string configPath)
+    {
+        var legacyPrimary = config.LegacyPrimaryModel;
+        var legacySecondary = config.LegacySecondaryModel;
+        var legacyVision = config.LegacyVisionModel;
+        if (legacyPrimary is null && legacySecondary is null && legacyVision is null)
+        {
+            return;
+        }
+
+        if (config.ModelDefaults.Primary.Model is null && legacyPrimary is not null)
+            config.ModelDefaults.Primary.Model = legacyPrimary;
+        if (config.ModelDefaults.Secondary.Model is null && legacySecondary is not null)
+            config.ModelDefaults.Secondary.Model = legacySecondary;
+        if (config.ModelDefaults.Vision.Model is null && legacyVision is not null)
+            config.ModelDefaults.Vision.Model = legacyVision;
+
+        config.LegacyPrimaryModel = null;
+        config.LegacySecondaryModel = null;
+        config.LegacyVisionModel = null;
+
+        var json = JsonSerializer.SerializeToNode(config, CreateJsonOptions()) as JsonObject;
+        json?.Remove("models");
+        json?.Remove("primary_model");
+        json?.Remove("secondary_model");
+        json?.Remove("vision_model");
         File.WriteAllText(configPath, json?.ToString() ?? string.Empty);
     }
 

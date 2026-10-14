@@ -221,4 +221,25 @@ public static class CliStrings
     public static string ChatWorkdirOption => Get(nameof(ChatWorkdirOption));
     public static string ChatWorkdirSessionConflict => Get(nameof(ChatWorkdirSessionConflict));
     public static string SessionsListProjectOption => Get(nameof(SessionsListProjectOption));
+
+    public static string CommonEnabledOptionDescription => Get(nameof(CommonEnabledOptionDescription));
+    public static string CommonKeepEnabledOptionDescription => Get(nameof(CommonKeepEnabledOptionDescription));
+    public static string CommonCapabilitiesOptionDescription => Get(nameof(CommonCapabilitiesOptionDescription));
+    public static string CommonClearCapabilitiesOption => Get(nameof(CommonClearCapabilitiesOption));
+    public static string CommonProviderEnabledOptionDescription => Get(nameof(CommonProviderEnabledOptionDescription));
+    public static string ConfigModelCapabilityInvalidFormat => Get(nameof(ConfigModelCapabilityInvalidFormat));
+    public static string ConfigModelDisabledWarningFormat => Get(nameof(ConfigModelDisabledWarningFormat));
+
+    public static string SessionsUpdateDescription => Get(nameof(SessionsUpdateDescription));
+    public static string SessionsUpdateSessionIdOption => Get(nameof(SessionsUpdateSessionIdOption));
+    public static string SessionsUpdateModelOption => Get(nameof(SessionsUpdateModelOption));
+    public static string SessionsUpdateSecondaryModelOption => Get(nameof(SessionsUpdateSecondaryModelOption));
+    public static string SessionsUpdateVisionModelOption => Get(nameof(SessionsUpdateVisionModelOption));
+    public static string SessionsUpdateThinkingOption => Get(nameof(SessionsUpdateThinkingOption));
+    public static string SessionsUpdateClearModelOption => Get(nameof(SessionsUpdateClearModelOption));
+    public static string SessionsUpdateClearSecondaryModelOption => Get(nameof(SessionsUpdateClearSecondaryModelOption));
+    public static string SessionsUpdateClearVisionModelOption => Get(nameof(SessionsUpdateClearVisionModelOption));
+    public static string SessionsUpdateDoneFormat => Get(nameof(SessionsUpdateDoneFormat));
+    public static string SessionsUpdateInvalidThinkingFormat => Get(nameof(SessionsUpdateInvalidThinkingFormat));
+    public static string SessionsUpdateNothingFormat => Get(nameof(SessionsUpdateNothingFormat));
 }

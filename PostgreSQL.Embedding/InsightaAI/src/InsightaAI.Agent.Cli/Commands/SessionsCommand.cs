@@ -1,4 +1,5 @@
-using System.CommandLine;
+﻿using System.CommandLine;
+using System.CommandLine.Invocation;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -33,7 +34,7 @@ public class SessionsCommand
     /// </summary>
     public Command Create()
     {
-        return CreateCommand(ListAsync, DeleteAsync, RenameAsync);
+        return CreateCommand(ListAsync, DeleteAsync, RenameAsync, UpdateAsync);
     }
 
     /// <summary>
@@ -46,13 +47,16 @@ public class SessionsCommand
         return CreateCommand(
             (filter, json) => ExecuteListInScopeAsync(scopeFactory, filter, json),
             (sessionId, project) => ExecuteDeleteInScopeAsync(scopeFactory, sessionId, project),
-            (sessionId, title) => ExecuteRenameInScopeAsync(scopeFactory, sessionId, title));
+            (sessionId, title) => ExecuteRenameInScopeAsync(scopeFactory, sessionId, title),
+            (sessionId, model, secondaryModel, visionModel, thinking, clearModel, clearSecondaryModel, clearVisionModel) =>
+                ExecuteUpdateInScopeAsync(scopeFactory, sessionId, model, secondaryModel, visionModel, thinking, clearModel, clearSecondaryModel, clearVisionModel));
     }
 
     private static Command CreateCommand(
         Func<string?, bool, Task<int>> list,
         Func<string?, string?, Task<int>> delete,
-        Func<string?, string?, Task<int>> rename)
+        Func<string?, string?, Task<int>> rename,
+        Func<string?, string?, string?, string?, string?, bool, bool, bool, Task<int>> update)
     {
         var command = new Command("sessions", CliStrings.SessionsDescription);
         var listCommand = new Command("list", CliStrings.SessionsListDescription);
@@ -97,7 +101,39 @@ public class SessionsCommand
             ctx.ExitCode = await rename(sessionId, title);
         });
 
+        var updateCommand = new Command("update", CliStrings.SessionsUpdateDescription);
+        var updateSessionIdOption = new Option<string?>("--sessionId", CliStrings.SessionsUpdateSessionIdOption);
+        var updateModelOption = new Option<string?>("--model", CliStrings.SessionsUpdateModelOption);
+        var updateSecondaryModelOption = new Option<string?>("--secondary-model", CliStrings.SessionsUpdateSecondaryModelOption);
+        var updateVisionModelOption = new Option<string?>("--vision-model", CliStrings.SessionsUpdateVisionModelOption);
+        var updateThinkingOption = new Option<string?>("--thinking", CliStrings.SessionsUpdateThinkingOption);
+        var updateClearModelOption = new Option<bool>("--clear-model", CliStrings.SessionsUpdateClearModelOption);
+        var updateClearSecondaryModelOption = new Option<bool>("--clear-secondary-model", CliStrings.SessionsUpdateClearSecondaryModelOption);
+        var updateClearVisionOption = new Option<bool>("--clear-vision-model", CliStrings.SessionsUpdateClearVisionModelOption);
+        updateCommand.AddOption(updateSessionIdOption);
+        updateCommand.AddOption(updateModelOption);
+        updateCommand.AddOption(updateSecondaryModelOption);
+        updateCommand.AddOption(updateVisionModelOption);
+        updateCommand.AddOption(updateThinkingOption);
+        updateCommand.AddOption(updateClearModelOption);
+        updateCommand.AddOption(updateClearSecondaryModelOption);
+        updateCommand.AddOption(updateClearVisionOption);
+        updateCommand.SetHandler(async (InvocationContext ctx) =>
+        {
+            var pr = ctx.ParseResult;
+            ctx.ExitCode = await update(
+                pr.GetValueForOption(updateSessionIdOption),
+                pr.GetValueForOption(updateModelOption),
+                pr.GetValueForOption(updateSecondaryModelOption),
+                pr.GetValueForOption(updateVisionModelOption),
+                pr.GetValueForOption(updateThinkingOption),
+                pr.GetValueForOption(updateClearModelOption),
+                pr.GetValueForOption(updateClearSecondaryModelOption),
+                pr.GetValueForOption(updateClearVisionOption));
+        });
+
         command.AddCommand(listCommand);
+        command.AddCommand(updateCommand);
         command.AddCommand(deleteCommand);
         command.AddCommand(renameCommand);
         return command;
@@ -118,6 +154,22 @@ public class SessionsCommand
         await using var scope = scopeFactory.CreateAsyncScope();
         var command = scope.ServiceProvider.GetRequiredService<SessionsCommand>();
         return await command.DeleteAsync(sessionId, project);
+    }
+
+    private static async Task<int> ExecuteUpdateInScopeAsync(
+        IServiceScopeFactory scopeFactory,
+        string? sessionId,
+        string? model,
+        string? secondaryModel,
+        string? visionModel,
+        string? thinking,
+        bool clearModel,
+        bool clearSecondaryModel,
+        bool clearVisionModel)
+    {
+        await using var scope = scopeFactory.CreateAsyncScope();
+        var command = scope.ServiceProvider.GetRequiredService<SessionsCommand>();
+        return await command.UpdateAsync(sessionId, model, secondaryModel, visionModel, thinking, clearModel, clearSecondaryModel, clearVisionModel);
     }
 
     private static async Task<int> ExecuteRenameInScopeAsync(
@@ -278,6 +330,118 @@ public class SessionsCommand
                 Markup.Escape(scope.PathScope!)));
         }
 
+        return 0;
+    }
+
+    /// <summary>
+    /// 重命名会话标题（无条件覆盖）。
+    /// </summary>
+    /// <summary>
+    /// 会话模型切换通道（设计 §7）：只写 model_overrides，不动会话记录的 Model/Provider。
+    /// set 与 clear 互斥；thinking 仅作用主模型槽位（§6.4）。
+    /// </summary>
+    public async Task<int> UpdateAsync(
+        string? sessionId,
+        string? model,
+        string? secondaryModel,
+        string? visionModel,
+        string? thinking,
+        bool clearModel,
+        bool clearSecondaryModel,
+        bool clearVisionModel)
+    {
+        if (string.IsNullOrWhiteSpace(sessionId))
+        {
+            _renderer.ShowError(CliStrings.SessionIdEmpty);
+            return 1;
+        }
+
+        if (!string.IsNullOrWhiteSpace(model) && clearModel)
+        {
+            _renderer.ShowError(CliStrings.Format("CommonExclusiveOptionsFormat", "--model", "--clear-model"));
+            return 1;
+        }
+
+        if (!string.IsNullOrWhiteSpace(secondaryModel) && clearSecondaryModel)
+        {
+            _renderer.ShowError(CliStrings.Format("CommonExclusiveOptionsFormat", "--secondary-model", "--clear-secondary-model"));
+            return 1;
+        }
+
+        if (!string.IsNullOrWhiteSpace(visionModel) && clearVisionModel)
+        {
+            _renderer.ShowError(CliStrings.Format("CommonExclusiveOptionsFormat", "--vision-model", "--clear-vision-model"));
+            return 1;
+        }
+
+        var hasChange = !string.IsNullOrWhiteSpace(model)
+            || !string.IsNullOrWhiteSpace(secondaryModel)
+            || !string.IsNullOrWhiteSpace(visionModel)
+            || !string.IsNullOrWhiteSpace(thinking)
+            || clearModel || clearSecondaryModel || clearVisionModel;
+        if (!hasChange)
+        {
+            _renderer.ShowError(CliStrings.Format("SessionsUpdateNothingFormat"));
+            return 1;
+        }
+
+        InsightaAI.LLM.Models.ReasoningPreference? preference = null;
+        if (!string.IsNullOrWhiteSpace(thinking) && !RunCommand.TryParseThinking(thinking, out preference))
+        {
+            _renderer.ShowError(CliStrings.Format("SessionsUpdateInvalidThinkingFormat", thinking));
+            return 1;
+        }
+
+        var session = await ChatSession.LoadAsync(_storage, sessionId);
+        if (session == null)
+        {
+            _renderer.ShowError(CliStrings.Format("SessionNotFoundFormat", Markup.Escape(sessionId)));
+            return 1;
+        }
+
+        // §6.5 旧记录固化：无 model_overrides 的旧会话以 provider/Model 建 primary 基准，避免只改辅助槽位时丢失会话主模型语义
+        var set = session.ModelOverrides ?? new InsightaAI.Agent.Models.ModelSelectionSet
+        {
+            Primary = { Model = $"{session.Provider}/{session.Model}" },
+        };
+
+        // 新 key 统一过 EnsureModelUsable（存在性 + enabled + provider）
+        var config = CliConfig.Load();
+        var auth = AuthConfig.Load();
+        try
+        {
+            if (!string.IsNullOrWhiteSpace(model))
+                config.EnsureModelUsable(auth, model!.Trim(), "--model");
+            if (!string.IsNullOrWhiteSpace(secondaryModel))
+                config.EnsureModelUsable(auth, secondaryModel!.Trim(), "--secondary-model");
+            if (!string.IsNullOrWhiteSpace(visionModel))
+                config.EnsureModelUsable(auth, visionModel!.Trim(), "--vision-model");
+        }
+        catch (InvalidOperationException ex)
+        {
+            _renderer.ShowError(ex.Message);
+            return 1;
+        }
+
+        if (!string.IsNullOrWhiteSpace(model))
+            set.Primary.Model = model!.Trim();
+        if (clearModel)
+            set.Primary.Model = null;
+        if (!string.IsNullOrWhiteSpace(thinking))
+            set.Primary.Thinking = preference;
+
+        if (!string.IsNullOrWhiteSpace(secondaryModel))
+            set.Secondary.Model = secondaryModel!.Trim();
+        if (clearSecondaryModel)
+            set.Secondary.Model = null;
+
+        if (!string.IsNullOrWhiteSpace(visionModel))
+            set.Vision.Model = visionModel!.Trim();
+        if (clearVisionModel)
+            set.Vision.Model = null;
+
+        await session.UpdateModelOverridesAsync(set);
+        _renderer.ShowSuccess(CliStrings.Format("SessionsUpdateDoneFormat", Markup.Escape(sessionId)));
         return 0;
     }
 

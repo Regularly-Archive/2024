@@ -46,9 +46,9 @@ public class CliConfigStorageTests : IDisposable
         var configJson = File.ReadAllText(_configPath);
         var modelsJson = File.ReadAllText(_modelsPath);
 
-        // config.json 不再包含 models 段，但保留指针与全局偏好
+        // config.json 不再包含 models 段，主模型走 model_defaults 新结构
         Assert.DoesNotContain("\"models\"", configJson);
-        Assert.Contains("\"primary_model\"", configJson);
+        Assert.Contains("\"model_defaults\"", configJson);
         // models.json 根为模型字典
         Assert.Contains("\"model_id\"", modelsJson);
         Assert.Contains("gpt-4o-mini", modelsJson);
@@ -93,7 +93,9 @@ public class CliConfigStorageTests : IDisposable
         Assert.True(File.Exists(_modelsPath));
         var configJson = File.ReadAllText(_configPath);
         Assert.DoesNotContain("\"models\"", configJson);
-        Assert.Contains("\"primary_model\"", configJson);
+        // legacy 主模型键迁入 model_defaults，旧键不再写盘
+        Assert.DoesNotContain("\"primary_model\"", configJson);
+        Assert.Contains("\"model_defaults\"", configJson);
         // 指针与偏好不受影响
         Assert.Equal("zh-CN", loaded.Language);
         Assert.Equal("anthropic/claude-sonnet", loaded.PrimaryModel);

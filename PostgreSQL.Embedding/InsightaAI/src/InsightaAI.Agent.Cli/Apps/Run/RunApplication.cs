@@ -13,6 +13,7 @@ using InsightaAI.Agent.Models;
 using InsightaAI.Agent.Skills;
 using InsightaAI.Agent.Storage;
 using InsightaAI.Agent.Tools;
+using InsightaAI.LLM.Models;
 using InsightaAI.Agents.Subagents.Definitions;
 using InsightaAI.LLM.Abstractions;
 using Microsoft.Extensions.Logging;
@@ -96,11 +97,21 @@ public sealed class RunApplication
             cancellationToken.ThrowIfCancellationRequested();
 
             AgentCreationOptions options;
+            ChatSession session;
             if (!string.IsNullOrWhiteSpace(request.ProfileId))
             {
                 var resolved = await ResolveProfileAsync(request, _auth, cancellationToken).ConfigureAwait(false);
                 client = resolved.Client;
                 options = resolved.Options;
+                // profile 会话锁定 profile 模型：resume 时校验记录一致（copy-on-create 快照 primary）
+                session = await GetSessionAsync(
+                    request.SessionId,
+                    options.Model,
+                    _config.BuildInitialModelOverrides(GetModelReference(options.Model.ModelId)),
+                    validateModel: true,
+                    cancellationToken).ConfigureAwait(false);
+                sessionId = session.SessionId;
+                options = options with { SessionId = session.SessionId };
             }
             else
             {
@@ -114,27 +125,34 @@ public sealed class RunApplication
                     toolRegistry.Register(new AskUserTool(ipcAsk.AskAsync));
                 }
 
-                var (modelProvider, mainModel) = _config.EnsureModelUsable(
-                    _auth, request.Model ?? _config.PrimaryModel, request.Model is null ? "primary_model" : "--model");
+                // copy-on-create：创建会话快照全局 model_defaults，run 覆盖不修改会话记录（设计 §6.2）
+                var snapshotModel = _config.GetModel(_config.PrimaryModel);
+                session = await GetSessionAsync(
+                    request.SessionId,
+                    snapshotModel,
+                    _config.BuildInitialModelOverrides(),
+                    validateModel: false,
+                    cancellationToken).ConfigureAwait(false);
+                sessionId = session.SessionId;
+
+                // 解析链（设计 §5.3）：run 覆盖 > 会话记录 > 全局 model_defaults > 主模型兜底
+                var (primaryEntry, primaryThinking, secondaryRef, visionRef) = ResolveModelSelections(session, request);
                 options = new AgentCreationOptions
                 {
                     Config = _config,
                     Auth = _auth,
                     LlmClient = client,
-                    Model = mainModel,
+                    Model = primaryEntry,
                     ToolRegistry = toolRegistry,
                     SkillRegistry = CreateSkillRegistry(),
-                    SummaryService = CreateSummaryService(_auth, secondaryModel: request.SecondaryModel),
+                    SummaryService = CreateSummaryService(_auth, modelReference: secondaryRef),
                     McpRegistry = CreateMcpRegistry(),
                     EnableInteractiveToolPermission = false,
-                    ThinkingPreference = request.Thinking,
-                    VisionModelOverride = request.VisionModel
+                    ThinkingPreference = primaryThinking,
+                    VisionModelOverride = visionRef,
+                    SessionId = session.SessionId
                 };
             }
-
-            var session = await GetSessionAsync(request.SessionId, options.Model, cancellationToken).ConfigureAwait(false);
-            sessionId = session.SessionId;
-            options = options with { SessionId = session.SessionId };
 
             // The host (desktop) refreshes its session list as soon as the run completes, so
             // unlike chat's fire-and-forget the title must exist before the main turn starts:
@@ -317,6 +335,8 @@ public sealed class RunApplication
     private async Task<ChatSession> GetSessionAsync(
         string? sessionId,
         ModelEntry model,
+        ModelSelectionSet? createOverrides,
+        bool validateModel,
         CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -324,7 +344,8 @@ public sealed class RunApplication
         {
             var existing = await ChatSession.LoadAsync(_storage, sessionId).ConfigureAwait(false)
                 ?? throw new InvalidOperationException($"Session '{sessionId}' was not found.");
-            if (!string.Equals(existing.Model, model.ModelId, StringComparison.Ordinal))
+            // 仅 profile 分支校验模型一致性（profile 锁模型）；普通 run 的单次覆盖是合法场景（§5.2）。
+            if (validateModel && !string.Equals(existing.Model, model.ModelId, StringComparison.Ordinal))
             {
                 throw new InvalidOperationException(
                     $"Session '{sessionId}' uses model '{existing.Model}', but run profile resolved '{model.ModelId}'.");
@@ -344,8 +365,69 @@ public sealed class RunApplication
             provider,
             userId: AgentFactory.GetOrCreateUserId(),
             workDir: workDir,
-            projectId: project.Id).ConfigureAwait(false);
+            projectId: project.Id,
+            modelOverrides: createOverrides).ConfigureAwait(false);
         return new ChatSession(_storage, record);
+    }
+
+    /// <summary>
+    /// 模型解析链（设计 §5.3）：run 覆盖 > 会话 model_overrides > 全局 model_defaults > 主模型兜底。
+    /// 旧记录（model_overrides 缺失）primary 从 Model/Provider 拼 key 映射（§6.5）；
+    /// secondary 无条件兜底 primary；vision 兜底 primary 但必查 DeclaresMultimodal（§3.5），
+    /// 显式非 multimodal 时拒绝 fallback（vision 返回 null，read_image 保持未配置语义）。
+    /// 产出模型统一过 EnsureModelUsable。
+    /// </summary>
+    private (ModelEntry Primary, ReasoningPreference? PrimaryThinking, string? SecondaryRef, string? VisionRef)
+        ResolveModelSelections(ChatSession session, RunRequest request)
+    {
+        var sessionSet = session.ModelOverrides;
+        var globalSet = _config.ModelDefaults;
+
+        // 旧记录映射（§6.5）：无 model_overrides 时 primary 会话来源 = provider/model 拼接
+        var sessionPrimary = sessionSet?.Primary.Model
+            ?? (sessionSet is null ? $"{session.Provider}/{session.Model}" : null);
+
+        // ---- primary：无兜底，缺失即启动报错 ----
+        var primaryKey = request.Model ?? sessionPrimary ?? _config.PrimaryModel;
+        var primarySource = request.Model is not null ? "--model"
+            : sessionPrimary is not null ? "session model" : "primary_model";
+        var (_, primaryEntry) = _config.EnsureModelUsable(_auth, primaryKey, primarySource);
+        var primaryThinking = request.Thinking
+            ?? sessionSet?.Primary.Thinking
+            ?? globalSet.Primary.Thinking;
+
+        // ---- secondary：无条件兜底 primary ----
+        var secondaryKey = request.SecondaryModel ?? sessionSet?.Secondary.Model ?? globalSet.Secondary.Model;
+        string? secondaryRef;
+        if (secondaryKey is null)
+        {
+            secondaryRef = primaryKey;
+        }
+        else
+        {
+            var secondarySource = request.SecondaryModel is not null ? "--secondary-model"
+                : sessionSet?.Secondary.Model is not null ? "session model" : "secondary_model";
+            (_, var secondaryEntry) = _config.EnsureModelUsable(_auth, secondaryKey, secondarySource);
+            secondaryRef = secondaryKey;
+            _ = secondaryEntry;
+        }
+
+        // ---- vision：fallback primary 必查 DeclaresMultimodal，显式非 multimodal 拒绝 fallback ----
+        var visionKey = request.VisionModel ?? sessionSet?.Vision.Model ?? globalSet.Vision.Model;
+        string? visionRef;
+        if (visionKey is not null)
+        {
+            var visionSource = request.VisionModel is not null ? "--vision-model"
+                : sessionSet?.Vision.Model is not null ? "session model" : "vision_model";
+            _config.EnsureModelUsable(_auth, visionKey, visionSource);
+            visionRef = visionKey;
+        }
+        else
+        {
+            visionRef = CliConfig.DeclaresMultimodal(primaryEntry) == false ? null : primaryKey;
+        }
+
+        return (primaryEntry, primaryThinking, secondaryRef, visionRef);
     }
 
     private string GetModelReference(string modelId)

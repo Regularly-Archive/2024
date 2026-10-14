@@ -1,4 +1,5 @@
 using System.Text.Json;
+using InsightaAI.Agent.Models;
 using SqlSugar;
 
 namespace InsightaAI.Agent.Storage;
@@ -36,7 +37,7 @@ public class PostgresMessageStorage : IMessageStorage
         _db = db;
     }
 
-    public async Task<SessionRecord> CreateSessionAsync(string model, string provider, string? title = null, string? userId = null, string? workDir = null, string? parentSessionId = null, string? parentInvocationId = null, string? invocationId = null, string? projectId = null)
+    public async Task<SessionRecord> CreateSessionAsync(string model, string provider, string? title = null, string? userId = null, string? workDir = null, string? parentSessionId = null, string? parentInvocationId = null, string? invocationId = null, string? projectId = null, ModelSelectionSet? modelOverrides = null)
     {
         var session = new SessionRecord
         {
@@ -48,7 +49,8 @@ public class PostgresMessageStorage : IMessageStorage
             ProjectId = projectId,
             ParentSessionId = parentSessionId,
             ParentInvocationId = parentInvocationId,
-            InvocationId = invocationId
+            InvocationId = invocationId,
+            ModelOverrides = modelOverrides
         };
 
         await _db.Insertable(session).ExecuteCommandAsync();

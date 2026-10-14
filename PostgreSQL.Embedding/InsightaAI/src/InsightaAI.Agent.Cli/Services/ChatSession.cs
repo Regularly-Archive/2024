@@ -17,6 +17,8 @@ public class ChatSession
     public string SessionId { get; }
     public string Model { get; }
     public string Provider { get; }
+    /// <summary>会话级模型选择集；null = 旧记录未创建（解析时 primary 从 Model 映射，辅助槽位落全局）</summary>
+    public InsightaAI.Agent.Models.ModelSelectionSet? ModelOverrides => _session.ModelOverrides;
     public string? Title => _session.Title;
     public string? WorkDir => _session.WorkDir;
     public DateTime CreatedAt => _session.CreatedAt;
@@ -39,6 +41,17 @@ public class ChatSession
         _session.Title = title;
         _session.UpdatedAt = DateTime.UtcNow;
         await _storage.UpdateSessionTitleAsync(SessionId, title);
+    }
+
+    /// <summary>
+    /// 更新会话级模型选择集（sessions update 通道，设计 §7）。
+    /// 只写 model_overrides，不动 Model/Provider 记录。
+    /// </summary>
+    public async Task UpdateModelOverridesAsync(InsightaAI.Agent.Models.ModelSelectionSet? modelOverrides)
+    {
+        _session.ModelOverrides = modelOverrides;
+        _session.UpdatedAt = DateTime.UtcNow;
+        await _storage.UpdateSessionAsync(_session);
     }
 
     public bool TryBeginTitleGeneration()
@@ -126,9 +139,15 @@ public class ChatSession
     /// <summary>
     /// 创建新的会话
     /// </summary>
-    public static async Task<ChatSession> CreateAsync(IMessageStorage storage, string model, string provider, string? workDir = null, string? projectId = null)
+    public static async Task<ChatSession> CreateAsync(
+        IMessageStorage storage,
+        string model,
+        string provider,
+        string? workDir = null,
+        string? projectId = null,
+        InsightaAI.Agent.Models.ModelSelectionSet? modelOverrides = null)
     {
-        var session = await storage.CreateSessionAsync(model, provider, workDir: workDir, projectId: projectId);
+        var session = await storage.CreateSessionAsync(model, provider, workDir: workDir, projectId: projectId, modelOverrides: modelOverrides);
         return new ChatSession(storage, session);
     }
 

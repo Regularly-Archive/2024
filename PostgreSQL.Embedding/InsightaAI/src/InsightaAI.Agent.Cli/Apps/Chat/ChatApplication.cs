@@ -597,7 +597,13 @@ public sealed class ChatApplication : IChatApplication
 
         var workDir2 = Directory.GetCurrentDirectory();
         var project = await ProjectStore.UpsertAsync(workDir2);
-        return await ChatSession.CreateAsync(_storage, config.PrimaryModel, providerName, workDir2, project.Id);
+        return await ChatSession.CreateAsync(
+            _storage,
+            config.PrimaryModel,
+            providerName,
+            workDir2,
+            project.Id,
+            modelOverrides: config.BuildInitialModelOverrides());
     }
 
     private void RestoreWorkDir(string? workDir)
@@ -643,23 +649,24 @@ public sealed class ChatApplication : IChatApplication
         return registry;
     }
 
+    /// <summary>
+    /// 启动校验（设计 §10「ChatApplication 启动校验」）：主模型必查；
+    /// secondary/vision 配置了才校验（未配置运行时按解析链兜底 primary）。
+    /// 校验统一走 EnsureModelUsable：含存在性、enabled 与 provider 检查，具体原因输出 stderr。
+    /// </summary>
     private static bool ValidateConfig(CliConfig config, AuthConfig auth)
     {
-        if (string.IsNullOrWhiteSpace(config.PrimaryModel))
-            return false;
-
         try
         {
-            var (providerName, _) = config.ParsePrimaryModel();
-
-            if (!auth.Providers.ContainsKey(providerName))
-                return false;
-
-            if (!config.Models.ContainsKey(config.PrimaryModel))
-                return false;
+            config.EnsureModelUsable(auth, config.PrimaryModel, "primary_model");
+            if (!string.IsNullOrWhiteSpace(config.SecondaryModel))
+                config.EnsureModelUsable(auth, config.SecondaryModel, "secondary_model");
+            if (!string.IsNullOrWhiteSpace(config.VisionModel))
+                config.EnsureModelUsable(auth, config.VisionModel, "vision_model");
         }
-        catch
+        catch (InvalidOperationException ex)
         {
+            Console.Error.WriteLine(ex.Message);
             return false;
         }
 

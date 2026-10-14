@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using InsightaAI.Agent.Models;
 using InsightaAI.LLM.Models;
 using SqlSugar;
 
@@ -59,6 +60,15 @@ public class SessionRecord
 
     [JsonPropertyName("updated_at")]
     public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
+
+    /// <summary>
+    /// 会话级模型选择集（primary/secondary/vision 三槽位，复用 ModelSelectionSet）。
+    /// 创建会话时从全局 model_defaults 快照（copy-on-create），会话内切换只更新此字段；
+    /// null = 旧记录未创建，解析时 primary 从 Model 字段映射、辅助槽位落全局（设计 §6.5）。
+    /// </summary>
+    [SugarColumn(ColumnDataType = "jsonb", IsNullable = true)]
+    [JsonPropertyName("model_overrides")]
+    public ModelSelectionSet? ModelOverrides { get; set; }
 }
 
 /// <summary>

@@ -1,6 +1,7 @@
 ﻿using InsightaAI.Agent.Cli.Commands;
 using InsightaAI.Agent.Cli.Services;
 using InsightaAI.Agent.Storage;
+using InsightaAI.LLM.Models;
 
 namespace InsightaAI.Agent.Cli.Tests;
 
@@ -245,6 +246,98 @@ public class SessionsCommandTests : IDisposable
         Assert.NotNull(items);
         Assert.Contains(items!, s => s.Id == mine.Id);
         Assert.DoesNotContain(items!, s => s.Id == other.Id);
+    }
+
+    // ---------- update ----------
+
+    [Fact]
+    public async Task UpdateAsync_ShouldReject_ExclusiveModelAndClear()
+    {
+        var session = await NewSessionAsync();
+        var exitCode = await _command.UpdateAsync(session.Id, "p/m", null, null, null, clearModel: true, false, false);
+        Assert.Equal(1, exitCode);
+    }
+
+    [Fact]
+    public async Task UpdateAsync_ShouldReject_NoChanges()
+    {
+        var session = await NewSessionAsync();
+        var exitCode = await _command.UpdateAsync(session.Id, null, null, null, null, false, false, false);
+        Assert.Equal(1, exitCode);
+    }
+
+    [Theory]
+    [InlineData("turbo")]
+    [InlineData("medium")]
+    public async Task UpdateAsync_ShouldReject_InvalidThinking(string thinking)
+    {
+        var session = await NewSessionAsync();
+        var exitCode = await _command.UpdateAsync(session.Id, null, null, null, thinking, false, false, false);
+        Assert.Equal(1, exitCode);
+    }
+
+    [Fact]
+    public async Task UpdateAsync_ShouldReject_EmptySessionId()
+    {
+        var exitCode = await _command.UpdateAsync(" ", null, null, null, "fast", false, false, false);
+        Assert.Equal(1, exitCode);
+    }
+
+    [Fact]
+    public async Task UpdateAsync_ShouldFail_WhenSessionMissing()
+    {
+        var exitCode = await _command.UpdateAsync("no-such-session", null, null, null, "fast", false, false, false);
+        Assert.Equal(1, exitCode);
+    }
+
+    [Fact]
+    public async Task UpdateAsync_ThinkingOnly_FixesLegacyPrimaryBaseline()
+    {
+        // 旧记录（无 model_overrides）先按 provider/Model 固化 primary 基准，再写 thinking（§6.5）
+        var session = await NewSessionAsync();
+        Assert.Null(session.ModelOverrides);
+
+        var exitCode = await _command.UpdateAsync(session.Id, null, null, null, "fast", false, false, false);
+        Assert.Equal(0, exitCode);
+
+        var reloaded = await ChatSession.LoadAsync(_storage, session.Id);
+        Assert.NotNull(reloaded!.ModelOverrides);
+        Assert.Equal("test-provider/test-model", reloaded.ModelOverrides!.Primary.Model);
+        Assert.Equal(ReasoningPreference.Fast, reloaded.ModelOverrides!.Primary.Thinking);
+    }
+
+    [Fact]
+    public async Task UpdateAsync_ClearSlots_LeavesOverridesNull()
+    {
+        // --clear-* = 回退跟随全局：清后槽位为 null（即使固化基准也被清除）
+        var session = await NewSessionAsync();
+
+        var exitCode = await _command.UpdateAsync(
+            session.Id, null, null, null, null,
+            clearModel: true, clearSecondaryModel: true, clearVisionModel: true);
+        Assert.Equal(0, exitCode);
+
+        var reloaded = await ChatSession.LoadAsync(_storage, session.Id);
+        Assert.NotNull(reloaded!.ModelOverrides);
+        Assert.Null(reloaded.ModelOverrides!.Primary.Model);
+        Assert.Null(reloaded.ModelOverrides!.Secondary.Model);
+        Assert.Null(reloaded.ModelOverrides!.Vision.Model);
+    }
+
+    [Fact]
+    public async Task UpdateAsync_SingleSlotClear_KeepsOthers()
+    {
+        var session = await NewSessionAsync();
+
+        // 只清 vision，primary 固化基准保留
+        var exitCode = await _command.UpdateAsync(
+            session.Id, null, null, null, null,
+            clearModel: false, clearSecondaryModel: false, clearVisionModel: true);
+        Assert.Equal(0, exitCode);
+
+        var reloaded = await ChatSession.LoadAsync(_storage, session.Id);
+        Assert.Equal("test-provider/test-model", reloaded!.ModelOverrides!.Primary.Model);
+        Assert.Null(reloaded.ModelOverrides!.Vision.Model);
     }
 
     private string NewProjectDir(string name)

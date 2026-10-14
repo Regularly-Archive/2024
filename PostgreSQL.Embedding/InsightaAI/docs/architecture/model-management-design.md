@@ -1,6 +1,6 @@
 ﻿# 模型管理增强设计 v3：ModelSelectionSet、run 单次覆盖、会话级模型记录
 
-- 状态：**待 Review**（元培确认后定稿实施）
+- 状态：**已定稿**（2026-10-14 Review 通过：run 覆盖语义确认为临时子任务通道、快照规则明确主必填/辅选填、旧记录 key 映射用 provider+model 拼接、补 provider 批量停用用例）
 - 日期：2026-10-14（v1 2026-10-13；v2 整合 ChatGPT 讨论与会话继承裁决；v3 收敛全局/会话为同一结构 `ModelSelectionSet`）
 - 范围：`InsightaAI.Agent.Cli`（CliConfig / ConfigReadWrite / RunApplication / AgentFactory / ChatApplication）、`ModelEntry`、`SessionRecord`、桌面对接契约（P2.5）
 - 决策来源：2026-10-13~14 与元培多轮讨论；ChatGPT 设计交流（[分享链接](https://chatgpt.com/share/6aced462-f930-83ea-8c0b-6ddfefac98bf)）中经甄别吸收的部分
@@ -169,7 +169,7 @@ apiKey 明文输出决策不变。
 insighta run --session <id> --model <key> --secondary-model <key> --vision-model <key> [--thinking <档位>]
 ```
 
-- **语义**：只对本次 run 生效，**不修改会话记录**。典型场景：宿主为 subagent / 不重要的次要任务显式指定便宜模型，避免占用最好的主模型。
+- **语义**：只对本次 run 生效，**不修改会话记录**。典型场景：宿主为**临时子任务**（非 profile）显式指定便宜模型，避免占用最好的主模型。这是"系统默认模型 + 按需临时替换"的语义（与会话切换分离）。后期与 profile 对齐——profile 最终解析为相同的三槽位参数，`--profile` 互斥为过渡语义。
 - 三参数与 `--profile` 互斥（profile 锁自己的模型）；`--thinking` 维持既有 profile 忽略语义。
 - 会话内切换模型是**独立操作**（§7），与 run 覆盖分离——"传了次参数"不等于"改了会话模型"。
 
@@ -217,7 +217,7 @@ if slot == vision    and model == null: model = primary（必查 DeclaresMultimo
 
 | 规则 | 行为 |
 |---|---|
-| **创建会话（copy-on-create）** | 全局是新会话的**初始参数**：把 `model_defaults` 整体快照进 `model_overrides`（三槽位 model + thinking 一起） |
+| **创建会话（copy-on-create）** | 全局是新会话的**初始参数**：把 `model_defaults` 整体快照进 `model_overrides`（主模型必填、始终快照；辅助槽位 secondary/vision 选填，全局未配置的槽位不落快照、保持 null = 跟随全局） |
 | **会话内切换** | 只更新该会话的 `model_overrides`（独立通道 §7），其他会话与全局零影响 |
 | **全局配置变化** | 不修改任何已有会话的 `model_overrides`；只影响此后创建的新会话，以及 `model_overrides` 缺字段的旧会话（fallback 链自然覆盖） |
 | **解析** | §5.3 统一槽位遍历 |

@@ -1,3 +1,5 @@
+using InsightaAI.Agent.Models;
+
 namespace InsightaAI.Agent.Storage;
 
 /// <summary>
@@ -5,8 +7,8 @@ namespace InsightaAI.Agent.Storage;
 /// </summary>
 public interface IMessageStorage
 {
-    /// <summary>创建会话</summary>
-    Task<SessionRecord> CreateSessionAsync(string model, string provider, string? title = null, string? userId = null, string? workDir = null, string? parentSessionId = null, string? parentInvocationId = null, string? invocationId = null, string? projectId = null);
+    /// <summary>创建会话。modelOverrides 为会话级模型选择记录（可空）</summary>
+    Task<SessionRecord> CreateSessionAsync(string model, string provider, string? title = null, string? userId = null, string? workDir = null, string? parentSessionId = null, string? parentInvocationId = null, string? invocationId = null, string? projectId = null, ModelSelectionSet? modelOverrides = null);
 
     /// <summary>获取会话。供运行时内部使用，可返回子会话。</summary>
     Task<SessionRecord?> GetSessionAsync(string sessionId);

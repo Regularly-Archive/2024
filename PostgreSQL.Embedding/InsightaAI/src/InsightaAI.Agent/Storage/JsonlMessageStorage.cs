@@ -1,5 +1,7 @@
 ﻿using System.Text.Encodings.Web;
 using System.Text.Json;
+using System.Text.Json.Serialization;
+using InsightaAI.Agent.Models;
 
 namespace InsightaAI.Agent.Storage;
 
@@ -25,7 +27,8 @@ public class JsonlMessageStorage : IMessageStorage
     {
         WriteIndented = false,
         PropertyNameCaseInsensitive = true,
-        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+        Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) }
     };
 
     public JsonlMessageStorage(string? basePath = null)
@@ -39,7 +42,7 @@ public class JsonlMessageStorage : IMessageStorage
         _fileLock = new FileMutex(GetSessionsFilePath());
     }
 
-    public Task<SessionRecord> CreateSessionAsync(string model, string provider, string? title = null, string? userId = null, string? workDir = null, string? parentSessionId = null, string? parentInvocationId = null, string? invocationId = null, string? projectId = null)
+    public Task<SessionRecord> CreateSessionAsync(string model, string provider, string? title = null, string? userId = null, string? workDir = null, string? parentSessionId = null, string? parentInvocationId = null, string? invocationId = null, string? projectId = null, ModelSelectionSet? modelOverrides = null)
     {
         var session = new SessionRecord
         {
@@ -51,7 +54,8 @@ public class JsonlMessageStorage : IMessageStorage
             ProjectId = projectId,
             ParentSessionId = parentSessionId,
             ParentInvocationId = parentInvocationId,
-            InvocationId = invocationId
+            InvocationId = invocationId,
+            ModelOverrides = modelOverrides
         };
 
         return _fileLock.RunAsync(() =>

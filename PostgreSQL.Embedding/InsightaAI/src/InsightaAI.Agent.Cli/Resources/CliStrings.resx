@@ -827,4 +827,23 @@
   <data name="CommonClearMaxTokensOption" xml:space="preserve"><value>Clear max tokens</value></data>
   <data name="CommonClearContextWindowOption" xml:space="preserve"><value>Clear context window</value></data>
   <data name="CommonExclusiveOptionsFormat" xml:space="preserve"><value>Options {0} and {1} are mutually exclusive</value></data>
+  <data name="CommonEnabledOptionDescription" xml:space="preserve"><value>Enable or disable the model (default: enabled)</value></data>
+  <data name="CommonKeepEnabledOptionDescription" xml:space="preserve"><value>Enable or disable the model (omit to keep unchanged)</value></data>
+  <data name="CommonCapabilitiesOptionDescription" xml:space="preserve"><value>Comma-separated capabilities: multimodal, reasoning, tools (omit to keep unchanged)</value></data>
+  <data name="CommonClearCapabilitiesOption" xml:space="preserve"><value>Clear declared capabilities</value></data>
+  <data name="CommonProviderEnabledOptionDescription" xml:space="preserve"><value>Enable or disable all models of this provider</value></data>
+  <data name="ConfigModelCapabilityInvalidFormat" xml:space="preserve"><value>Unknown capability '{0}'. Known values: {1}.</value></data>
+  <data name="ConfigModelDisabledWarningFormat" xml:space="preserve"><value>Warning: model '{0}' is disabled; run and chat will reject it at startup.</value></data>
+  <data name="SessionsUpdateDescription" xml:space="preserve"><value>Update the session model selection (session-level overrides)</value></data>
+  <data name="SessionsUpdateSessionIdOption" xml:space="preserve"><value>Session ID to update</value></data>
+  <data name="SessionsUpdateModelOption" xml:space="preserve"><value>Primary model key (provider/model)</value></data>
+  <data name="SessionsUpdateSecondaryModelOption" xml:space="preserve"><value>Secondary model key (provider/model)</value></data>
+  <data name="SessionsUpdateVisionModelOption" xml:space="preserve"><value>Vision model key (provider/model)</value></data>
+  <data name="SessionsUpdateThinkingOption" xml:space="preserve"><value>Thinking level: default, fast, off, balance, deep (default restores model default)</value></data>
+  <data name="SessionsUpdateClearModelOption" xml:space="preserve"><value>Clear the primary model override (follow global default)</value></data>
+  <data name="SessionsUpdateClearSecondaryModelOption" xml:space="preserve"><value>Clear the secondary model override (follow global default)</value></data>
+  <data name="SessionsUpdateClearVisionModelOption" xml:space="preserve"><value>Clear the vision model override (follow global default)</value></data>
+  <data name="SessionsUpdateDoneFormat" xml:space="preserve"><value>Session '{0}' model selection updated.</value></data>
+  <data name="SessionsUpdateInvalidThinkingFormat" xml:space="preserve"><value>Unknown thinking level '{0}'. Expected default, fast, off, balance, or deep.</value></data>
+  <data name="SessionsUpdateNothingFormat" xml:space="preserve"><value>Nothing to update: provide at least one model, thinking, or clear option.</value></data>
 </root>
