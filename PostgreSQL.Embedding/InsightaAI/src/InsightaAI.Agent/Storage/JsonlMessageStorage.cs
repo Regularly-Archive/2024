@@ -142,18 +142,30 @@ public class JsonlMessageStorage : IMessageStorage
     {
         await _fileLock.RunAsync(() =>
         {
+            // 先删目录再删索引：目录删除失败时保留索引条目并抛出，
+            // 避免"索引没了、目录还在"的孤儿残留（宁可留下可删除的活会话，
+            // 也不留无索引的野目录）。删除失败通常由文件占用引起
+            //（如仍在退出的 run 进程持句柄），关闭占用方后重试即可。
+            var sessionDir = GetSessionDir(sessionId);
+            if (Directory.Exists(sessionDir))
+            {
+                try
+                {
+                    Directory.Delete(sessionDir, true);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    throw new InvalidOperationException(
+                        $"Failed to delete session directory '{sessionDir}'; session remains registered. " +
+                        "Close any process using the session and retry.", ex);
+                }
+            }
+
             // 从索引中移除
             var sessions = ReadAllSessions();
             sessions = sessions.Where(s => s.Id != sessionId).ToList();
             WriteAllSessions(sessions);
         });
-
-        // 删除会话目录（在锁外执行，因为是独立操作）
-        var sessionDir = GetSessionDir(sessionId);
-        if (Directory.Exists(sessionDir))
-        {
-            Directory.Delete(sessionDir, true);
-        }
     }
 
     public Task AddMessageAsync(string sessionId, MessageRecord message)

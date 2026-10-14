@@ -3,6 +3,7 @@ using InsightaAI.Agent.Context.Summary;
 using InsightaAI.Agent.Hooks;
 using InsightaAI.Agent.Models;
 using InsightaAI.LLM.Models;
+using Microsoft.Extensions.Logging;
 
 namespace InsightaAI.Agent.Memory;
 
@@ -64,6 +65,7 @@ public sealed class SessionMemoryHook : IAgentEventHook
     // LLM 增强配置
     private readonly SessionMemoryOptions _options;
     private readonly ISummaryService? _summaryService;
+    private readonly Microsoft.Extensions.Logging.ILogger? _logger;
 
     /// <summary>
     /// Hook 唯一标识
@@ -92,27 +94,42 @@ public sealed class SessionMemoryHook : IAgentEventHook
         string userId,
         string? projectId = null,
         SessionMemoryOptions? options = null,
-        ISummaryService? summaryService = null)
+        ISummaryService? summaryService = null,
+        Microsoft.Extensions.Logging.ILogger? logger = null)
     {
         ArgumentException.ThrowIfNullOrEmpty(sessionId);
         ArgumentException.ThrowIfNullOrEmpty(userId);
 
         _options = options ?? new SessionMemoryOptions();
         _summaryService = summaryService;
+        _logger = logger;
 
         _sessionId = sessionId;
         _userId = userId;
         _projectId = projectId;
 
-        // 会话根目录（可能被其他组件共享，如 ToolResultArtifactStore）
+        // 会话根目录（可能被其他组件共享，如 ToolResultArtifactStore）。
+        // 构造函数不做 IO：目录延迟到真正写记忆时创建（EnsureMemoryDir），
+        // 避免 Agent 创建后未产生任何记忆的会话留下空目录壳。
         _sessionDir = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
             ".insighta", "sessions", sessionId);
-        Directory.CreateDirectory(_sessionDir);
 
         // 会话记忆目录：Memory 自有的子目录，不占用会话根目录语义
         _memoryDir = Path.Combine(_sessionDir, "memories");
+    }
+
+    /// <summary>
+    /// 首次写记忆时创建目录；带 debug 日志便于定点观察目录创建来源
+    /// </summary>
+    private void EnsureMemoryDir()
+    {
+        if (Directory.Exists(_memoryDir))
+            return;
+
         Directory.CreateDirectory(_memoryDir);
+        _logger?.LogDebug(
+            "Session memory dir created: {SessionId} -> {MemoryDir}", _sessionId, _memoryDir);
     }
 
     /// <summary>
@@ -212,6 +229,7 @@ public sealed class SessionMemoryHook : IAgentEventHook
                 await _lock.WaitAsync(cancellationToken);
                 try
                 {
+                    EnsureMemoryDir();
                     var memoryPath = Path.Combine(_memoryDir, "MEMORY.md");
                     await File.WriteAllTextAsync(memoryPath, mergedSummary, cancellationToken);
                 }
@@ -252,6 +270,7 @@ public sealed class SessionMemoryHook : IAgentEventHook
     /// </summary>
     private async Task CreateOrUpdateMetadata(CancellationToken cancellationToken)
     {
+        EnsureMemoryDir();
         var metadataPath = Path.Combine(_memoryDir, "metadata.json");
         var now = DateTime.UtcNow;
 
