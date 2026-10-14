@@ -28,6 +28,25 @@ public sealed record RunRequest
     /// Ignored with a subagent profile, which always runs on the model default.
     /// </summary>
     public ReasoningPreference? Thinking { get; init; }
+
+    /// <summary>
+    /// Main model key (provider/model in models.json). Null falls back to
+    /// config primary_model. Must reference an enabled model with a configured
+    /// provider. Ignored with a subagent profile.
+    /// </summary>
+    public string? Model { get; init; }
+
+    /// <summary>
+    /// Secondary model key override (helper tasks such as summaries). Null falls
+    /// back to config secondary_model. Ignored with a subagent profile.
+    /// </summary>
+    public string? SecondaryModel { get; init; }
+
+    /// <summary>
+    /// Vision model key override (read_image visual tool). Null falls back to
+    /// config vision_model. Ignored with a subagent profile.
+    /// </summary>
+    public string? VisionModel { get; init; }
 }
 
 /// <summary>How a run sources tool-permission decisions.</summary>

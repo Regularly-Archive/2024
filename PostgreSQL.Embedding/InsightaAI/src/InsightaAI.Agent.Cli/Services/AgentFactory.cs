@@ -94,7 +94,8 @@ public sealed class AgentFactory : IAgentFactory
                 options.SessionId,
                 userId,
                 options: new SessionMemoryOptions { EnableLlmSummary = true },
-                summaryService: options.SummaryService);
+                summaryService: options.SummaryService,
+                logger: _loggerFactory?.CreateLogger<SessionMemoryHook>());
         }
 
         // 会话级权限存储：AllowAlways 决策持久化到会话目录，
@@ -133,12 +134,23 @@ public sealed class AgentFactory : IAgentFactory
                 }
                 // 注册内置工具的容器服务（IFileSystem/IVisionService 等），供工具经 context.Services 解析
                 services.AddBuiltInToolServices();
-                if (!string.IsNullOrWhiteSpace(options.Config.VisionModel))
+                var visionModel = options.VisionModelOverride ?? options.Config.VisionModel;
+                if (!string.IsNullOrWhiteSpace(visionModel))
                 {
                     // 视觉模型显式配置后才注册；未注册时 read_image 工具报"未配置"，不静默降级到主模型
+                    if (options.Config.Models.TryGetValue(visionModel, out var visionEntry)
+                        && CliConfig.DeclaresMultimodal(visionEntry) == false)
+                    {
+                        // 显式声明了能力且不含 multimodal：警告不阻断（未声明视为未知，不提示）
+                        var vlogger = _loggerFactory?.CreateLogger<AgentFactory>();
+                        vlogger?.LogWarning(
+                            "Vision model {VisionModel} does not declare 'multimodal' capability; image input may fail. Declared capabilities: [{Capabilities}].",
+                            visionModel, string.Join(", ", visionEntry.Capabilities ?? []));
+                    }
+
                     services.AddSingleton(new VisionOptions
                     {
-                        Model = options.Config.VisionModel,
+                        Model = visionModel,
                         ClientFactory = modelRef => LlmClientFactory.Create(_llmClientFactory, options.Auth, options.Config, modelRef)
                     });
                 }

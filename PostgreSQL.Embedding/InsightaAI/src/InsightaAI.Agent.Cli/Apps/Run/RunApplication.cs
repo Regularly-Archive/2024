@@ -114,18 +114,21 @@ public sealed class RunApplication
                     toolRegistry.Register(new AskUserTool(ipcAsk.AskAsync));
                 }
 
+                var (modelProvider, mainModel) = _config.EnsureModelUsable(
+                    _auth, request.Model ?? _config.PrimaryModel, request.Model is null ? "primary_model" : "--model");
                 options = new AgentCreationOptions
                 {
                     Config = _config,
                     Auth = _auth,
                     LlmClient = client,
-                    Model = _config.GetModel(_config.PrimaryModel),
+                    Model = mainModel,
                     ToolRegistry = toolRegistry,
                     SkillRegistry = CreateSkillRegistry(),
-                    SummaryService = CreateSummaryService(_auth),
+                    SummaryService = CreateSummaryService(_auth, secondaryModel: request.SecondaryModel),
                     McpRegistry = CreateMcpRegistry(),
                     EnableInteractiveToolPermission = false,
-                    ThinkingPreference = request.Thinking
+                    ThinkingPreference = request.Thinking,
+                    VisionModelOverride = request.VisionModel
                 };
             }
 
@@ -503,9 +506,14 @@ public sealed class RunApplication
         return registry;
     }
 
-    private ISummaryService CreateSummaryService(AuthConfig auth, string? modelReference = null)
+    private ISummaryService CreateSummaryService(
+        AuthConfig auth, string? modelReference = null, string? secondaryModel = null)
     {
-        var model = modelReference ?? _config.SecondaryModel ?? _config.PrimaryModel;
+        // secondaryModel 覆盖 config secondary_model：校验后仍以模型引用（provider/model key）传递
+        if (secondaryModel is not null && modelReference is null)
+            _config.EnsureModelUsable(auth, secondaryModel, "--secondary-model");
+
+        var model = modelReference ?? secondaryModel ?? _config.SecondaryModel ?? _config.PrimaryModel;
         return new SummaryService(new SummaryOptions
         {
             Model = model,
@@ -518,11 +526,8 @@ public sealed class RunApplication
         if (string.IsNullOrWhiteSpace(_config.PrimaryModel))
             throw new InvalidOperationException("Primary model is not configured.");
 
-        var (providerName, _) = _config.ParsePrimaryModel();
-        if (!_auth.Providers.ContainsKey(providerName))
-            throw new InvalidOperationException($"Provider '{providerName}' is not configured in auth.json.");
-        if (!_config.Models.ContainsKey(_config.PrimaryModel))
-            throw new InvalidOperationException($"Model '{_config.PrimaryModel}' is not configured.");
+        // Primary must reference a configured provider and an enabled model.
+        _config.EnsureModelUsable(_auth, _config.PrimaryModel, "primary_model");
     }
 
     private static void ValidateRequest(RunRequest request)
@@ -534,6 +539,19 @@ public sealed class RunApplication
 
         if (request.AllowedToolNames is { Count: 0 })
             throw new InvalidOperationException("--allowed-tools requires at least one tool name.");
+
+        var modelOverrides = new (string Name, string? Value)[]
+        {
+            ("--model", request.Model),
+            ("--secondary-model", request.SecondaryModel),
+            ("--vision-model", request.VisionModel)
+        };
+        foreach (var (name, value) in modelOverrides)
+        {
+            if (!string.IsNullOrWhiteSpace(value) && !string.IsNullOrWhiteSpace(request.ProfileId))
+                throw new InvalidOperationException(
+                    $"{name} cannot be combined with --profile: profiles pin their own models.");
+        }
 
         if (request.Permission == RunPermissionMode.Ipc && !string.IsNullOrWhiteSpace(request.ProfileId))
             throw new InvalidOperationException(

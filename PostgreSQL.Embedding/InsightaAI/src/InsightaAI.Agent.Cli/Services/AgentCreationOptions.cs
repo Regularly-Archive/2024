@@ -28,6 +28,11 @@ public sealed record AgentCreationOptions
     /// subagent profiles always run with the model default and ignore this value.
     /// </summary>
     public ReasoningPreference? ThinkingPreference { get; init; }
+    /// <summary>
+    /// Host-provided vision model key override (run --vision-model). Null falls back
+    /// to Config.VisionModel; both null means the visual tool reports "not configured".
+    /// </summary>
+    public string? VisionModelOverride { get; init; }
     /// <summary>Host-validated user identity for this Agent instance.</summary>
     public string? UserId { get; init; }
     /// <summary>

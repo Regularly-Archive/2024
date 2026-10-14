@@ -42,10 +42,31 @@ public class ProviderEntry
 public class ModelEntry
 {
     /// <summary>
+    /// 已知的模型能力值。capabilities 是显式声明：未声明（null/空）视为未知，运行时不据此校验。
+    /// </summary>
+    public static readonly string[] KnownCapabilities = ["multimodal", "reasoning", "tools"];
+
+    /// <summary>
     /// 实际模型 ID（发送给 API 的 model 参数）
     /// </summary>
     [JsonPropertyName("model_id")]
     public string ModelId { get; set; } = "";
+
+    /// <summary>
+    /// 模型开关：禁用后不参与运行时选择（primary/secondary/vision 或 run --model 指向它时启动报错）。
+    /// 缺省 true，旧 models.json 无此字段时保持可用。
+    /// </summary>
+    [JsonPropertyName("enabled")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool Enabled { get; set; } = true;
+
+    /// <summary>
+    /// 能力集声明（如 multimodal/reasoning/tools）。供桌面对接与运行时校验：
+    /// 视觉模型显式声明能力且不含 multimodal 时提示降级（主模型不支持多模态但收到图片，可走 read_image 视觉工具处理）。
+    /// </summary>
+    [JsonPropertyName("capabilities")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<string>? Capabilities { get; set; }
 
     /// <summary>
     /// 最大输出 token 数（可选）
@@ -368,6 +389,37 @@ public class CliConfig
                 $"Model '{modelRef}' not found in models.json. Run 'config' to add it.");
         return model;
     }
+
+    /// <summary>
+    /// 校验一个模型引用可安全用于运行时选择（存在、已启用、供应商已配置）。
+    /// 任一不满足时抛出带来源说明的异常；返回 (providerKey, entry) 供调用方继续装配。
+    /// </summary>
+    public (string ProviderKey, ModelEntry Model) EnsureModelUsable(
+        AuthConfig auth, string? modelRef, string source)
+    {
+        if (string.IsNullOrWhiteSpace(modelRef))
+            throw new InvalidOperationException($"{source} model is not configured.");
+        if (!Models.TryGetValue(modelRef, out var model))
+            throw new InvalidOperationException(
+                $"Model '{modelRef}' (source: {source}) is not configured in models.json. Run 'config' to add it.");
+        if (!model.Enabled)
+            throw new InvalidOperationException(
+                $"Model '{modelRef}' (source: {source}) is disabled. Enable it in models.json or pick another model.");
+        var providerKey = modelRef[..modelRef.IndexOf('/')];
+        if (!auth.Providers.ContainsKey(providerKey))
+            throw new InvalidOperationException(
+                $"Provider '{providerKey}' for model '{modelRef}' (source: {source}) is not configured in auth.json.");
+        return (providerKey, model);
+    }
+
+    /// <summary>
+    /// 声明了 capabilities 且不含 multimodal 时返回 false（可用于视觉模型提示与图片降级判断）；
+    /// 未声明视为未知，返回 null。
+    /// </summary>
+    public static bool? DeclaresMultimodal(ModelEntry model) =>
+        model.Capabilities is not { Count: > 0 }
+            ? null
+            : model.Capabilities.Contains("multimodal", StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
     /// 解析 primary_model，返回 (ProviderEntry, ModelEntry)
