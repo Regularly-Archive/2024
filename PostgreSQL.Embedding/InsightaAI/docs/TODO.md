@@ -698,10 +698,17 @@ CliConfig (config.json) ←最终配置链路─ AgentFactory 映射 → AgentCo
 
 **背景**：`ConfigReadWrite.cs` 恢复后千余行，混合参数绑定、语义校验、文件读写与呈现四层职责。与 Run / Chat 的 Command → Application 分层对齐（2026-10-14 与元培对齐）。
 
-- [ ] **第一刀只做 Command/Application 分层**：`ConfigCommand` 纯参数定义，`ConfigApplication`（实例类）接手全部逻辑，内部按 get/set、provider、model 分区或 partial，不再往下抽象；拆完仍觉得重再按 provider/model 拆类，别一步到位
-- [ ] **顺手收掉已知坑**：`Bind` helper 与「option 必须显式 `AddOption`」的 beta4 陷阱集中到一处；交互式 `TryResolveApiKey` 走注入的 `TextWriter`/输入流，不再直接摸 `Console`
-- [ ] **验收**：`ConfigReadWriteTests` 125 项不改断言全绿；CLI 实测 `config get/set`、`provider set`、`model add/set/remove` 行为与现状一致（纯搬家 + 去静态，行为零变更）
-- [ ] **下游价值**：Percho P2.5 设置域消费 `config get/set --json` 契约，Application 化后桌面对接与维护成本更低
+- [x] **第一刀只做 Command/Application 分层**：`ConfigCommand` 纯参数定义，`ConfigApplication`（实例类）接手全部逻辑，内部按 get/set、provider、model 分区或 partial，不再往下抽象；拆完仍觉得重再按 provider/model 拆类，别一步到位
+- [x] **顺手收掉已知坑**：`Bind` helper 与「option 必须显式 `AddOption`」的 beta4 陷阱集中到一处；交互式 `TryResolveApiKey` 走注入的 `ISecretPrompter`，不再直接摸 `Console`
+- [x] **验收**：`ConfigReadWriteTests` 125 项不改断言全绿；CLI 实测 `config get/set`、`provider set`、`model add/set/remove` 行为与现状一致（纯搬家 + 去静态，行为零变更）
+- [x] **下游价值**：Percho P2.5 设置域消费 `config get/set --json` 契约，Application 化后桌面对接与维护成本更低
+
+**完成记录（2026-10-15）**：
+
+- 落地结构：`Apps/Config/ConfigApplication.cs`（sealed partial，非交互 get/set + provider/model CRUD + 投影）、`Apps/Config/ConfigApplication.Interactive.cs`（交互向导）、`Apps/Config/SecretPrompter.cs`（`ISecretPrompter` + `ConsoleSecretPrompter`）；`Commands/ConfigCommand.cs` 只剩参数定义 + `Bind` + `ExecAsync`；`Program.cs` 注册 `AddScoped<ConfigApplication>()`。
+- beta4 陷阱（`SetHandler(handler, symbol)` 只绑定不注册）收口到 `ConfigReadWrite.Bind`；9 参数 `ModelSetAsync` 走 `InvocationContext` + `GetValueForOption`。
+- 测试：`ConfigReadWriteTests` → `ConfigApplicationTests`（断言未动）全绿，全量 734/734；CLI 逐命令回归 27/27 PASS（get/set 错误分支、provider CRUD、model CRUD 含 9 参数路径、引用守卫、持久化落盘）。
+- 附注：`Environment.SpecialFolder.UserProfile` 不吃 `USERPROFILE` 环境变量（Windows 从注册表 ProfileList 解析），进程级配置隔离只能备份/恢复 `~/.insighta/{config,models,auth}.json`。
 
 ---
 

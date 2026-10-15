@@ -1,10 +1,10 @@
-﻿using System.Text.Json;
+using System.Text.Json;
 using InsightaAI.Agent.Cli.Commands;
 
 namespace InsightaAI.Agent.Cli.Tests;
 
 /// <summary>
-/// project list --json 投影契约：camelCase 字段名由本测试锁定（对齐 ConfigReadWriteTests 的做法）。
+/// project list --json 投影契约：camelCase 字段名由本测试锁定（对齐 ConfigApplicationTests 的做法）。
 /// </summary>
 public class ProjectJsonProjectionTests
 {

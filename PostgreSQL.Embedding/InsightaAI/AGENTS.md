@@ -347,6 +347,13 @@ Percho fork 桌面工作台（`docs/architecture/percho-fork-design.md`，分支
 - `BashTool` 超时结果追加 `[timeout]` 行（指引拆小任务/后台运行），`Description` 声明 120s 上限。**每次调用级 timeout 故意不暴露**：超时是宿主策略，不可被模型参数绕过；配置化走 `CliConfig`/`AgentConfig` → 构造函数注入（未做，120s 暂够用）。
 - 动机：桌面端（Percho）无人值守，挂死命令必须有兜底；percho-kernel-swap-design §7.2 P2.3 前置项。
 
+### CLI 配置命令面：ConfigApplication 拆分（2026-10-15）
+
+- `ConfigCommand` 退化为纯参数定义（symbol 声明 + `ConfigReadWrite.Bind` + `ExecAsync` 转发），全部语义校验、文件读写与呈现逻辑移入 `Apps/Config/ConfigApplication.cs`（sealed partial 实例类，DI 注册 `AddScoped<ConfigApplication>()`），交互向导在 `ConfigApplication.Interactive.cs`。测试改名 `ConfigApplicationTests`（断言未动）。
+- 交互式 API key 输入走注入的 `ISecretPrompter`（`Apps/Config/SecretPrompter.cs`，`ConsoleSecretPrompter` 默认实现），`TryResolveApiKey` 不再直接摸 `Console`；非交互回退链：`--api-key` → `--api-key-env` → 可交互时 prompter 补问 → stdin 重定向时报 `API key required` exit 1。
+- beta4 陷阱持续有效：`SetHandler(handler, symbol)` 只绑定不注册，option/argument 必须显式 `AddOption`/`AddArgument`（收口在 `ConfigReadWrite.Bind`）；>8 参数的 handler 走 `InvocationContext` + `GetValueForOption`（`ModelSetAsync`）。
+- 验证：CLI 逐命令回归 27/27 PASS；`Environment.SpecialFolder.UserProfile` 不吃 `USERPROFILE` 环境变量（Windows 从注册表 ProfileList 解析），进程级配置隔离只能备份/恢复 `~/.insighta/{config,models,auth}.json`，勿再用假 HOME 方案。
+
 ## 当前问题与改进方向
 
 ### 当前待办

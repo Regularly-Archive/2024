@@ -1,5 +1,5 @@
-﻿using System.Text.Json;
-using InsightaAI.Agent.Cli.Commands;
+using System.Text.Json;
+using InsightaAI.Agent.Cli.Apps.Config;
 using InsightaAI.Agent.Cli.Models;
 using InsightaAI.Agent.Models;
 using Xunit;
@@ -9,7 +9,7 @@ namespace InsightaAI.Agent.Cli.Tests;
 /// <summary>
 /// config get/set 与 provider/model 非交互子命令的投影、掩码与序列化契约测试
 /// </summary>
-public class ConfigReadWriteTests
+public class ConfigApplicationTests
 {
     private static string Serialize<T>(T value) => JsonSerializer.Serialize(value, new JsonSerializerOptions
     {
@@ -29,7 +29,7 @@ public class ConfigReadWriteTests
             BaseUrl = "https://api.example.com/v1"
         };
 
-        var item = ConfigReadWrite.ToProviderJsonItem("mimo", entry, new Dictionary<string, ModelEntry>());
+        var item = ConfigApplication.ToProviderJsonItem("mimo", entry, new Dictionary<string, ModelEntry>());
 
         Assert.Equal("mimo", item.Name);
         Assert.Equal("openai-response", item.Adapter);
@@ -42,7 +42,7 @@ public class ConfigReadWriteTests
     {
         var entry = new ProviderEntry { Adapter = "anthropic", ApiKey = "" };
 
-        var item = ConfigReadWrite.ToProviderJsonItem("x", entry, new Dictionary<string, ModelEntry>());
+        var item = ConfigApplication.ToProviderJsonItem("x", entry, new Dictionary<string, ModelEntry>());
 
         Assert.Null(item.ApiKey);
     }
@@ -50,7 +50,7 @@ public class ConfigReadWriteTests
     [Fact]
     public void ProviderJsonItem_Serialization_CamelCaseContract()
     {
-        var item = new ConfigReadWrite.ProviderJsonItem(
+        var item = new ConfigApplication.ProviderJsonItem(
             "mimo", "openai-response", "https://api.example.com/v1", "sk-abcdefgh12345678", new List<string>(), "enabled");
         var json = Serialize(item);
 
@@ -71,7 +71,7 @@ public class ConfigReadWriteTests
     {
         var entry = new ModelEntry { ModelId = "glm-m2", MaxTokens = 8192, ContextWindow = 131072 };
 
-        var item = ConfigReadWrite.ToModelJsonItem("zhipu/m2", entry, "zhipu/m2");
+        var item = ConfigApplication.ToModelJsonItem("zhipu/m2", entry, "zhipu/m2");
 
         Assert.Equal("zhipu/m2", item.Key);
         Assert.Equal("glm-m2", item.ModelId);
@@ -86,7 +86,7 @@ public class ConfigReadWriteTests
     {
         var entry = new ModelEntry { ModelId = "m", Reasoning = new ModelReasoningCapability() };
 
-        var item = ConfigReadWrite.ToModelJsonItem("p/m", entry, "other/model");
+        var item = ConfigApplication.ToModelJsonItem("p/m", entry, "other/model");
 
         Assert.True(item.HasReasoning);
         Assert.False(item.IsPrimary);
@@ -95,7 +95,7 @@ public class ConfigReadWriteTests
     [Fact]
     public void ModelJsonItem_Serialization_CamelCaseContract()
     {
-        var item = new ConfigReadWrite.ModelJsonItem("zhipu/m2", "glm-m2", 8192, 131072, false, true, "zhipu", true, new List<string> { "multimodal" });
+        var item = new ConfigApplication.ModelJsonItem("zhipu/m2", "glm-m2", 8192, 131072, false, true, "zhipu", true, new List<string> { "multimodal" });
         var json = Serialize(item);
 
         Assert.Contains("\"modelId\"", json);
@@ -119,7 +119,7 @@ public class ConfigReadWriteTests
                      "parallel_tool_execution", "envs", "security"
                  })
         {
-            Assert.True(ConfigReadWrite.TryGetPreference(config, key, out _), key);
+            Assert.True(ConfigApplication.TryGetPreference(config, key, out _), key);
         }
     }
 
@@ -128,7 +128,7 @@ public class ConfigReadWriteTests
     [InlineData("nonexistent")]
     public void TryGetPreference_UnknownKeys_ReturnFalse(string key)
     {
-        Assert.False(ConfigReadWrite.TryGetPreference(new CliConfig(), key, out _));
+        Assert.False(ConfigApplication.TryGetPreference(new CliConfig(), key, out _));
     }
 
     // ---- config get 全量投影 ----
@@ -136,7 +136,7 @@ public class ConfigReadWriteTests
     [Fact]
     public void ConfigJsonItem_Serialization_CamelCaseContract()
     {
-        var item = new ConfigReadWrite.ConfigJsonItem(
+        var item = new ConfigApplication.ConfigJsonItem(
             "zh-CN", "p/m", null, null, "", 32, true, false,
             new Dictionary<string, string>(), new SecurityConfig(), new ModelSelectionSet());
         var json = Serialize(item);

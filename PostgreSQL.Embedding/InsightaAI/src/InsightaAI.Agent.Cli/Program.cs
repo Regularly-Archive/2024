@@ -1,3 +1,4 @@
+using InsightaAI.Agent.Cli.Apps.Config;
 using InsightaAI.Agent.Cli.Commands;
 using InsightaAI.Agent.Cli.Localization;
 using InsightaAI.Agent.Cli.Models;
@@ -45,6 +46,8 @@ public class Program
         hostBuilder.Services.AddScoped<IAgentFactory, AgentFactory>();
         hostBuilder.Services.AddScoped<IChatApplication, ChatApplication>();
         hostBuilder.Services.AddScoped<RunApplication>();
+        hostBuilder.Services.AddSingleton<ISecretPrompter, ConsoleSecretPrompter>();
+        hostBuilder.Services.AddScoped<ConfigApplication>();
         hostBuilder.Services.AddScoped<SessionsCommand>();
         hostBuilder.Services.AddSingleton<ISubagentDefinitionStore, LocalSubagentDefinitionStore>();
         hostBuilder.Services.AddSingleton<SubagentsCommand>();
@@ -68,7 +71,7 @@ public class Program
         var rootCommand = new RootCommand("InsightaAI Agent CLI - Yet Another AI Agent");
 
         // 注册命令
-        rootCommand.AddCommand(new ConfigCommand().Create());
+        rootCommand.AddCommand(ConfigCommand.Create(scopeFactory));
         rootCommand.AddCommand(ChatCommand.Create(scopeFactory));
         rootCommand.AddCommand(RunCommand.Create(scopeFactory));
         rootCommand.AddCommand(SessionsCommand.Create(scopeFactory));

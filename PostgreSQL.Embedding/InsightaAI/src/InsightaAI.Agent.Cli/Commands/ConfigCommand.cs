@@ -1,41 +1,44 @@
 using System.CommandLine;
+using System.CommandLine.Invocation;
+using InsightaAI.Agent.Cli.Apps.Config;
+using Microsoft.Extensions.DependencyInjection;
 using InsightaAI.Agent.Cli.Localization;
-using InsightaAI.Agent.Cli.Models;
-using Spectre.Console;
 
 namespace InsightaAI.Agent.Cli.Commands;
 
 /// <summary>
 /// config 命令 - 配置 Provider、Model 和系统设置
 /// </summary>
-public class ConfigCommand
+public static class ConfigCommand
 {
     /// <summary>
     /// 创建命令对象
     /// </summary>
-    public Command Create()
+    public static Command Create(IServiceScopeFactory scopeFactory)
     {
+        ArgumentNullException.ThrowIfNull(scopeFactory);
+
         var command = new Command("config", CliStrings.ConfigDescription);
 
         var providerCommand = new Command("provider", CliStrings.ConfigProviderDescription);
-        providerCommand.SetHandler(() => HandleProviderManagerAsync());
-        foreach (var sub in ConfigReadWrite.CreateProviderSubcommands())
+        providerCommand.SetHandler(() => ExecAsync(scopeFactory, app => app.HandleProviderManagerAsync()));
+        foreach (var sub in CreateProviderSubcommands(scopeFactory))
         {
             providerCommand.AddCommand(sub);
         }
 
         var modelCommand = new Command("model", CliStrings.ConfigModelDescription);
-        modelCommand.SetHandler(() => HandleModelManagerAsync());
-        foreach (var sub in ConfigReadWrite.CreateModelSubcommands())
+        modelCommand.SetHandler(() => ExecAsync(scopeFactory, app => app.HandleModelManagerAsync()));
+        foreach (var sub in CreateModelSubcommands(scopeFactory))
         {
             modelCommand.AddCommand(sub);
         }
 
         var languageCommand = new Command("language", CliStrings.ConfigLanguageDescription);
-        languageCommand.SetHandler(() => HandleLanguageDisplayAsync());
+        languageCommand.SetHandler(() => ExecAsync(scopeFactory, app => app.HandleLanguageDisplayAsync()));
 
-        command.AddCommand(ConfigReadWrite.CreateGetCommand());
-        command.AddCommand(ConfigReadWrite.CreateSetCommand());
+        command.AddCommand(CreateGetCommand(scopeFactory));
+        command.AddCommand(CreateSetCommand(scopeFactory));
         command.AddCommand(providerCommand);
         command.AddCommand(modelCommand);
         command.AddCommand(languageCommand);
@@ -43,493 +46,158 @@ public class ConfigCommand
         return command;
     }
 
-    private Task<int> HandleProviderManagerAsync()
+    #region 装配
+
+    /// <summary>beta4 中 SetHandler(handler, symbol) 只绑定不注册，option/argument 必须显式 Add。</summary>
+    private static Command Bind(Command command, params Symbol[] symbols)
     {
-        var auth = AuthConfig.Load();
-        ManageProviders(auth);
-        auth.Save();
-
-        AnsiConsole.MarkupLine($"[green]{CliStrings.ConfigSaved}[/]");
-        AnsiConsole.MarkupLine($"[dim]  Auth: {Markup.Escape(AuthConfig.AuthConfigPath)}[/]");
-        return Task.FromResult(0);
-    }
-
-    private Task<int> HandleModelManagerAsync()
-    {
-        var config = CliConfig.Load();
-        ManageModels(config);
-        config.Save();
-
-        AnsiConsole.MarkupLine($"[green]{CliStrings.ConfigSaved}[/]");
-        AnsiConsole.MarkupLine($"[dim]  Config: {Markup.Escape(CliConfig.ConfigPath)}[/]");
-        AnsiConsole.MarkupLine($"[dim]  Models: {Markup.Escape(CliConfig.ModelsPath)}[/]");
-        return  Task.FromResult(0);
-    }
-
-    private Task<int> HandleLanguageDisplayAsync()
-    {
-        var config = CliConfig.Load();
-        var language = PromptMenu<LanguageAction>(
-            CliStrings.ConfigLanguagePrompt,
-            LanguageAction.Cancel,
-            new(LanguageAction.Auto, CliStrings.ConfigLanguageAuto),
-            new(LanguageAction.English, CliStrings.ConfigLanguageEnglish),
-            new(LanguageAction.Chinese, CliStrings.ConfigLanguageChinese));
-
-        if (language == LanguageAction.Cancel)
+        foreach (var symbol in symbols)
         {
-            return Task.FromResult(0);
-        }
-
-        config.Language = language switch
-        {
-            LanguageAction.Auto => CliCulture.Auto,
-            LanguageAction.English => CliCulture.English,
-            LanguageAction.Chinese => CliCulture.Chinese,
-            _ => throw new ArgumentOutOfRangeException(nameof(language))
-        };
-        config.Save();
-        CliCulture.Configure(config.Language);
-
-        var message = CliStrings.Format("ConfigLanguageSetFormat", config.Language);
-        AnsiConsole.MarkupLine($"[green]✓[/] {message}");
-        AnsiConsole.MarkupLine($"[dim]  Config: {Markup.Escape(CliConfig.ConfigPath)}[/]");
-        return Task.FromResult(0);
-    }
-
-    private void ManageProviders(AuthConfig auth)
-    {
-        AnsiConsole.MarkupLine($"[dim]{CliStrings.ConfigMenuNavigationHint}[/]");
-
-        while (true)
-        {
-            var providerNames = auth.Providers.Keys.ToList();
-            var options = new List<MenuChoice<ProviderAction>>
+            switch (symbol)
             {
-                new(ProviderAction.Add, CliStrings.ConfigAddProvider)
-            };
-            if (providerNames.Count > 0)
-            {
-                options.Add(new(ProviderAction.Edit, CliStrings.ConfigEditProvider));
-                options.Add(new(ProviderAction.Delete, CliStrings.ConfigDeleteProvider));
-            }
-            options.Add(new(ProviderAction.Back, CliStrings.CommonBack));
-
-            var action = PromptMenu(
-                CliStrings.ConfigProviderManagementTitle,
-                ProviderAction.Back,
-                options.ToArray());
-
-            switch (action)
-            {
-                case ProviderAction.Add:
-                    AddProvider(auth);
+                case Option option:
+                    command.AddOption(option);
                     break;
-                case ProviderAction.Edit:
-                    EditProvider(auth);
+                case Argument argument:
+                    command.AddArgument(argument);
                     break;
-                case ProviderAction.Delete:
-                    DeleteProvider(auth);
-                    break;
-                case ProviderAction.Back:
-                    return;
             }
         }
+
+        return command;
     }
 
-    private void AddProvider(AuthConfig auth)
+    private static IEnumerable<Command> CreateProviderSubcommands(IServiceScopeFactory scopeFactory)
     {
-        var name = AnsiConsole.Prompt(
-            new TextPrompt<string>(CliStrings.ConfigProviderNamePrompt));
+        var nameArgument = new Argument<string>("name", CliStrings.CommonProviderNameArgumentDescription);
+        var jsonOption = new Option<bool>("--json", CliStrings.CommonJsonOptionDescription);
+        var baseUrlOption = new Option<string?>("--base-url", CliStrings.CommonBaseUrlOptionDescription);
+        var apiKeyOption = new Option<string?>("--api-key", CliStrings.CommonApiKeyOptionDescription);
+        var apiKeyEnvOption = new Option<string?>("--api-key-env", CliStrings.CommonApiKeyEnvOptionDescription);
+        var clearBaseUrlOption = new Option<bool>("--clear-base-url", CliStrings.CommonClearBaseUrlOption);
 
-        if (auth.Providers.ContainsKey(name))
-        {
-            var message = CliStrings.Format("ConfigProviderExistsFormat", Markup.Escape(name));
-            AnsiConsole.MarkupLine($"[yellow]{message}[/]");
-        }
+        var listCommand = Bind(
+            new Command("list", CliStrings.ConfigProviderListDescription), jsonOption);
+        listCommand.SetHandler((bool json) => ExecAsync(scopeFactory, app => app.ProviderListAsync(json)), jsonOption);
 
-        var adapter = SelectAdapter(CliStrings.ConfigSelectAdapter);
-        if (adapter == null)
-        {
-            return;
-        }
+        var getCommand = Bind(
+            new Command("get", CliStrings.ConfigProviderGetDescription), nameArgument, jsonOption);
+        getCommand.SetHandler((string name, bool json) => ExecAsync(scopeFactory, app => app.ProviderGetAsync(name, json)), nameArgument, jsonOption);
 
-        var apiKey = AnsiConsole.Prompt(
-            new TextPrompt<string>(CliStrings.ConfigApiKeyPrompt)
-                .Secret());
+        var addAdapterOption = new Option<string>("--adapter", CliStrings.CommonAdapterOptionDescription);
+        var addCommand = Bind(
+            new Command("add", CliStrings.ConfigProviderAddDescription),
+            nameArgument, addAdapterOption, baseUrlOption, apiKeyOption, apiKeyEnvOption);
+        addCommand.SetHandler(
+            (string name, string adapter, string? baseUrl, string? apiKey, string? apiKeyEnv) =>
+                ExecAsync(scopeFactory, app => app.ProviderAddAsync(name, adapter, baseUrl, apiKey, apiKeyEnv)),
+            nameArgument, addAdapterOption, baseUrlOption, apiKeyOption, apiKeyEnvOption);
 
-        var baseUrl = AnsiConsole.Prompt(
-            new TextPrompt<string>(CliStrings.ConfigBaseUrlOptionalPrompt)
-                .AllowEmpty());
+        var setAdapterOption = new Option<string?>("--adapter", CliStrings.CommonAdapterOptionDescription);
+        var setEnabledOption = new Option<bool?>("--enabled", CliStrings.CommonProviderEnabledOptionDescription);
+        var setCommand = Bind(
+            new Command("set", CliStrings.ConfigProviderSetDescription),
+            nameArgument, setAdapterOption, baseUrlOption, clearBaseUrlOption, apiKeyOption, apiKeyEnvOption, setEnabledOption);
+        setCommand.SetHandler(
+            (string name, string? adapter, string? baseUrl, bool clearBaseUrl, string? apiKey, string? apiKeyEnv, bool? enabled) =>
+                ExecAsync(scopeFactory, app => app.ProviderSetAsync(name, adapter, baseUrl, clearBaseUrl, apiKey, apiKeyEnv, enabled)),
+            nameArgument, setAdapterOption, baseUrlOption, clearBaseUrlOption, apiKeyOption, apiKeyEnvOption, setEnabledOption);
 
-        auth.Providers[name] = new ProviderEntry
-        {
-            Adapter = adapter,
-            ApiKey = apiKey,
-            BaseUrl = string.IsNullOrWhiteSpace(baseUrl) ? null : baseUrl
-        };
+        var removeCommand = Bind(
+            new Command("remove", CliStrings.ConfigProviderRemoveDescription), nameArgument);
+        removeCommand.SetHandler((string name) => ExecAsync(scopeFactory, app => app.ProviderRemoveAsync(name)), nameArgument);
 
-        var added = CliStrings.Format("ConfigProviderAddedFormat", Markup.Escape(name));
-        AnsiConsole.MarkupLine($"[green]✓[/] {added}");
+        return [listCommand, getCommand, addCommand, setCommand, removeCommand];
     }
 
-    private void EditProvider(AuthConfig auth)
+    private static IEnumerable<Command> CreateModelSubcommands(IServiceScopeFactory scopeFactory)
     {
-        var name = PromptSelection(CliStrings.ConfigSelectProviderToEdit, auth.Providers.Keys);
-        if (name == null)
+        var keyArgument = new Argument<string>("key", CliStrings.CommonModelKeyArgumentDescription);
+        var jsonOption = new Option<bool>("--json", CliStrings.CommonJsonOptionDescription);
+        var maxTokensOption = new Option<int?>("--max-tokens", CliStrings.CommonMaxTokensOptionDescription);
+        var contextWindowOption = new Option<int?>("--context-window", CliStrings.CommonContextWindowOptionDescription);
+        var clearMaxTokensOption = new Option<bool>("--clear-max-tokens", CliStrings.CommonClearMaxTokensOption);
+        var clearContextWindowOption = new Option<bool>("--clear-context-window", CliStrings.CommonClearContextWindowOption);
+
+        var listCommand = Bind(
+            new Command("list", CliStrings.ConfigModelListDescription), jsonOption);
+        listCommand.SetHandler((bool json) => ExecAsync(scopeFactory, app => app.ModelListAsync(json)), jsonOption);
+
+        var getCommand = Bind(
+            new Command("get", CliStrings.ConfigModelGetDescription), keyArgument, jsonOption);
+        getCommand.SetHandler((string key, bool json) => ExecAsync(scopeFactory, app => app.ModelGetAsync(key, json)), keyArgument, jsonOption);
+
+        var addModelIdOption = new Option<string>("--model-id", CliStrings.CommonModelIdOptionDescription);
+        var addEnabledOption = new Option<bool>("--enabled", CliStrings.CommonEnabledOptionDescription);
+        var addCapabilitiesOption = new Option<string?>("--capabilities", CliStrings.CommonCapabilitiesOptionDescription);
+        var addCommand = Bind(
+            new Command("add", CliStrings.ConfigModelAddDescription),
+            keyArgument, addModelIdOption, maxTokensOption, contextWindowOption, addEnabledOption, addCapabilitiesOption);
+        addCommand.SetHandler(
+            (string key, string modelId, int? maxTokens, int? contextWindow, bool enabled, string? capabilities) =>
+                ExecAsync(scopeFactory, app => app.ModelAddAsync(key, modelId, maxTokens, contextWindow, enabled, capabilities)),
+            keyArgument, addModelIdOption, maxTokensOption, contextWindowOption, addEnabledOption, addCapabilitiesOption);
+
+        var setModelIdOption = new Option<string?>("--model-id", CliStrings.CommonModelIdOptionDescription);
+        var setEnabledOption = new Option<bool?>("--enabled", CliStrings.CommonKeepEnabledOptionDescription);
+        var setCapabilitiesOption = new Option<string?>("--capabilities", CliStrings.CommonCapabilitiesOptionDescription);
+        var clearCapabilitiesOption = new Option<bool>("--clear-capabilities", CliStrings.CommonClearCapabilitiesOption);
+        var setCommand = Bind(
+            new Command("set", CliStrings.ConfigModelSetDescription),
+            keyArgument, setModelIdOption, maxTokensOption, clearMaxTokensOption, contextWindowOption, clearContextWindowOption,
+            setEnabledOption, setCapabilitiesOption, clearCapabilitiesOption);
+        // model set 的 9 个绑定参数超出 SetHandler 泛型重载上限（8），改用 InvocationContext 手动取值。
+        setCommand.SetHandler(async (InvocationContext ctx) =>
         {
-            return;
-        }
+            var pr = ctx.ParseResult;
+            ctx.ExitCode = await ExecAsync(scopeFactory, app => app.ModelSetAsync(
+                pr.GetValueForArgument(keyArgument),
+                pr.GetValueForOption(setModelIdOption),
+                pr.GetValueForOption(maxTokensOption),
+                pr.GetValueForOption(clearMaxTokensOption),
+                pr.GetValueForOption(contextWindowOption),
+                pr.GetValueForOption(clearContextWindowOption),
+                pr.GetValueForOption(setEnabledOption),
+                pr.GetValueForOption(setCapabilitiesOption),
+                pr.GetValueForOption(clearCapabilitiesOption)));
+        });
 
-        var entry = auth.Providers[name];
+        var removeCommand = Bind(
+            new Command("remove", CliStrings.ConfigModelRemoveDescription), keyArgument);
+        removeCommand.SetHandler((string key) => ExecAsync(scopeFactory, app => app.ModelRemoveAsync(key)), keyArgument);
 
-        var adapter = SelectAdapter(
-            CliStrings.Format("ConfigAdapterCurrentFormat", Markup.Escape(entry.Adapter)));
-        if (adapter == null)
-        {
-            return;
-        }
-
-        var apiKey = AnsiConsole.Prompt(
-            new TextPrompt<string>(CliStrings.ConfigApiKeyKeepPrompt)
-                .AllowEmpty()
-                .Secret());
-
-        var currentBaseUrl = entry.BaseUrl ?? CliStrings.CommonNone;
-        var baseUrl = AnsiConsole.Prompt(
-            new TextPrompt<string>(CliStrings.Format(
-                    "ConfigBaseUrlCurrentFormat",
-                    Markup.Escape(currentBaseUrl)))
-                .AllowEmpty());
-
-        entry.Adapter = adapter;
-        if (!string.IsNullOrWhiteSpace(apiKey))
-            entry.ApiKey = apiKey;
-        if (!string.IsNullOrWhiteSpace(baseUrl))
-            entry.BaseUrl = baseUrl;
-
-        var updated = CliStrings.Format("ConfigProviderUpdatedFormat", Markup.Escape(name));
-        AnsiConsole.MarkupLine($"[green]✓[/] {updated}");
+        return [listCommand, getCommand, addCommand, setCommand, removeCommand];
     }
 
-    private void DeleteProvider(AuthConfig auth)
+    private static Command CreateGetCommand(IServiceScopeFactory scopeFactory)
     {
-        var name = PromptSelection(CliStrings.ConfigSelectProviderToDelete, auth.Providers.Keys);
-        if (name == null)
-        {
-            return;
-        }
+        var keyArgument = new Argument<string?>("key", () => null, CliStrings.ConfigGetKeyArgumentDescription);
+        var jsonOption = new Option<bool>("--json", CliStrings.CommonJsonOptionDescription);
 
-        var prompt = CliStrings.Format("ConfigDeleteProviderConfirmFormat", Markup.Escape(name));
-        if (AnsiConsole.Confirm(prompt))
-        {
-            auth.Providers.Remove(name);
-            var deleted = CliStrings.Format("ConfigProviderDeletedFormat", Markup.Escape(name));
-            AnsiConsole.MarkupLine($"[green]✓[/] {deleted}");
-        }
+        var command = Bind(
+            new Command("get", CliStrings.ConfigGetDescription), keyArgument, jsonOption);
+        command.SetHandler((string? key, bool json) => ExecAsync(scopeFactory, app => app.HandleGetAsync(key, json)), keyArgument, jsonOption);
+        return command;
     }
 
-    private void ManageModels(CliConfig config)
+    private static Command CreateSetCommand(IServiceScopeFactory scopeFactory)
     {
-        AnsiConsole.MarkupLine($"[dim]{CliStrings.ConfigMenuNavigationHint}[/]");
+        var keyArgument = new Argument<string>("key", CliStrings.ConfigSetKeyArgumentDescription);
+        var valueArgument = new Argument<string>("value", CliStrings.ConfigSetValueArgumentDescription);
 
-        while (true)
-        {
-            var modelKeys = config.Models.Keys.ToList();
-            var options = new List<MenuChoice<ModelAction>>
-            {
-                new(ModelAction.Add, CliStrings.ConfigAddModel)
-            };
-            if (modelKeys.Count > 0)
-            {
-                options.Add(new(ModelAction.Edit, CliStrings.ConfigEditModel));
-                options.Add(new(ModelAction.Delete, CliStrings.ConfigDeleteModel));
-                options.Add(new(ModelAction.SelectPrimary, CliStrings.ConfigSelectPrimaryModel));
-            }
-            options.Add(new(ModelAction.Back, CliStrings.CommonBack));
-
-            var action = PromptMenu(
-                CliStrings.ConfigModelManagementTitle,
-                ModelAction.Back,
-                options.ToArray());
-
-            switch (action)
-            {
-                case ModelAction.Add:
-                    AddModel(config);
-                    break;
-                case ModelAction.Edit:
-                    EditModel(config);
-                    break;
-                case ModelAction.Delete:
-                    DeleteModel(config);
-                    break;
-                case ModelAction.SelectPrimary:
-                    SelectPrimaryModel(config);
-                    break;
-                case ModelAction.Back:
-                    return;
-            }
-        }
+        var command = Bind(
+            new Command("set", CliStrings.ConfigSetDescription), keyArgument, valueArgument);
+        command.SetHandler((string key, string value) => ExecAsync(scopeFactory, app => app.HandleSetAsync(key, value)), keyArgument, valueArgument);
+        return command;
     }
 
-    private void AddModel(CliConfig config)
+    #endregion
+
+    /// <summary>在独立 DI Scope 中解析 ConfigApplication 并执行一次命令逻辑（对齐 ChatCommand 的委托模式）。</summary>
+    private static async Task<int> ExecAsync(
+        IServiceScopeFactory scopeFactory, Func<ConfigApplication, Task<int>> action)
     {
-        var key = AnsiConsole.Prompt(
-            new TextPrompt<string>(CliStrings.ConfigModelReferencePrompt));
-
-        if (config.Models.ContainsKey(key))
-        {
-            var message = CliStrings.Format("ConfigModelExistsFormat", Markup.Escape(key));
-            AnsiConsole.MarkupLine($"[yellow]{message}[/]");
-        }
-
-        var modelId = AnsiConsole.Prompt(
-            new TextPrompt<string>(CliStrings.ConfigModelIdPrompt)
-                .DefaultValue(key.Split('/').Last()));
-
-        var maxTokensStr = AnsiConsole.Prompt(
-            new TextPrompt<string>(CliStrings.ConfigMaxTokensOptionalPrompt)
-                .AllowEmpty());
-
-        var contextWindowStr = AnsiConsole.Prompt(
-            new TextPrompt<string>(CliStrings.ConfigContextWindowOptionalPrompt)
-                .AllowEmpty());
-
-        var entry = new ModelEntry
-        {
-            ModelId = modelId
-        };
-
-        if (int.TryParse(maxTokensStr, out var maxTokens))
-            entry.MaxTokens = maxTokens;
-
-        if (int.TryParse(contextWindowStr, out var contextWindow))
-            entry.ContextWindow = contextWindow;
-
-        config.Models[key] = entry;
-        var added = CliStrings.Format("ConfigModelAddedFormat", Markup.Escape(key));
-        AnsiConsole.MarkupLine($"[green]✓[/] {added}");
-    }
-
-    private void EditModel(CliConfig config)
-    {
-        var key = PromptSelection(CliStrings.ConfigSelectModelToEdit, config.Models.Keys);
-        if (key == null)
-        {
-            return;
-        }
-
-        var entry = config.Models[key];
-
-        var modelId = AnsiConsole.Prompt(
-            new TextPrompt<string>(CliStrings.Format(
-                    "ConfigModelIdCurrentFormat",
-                    Markup.Escape(entry.ModelId)))
-                .DefaultValue(entry.ModelId));
-
-        var currentMaxTokens = entry.MaxTokens?.ToString() ?? CliStrings.CommonDefault;
-        var maxTokensStr = AnsiConsole.Prompt(
-            new TextPrompt<string>(CliStrings.Format(
-                    "ConfigMaxTokensCurrentFormat",
-                    currentMaxTokens))
-                .AllowEmpty());
-
-        var currentContextWindow = entry.ContextWindow?.ToString() ?? CliStrings.CommonDefault;
-        var contextWindowStr = AnsiConsole.Prompt(
-            new TextPrompt<string>(CliStrings.Format(
-                    "ConfigContextWindowCurrentFormat",
-                    currentContextWindow))
-                .AllowEmpty());
-
-        entry.ModelId = modelId;
-
-        if (!string.IsNullOrWhiteSpace(maxTokensStr) && int.TryParse(maxTokensStr, out var maxTokens))
-            entry.MaxTokens = maxTokens;
-
-        if (!string.IsNullOrWhiteSpace(contextWindowStr) && int.TryParse(contextWindowStr, out var contextWindow))
-            entry.ContextWindow = contextWindow;
-
-        var updated = CliStrings.Format("ConfigModelUpdatedFormat", Markup.Escape(key));
-        AnsiConsole.MarkupLine($"[green]✓[/] {updated}");
-    }
-
-    private void DeleteModel(CliConfig config)
-    {
-        var key = PromptSelection(CliStrings.ConfigSelectModelToDelete, config.Models.Keys);
-        if (key == null)
-        {
-            return;
-        }
-
-        var prompt = CliStrings.Format("ConfigDeleteModelConfirmFormat", Markup.Escape(key));
-        if (AnsiConsole.Confirm(prompt))
-        {
-            config.Models.Remove(key);
-            var deleted = CliStrings.Format("ConfigModelDeletedFormat", Markup.Escape(key));
-            AnsiConsole.MarkupLine($"[green]✓[/] {deleted}");
-        }
-    }
-
-    private void SelectPrimaryModel(CliConfig config)
-    {
-        if (config.Models.Count == 0)
-        {
-            AnsiConsole.MarkupLine($"[yellow]{CliStrings.ConfigNoModels}[/]");
-            return;
-        }
-
-        var model = PromptSelection(
-            CliStrings.Format(
-                "ConfigSelectPrimaryModelCurrentFormat",
-                Markup.Escape(config.PrimaryModel)),
-            config.Models.Keys);
-        if (model == null)
-        {
-            return;
-        }
-
-        config.PrimaryModel = model;
-        var primarySet = CliStrings.Format("ConfigPrimaryModelSetFormat", Markup.Escape(model));
-        AnsiConsole.MarkupLine($"[green]✓[/] {primarySet}");
-
-        // 可选设置副模型
-        if (AnsiConsole.Confirm(CliStrings.ConfigConfigureSecondaryModelPrompt, false))
-        {
-            var summaryModel = PromptSelection(
-                CliStrings.ConfigSelectSecondaryModel,
-                config.Models.Keys);
-            if (summaryModel == null)
-            {
-                return;
-            }
-
-            config.SecondaryModel = summaryModel;
-            var secondarySet = CliStrings.Format(
-                "ConfigSecondaryModelSetFormat",
-                Markup.Escape(summaryModel));
-            AnsiConsole.MarkupLine($"[green]✓[/] {secondarySet}");
-        }
-
-        // 可选设置视觉模型（read_image 等视觉工具使用）
-        if (AnsiConsole.Confirm(CliStrings.ConfigConfigureVisionModelPrompt, false))
-        {
-            var visionModel = PromptSelection(
-                CliStrings.ConfigSelectVisionModel,
-                config.Models.Keys);
-            if (visionModel == null)
-            {
-                return;
-            }
-
-            config.VisionModel = visionModel;
-            var visionSet = CliStrings.Format(
-                "ConfigVisionModelSetFormat",
-                Markup.Escape(visionModel));
-            AnsiConsole.MarkupLine($"[green]✓[/] {visionSet}");
-        }
-    }
-
-    private static TAction PromptMenu<TAction>(
-        string title,
-        params MenuChoice<TAction>[] choices)
-        where TAction : struct, Enum
-    {
-        var selected = AnsiConsole.Prompt(
-            new SelectionPrompt<MenuChoice<TAction>>()
-                .Title(title)
-                .UseConverter(choice => choice.Label)
-                .AddChoices(choices));
-
-        return selected.Value;
-    }
-
-    private static TAction PromptMenu<TAction>(
-        string title,
-        TAction cancelResult,
-        params MenuChoice<TAction>[] choices)
-        where TAction : struct, Enum
-    {
-        var selected = AnsiConsole.Prompt(
-            new SelectionPrompt<MenuChoice<TAction>>()
-                .Title(title)
-                .UseConverter(choice => choice.Label)
-                .AddChoices(choices)
-                .AddCancelResult(new MenuChoice<TAction>(cancelResult, string.Empty)));
-
-        return selected.Value;
-    }
-
-    private static string? SelectAdapter(string title)
-    {
-        var adapter = PromptMenu<AdapterAction>(
-            title,
-            AdapterAction.Cancel,
-            new(AdapterAction.OpenAi, CliStrings.ConfigAdapterOpenAi),
-            new(AdapterAction.OpenAiResponse, CliStrings.ConfigAdapterOpenAiResponse),
-            new(AdapterAction.Anthropic, CliStrings.ConfigAdapterAnthropic),
-            new(AdapterAction.Gemini, CliStrings.ConfigAdapterGemini));
-
-        return adapter switch
-        {
-            AdapterAction.OpenAi => "openai",
-            AdapterAction.OpenAiResponse => "openai-response",
-            AdapterAction.Anthropic => "anthropic",
-            AdapterAction.Gemini => "gemini",
-            AdapterAction.Cancel => null,
-            _ => throw new ArgumentOutOfRangeException(nameof(adapter))
-        };
-    }
-
-    private static string? PromptSelection(string title, IEnumerable<string> choices)
-    {
-        const string cancelResult = "\0";
-
-        var selected = AnsiConsole.Prompt(
-            new SelectionPrompt<string>()
-                .Title(title)
-                .UseConverter(Markup.Escape)
-                .AddChoices(choices)
-                .AddCancelResult(cancelResult));
-
-        return selected == cancelResult ? null : selected;
-    }
-
-    private sealed record 
-        MenuChoice<TAction>(TAction Value, string Label)
-        where TAction : struct, Enum;
-
-    private enum ProviderAction
-    {
-        Add,
-        Edit,
-        Delete,
-        Back
-    }
-
-    private enum AdapterAction
-    {
-        OpenAi,
-        OpenAiResponse,
-        Anthropic,
-        Gemini,
-        Cancel
-    }
-
-    private enum ModelAction
-    {
-        Add,
-        Edit,
-        Delete,
-        SelectPrimary,
-        Back
-    }
-
-    private enum LanguageAction
-    {
-        Auto,
-        English,
-        Chinese,
-        Cancel
+        await using var scope = scopeFactory.CreateAsyncScope();
+        return await action(scope.ServiceProvider.GetRequiredService<ConfigApplication>());
     }
 }
