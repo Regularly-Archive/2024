@@ -115,7 +115,6 @@ public sealed class RunApplication
             }
             else
             {
-                client = _clientFactory(_auth, null);
                 var toolRegistry = request.Permission == RunPermissionMode.Ipc
                     ? CreateHostToolRegistry()
                     : CreateDefaultRunToolRegistry();
@@ -136,7 +135,10 @@ public sealed class RunApplication
                 sessionId = session.SessionId;
 
                 // 解析链（设计 §5.3）：run 覆盖 > 会话记录 > 全局 model_defaults > 主模型兜底
-                var (primaryEntry, primaryThinking, secondaryRef, visionRef) = ResolveModelSelections(session, request);
+                var (primaryEntry, primaryThinking, secondaryRef, visionRef, primaryKey) = ResolveModelSelections(session, request);
+                // 客户端与模型名必须同源：按解析出的 primary 建 LLM 客户端，
+                // 避免会话 overrides / --model 指向其他 provider 时仍用全局主模型的客户端（智谱 1211 错配）
+                client = _clientFactory(_auth, primaryKey);
                 options = new AgentCreationOptions
                 {
                     Config = _config,
@@ -377,7 +379,7 @@ public sealed class RunApplication
     /// 显式非 multimodal 时拒绝 fallback（vision 返回 null，read_image 报"主模型不支持图像，请配置视觉模型"）。
     /// 产出模型统一过 EnsureModelUsable。
     /// </summary>
-    private (ModelEntry Primary, ReasoningPreference? PrimaryThinking, string? SecondaryRef, string? VisionRef)
+    private (ModelEntry Primary, ReasoningPreference? PrimaryThinking, string? SecondaryRef, string? VisionRef, string PrimaryKey)
         ResolveModelSelections(ChatSession session, RunRequest request)
     {
         var sessionSet = session.ModelOverrides;
@@ -426,7 +428,7 @@ public sealed class RunApplication
             visionRef = CliConfig.DeclaresMultimodal(primaryEntry) == false ? null : primaryKey;
         }
 
-        return (primaryEntry, primaryThinking, secondaryRef, visionRef);
+        return (primaryEntry, primaryThinking, secondaryRef, visionRef, primaryKey);
     }
 
     private string GetModelReference(string modelId)

@@ -365,6 +365,48 @@ public sealed class RunProtocolTests
         Assert.Equal(titleRequestsAfterFirstRun, CountTitleRequests(llm.Requests));
     }
 
+    [Fact]
+    public async Task RunApplication_Should_Create_LlmClient_From_Resolved_Primary_Model()
+    {
+        var storage = new JsonlMessageStorage(
+            Path.Combine(Path.GetTempPath(), "insighta-run-thinking-tests", Guid.NewGuid().ToString("N")));
+        using var loggerFactory = LoggerFactory.Create(_ => { });
+        using var llm = new MockLlmClient(response: "run completed", shortCircuitTitleRequests: true);
+
+        // 第二个 provider 的模型作为会话 overrides 的 primary：客户端必须按它创建，而非全局主模型
+        var config = CreateConfig();
+        config.Models["other/other-model"] = new ModelEntry { ModelId = "other-model", MaxTokens = 128, ContextWindow = 4096 };
+        var auth = CreateAuth();
+        auth.Providers["other"] = new ProviderEntry();
+
+        var requestedRefs = new List<string?>();
+        var application = new RunApplication(
+            storage,
+            new AgentFactory(storage, loggerFactory, new InsightaAI.LLM.LlmClientFactory()),
+            new InsightaAI.LLM.LlmClientFactory(),
+            config,
+            auth,
+            (_, modelRef) => { requestedRefs.Add(modelRef); return llm; });
+        using var output = new StringWriter();
+
+        var record = await storage.CreateSessionAsync(
+            "other-model",
+            "other",
+            modelOverrides: new InsightaAI.Agent.Models.ModelSelectionSet
+            {
+                Primary = new InsightaAI.Agent.Models.ModelSelection { Model = "other/other-model" }
+            });
+
+        var result = await application.ExecuteAsync(
+            new RunRequest { Input = "say hello", SessionId = record.Id }, output);
+
+        Assert.Equal(ExitCodes.Success, result.ExitCode);
+        // 主 LLM、SummaryService、标题生成各自建客户端，但必须全部同源于解析出的 primary
+        Assert.NotEmpty(requestedRefs);
+        Assert.All(requestedRefs, modelRef => Assert.Equal("other/other-model", modelRef));
+        await storage.DeleteSessionAsync(record.Id);
+    }
+
     private static int CountTitleRequests(IReadOnlyList<LlmRequest> requests) =>
         requests.Count(IsTitleRequest);
 
