@@ -107,21 +107,8 @@ public sealed class ChatApplication : IChatApplication
         // 随会话结束自动 dispose（见 AGENTS.md「Telemetry 会话级懒加载」）
         using var telemetry = InitTelemetry(_bootstrap);
 
-        // 解析当前模型配置
-        var (providerName, _) = config.ParsePrimaryModel();
-        var model = config.GetModel(config.PrimaryModel);
-
-        // 创建 LLM 客户端
-        ILlmClient llmClient;
-        try
-        {
-            llmClient = LlmClientFactory.Create(_llmClientFactory, auth, config);
-        }
-        catch (Exception ex)
-        {
-            _renderer.ShowError(CliStrings.Format("ChatLlmClientFailedFormat", ex.Message));
-            return 1;
-        }
+        // 全局 provider 仅服务新建会话快照；resume 场景在会话获取后按 overrides 重新解析
+        var (globalProvider, _) = config.ParsePrimaryModel();
 
         // 创建工具注册表
         var toolRegistry = CreateToolRegistry();
@@ -134,8 +121,28 @@ public sealed class ChatApplication : IChatApplication
         var mcpRegistry = CreateMcpRegistry();
 
         // 获取或创建会话（先获取 sessionId）
-        var session = await GetOrCreateSessionAsync(sessionId, continueLast, config, providerName);
+        var session = await GetOrCreateSessionAsync(sessionId, continueLast, config, globalProvider);
         if (session == null) return 1;
+
+        // 解析有效主模型（设计 §7）：会话 overrides 优先（resume 保留切换），否则全局 primary_model。
+        // 客户端与模型名必须同源（§5.3）：按解析出的 primary 建 LLM 客户端
+        var primaryRef = session.ModelOverrides?.Primary.Model ?? config.PrimaryModel;
+        var primarySource = session.ModelOverrides?.Primary.Model is not null ? "session model" : "primary_model";
+        config.EnsureModelUsable(auth, primaryRef, primarySource);
+        var (providerName, _) = CliConfig.ParseModelReference(primaryRef);
+        var model = config.GetModel(primaryRef);
+
+        // 创建 LLM 客户端
+        ILlmClient llmClient;
+        try
+        {
+            llmClient = LlmClientFactory.Create(_llmClientFactory, auth, config, primaryRef);
+        }
+        catch (Exception ex)
+        {
+            _renderer.ShowError(CliStrings.Format("ChatLlmClientFailedFormat", ex.Message));
+            return 1;
+        }
 
         var summaryService = CreateSummaryService(config, auth, _llmClientFactory);
         var userId = AgentFactory.GetOrCreateUserId();
@@ -301,14 +308,26 @@ public sealed class ChatApplication : IChatApplication
         if (parts.Length < 2)
         {
             _renderer.ShowWarning(CliStrings.ChatModelUsageHint);
-            _renderer.ShowInfo(CliStrings.Format("ChatCurrentModelFormat", config.PrimaryModel));
+            // 当前生效模型：会话 overrides 优先（与启动解析链一致），否则全局 primary_model
+            var currentModel = session.ModelOverrides?.Primary.Model ?? config.PrimaryModel;
+            _renderer.ShowInfo(CliStrings.Format("ChatCurrentModelFormat", currentModel));
             if (config.Models.Count > 0)
             {
-                _renderer.ShowInfo(CliStrings.ChatAvailableModels);
-                foreach (var key in config.Models.Keys)
+                // 只列可用模型：enabled 且 provider 已在 auth.json 配置（与 EnsureModelUsable 同语义）
+                var available = config.Models.Where(pair =>
                 {
-                    var marker = key == config.PrimaryModel ? CliStrings.ChatCurrentModelMarker : "";
-                    _renderer.ShowInfo($"  {key}{marker}");
+                    var slash = pair.Key.IndexOf('/');
+                    var providerKey = slash > 0 ? pair.Key[..slash] : pair.Key;
+                    return pair.Value.Enabled && auth.Providers.ContainsKey(providerKey);
+                }).ToList();
+                if (available.Count > 0)
+                {
+                    _renderer.ShowInfo(CliStrings.ChatAvailableModels);
+                    foreach (var (key, _) in available)
+                    {
+                        var marker = key == currentModel ? CliStrings.ChatCurrentModelMarker : "";
+                        _renderer.ShowInfo($"  {key}{marker}");
+                    }
                 }
             }
             return currentAgent;
@@ -343,6 +362,13 @@ public sealed class ChatApplication : IChatApplication
         }
 
         var newModel = config.Models[modelRef];
+
+        // 验证模型可用：disabled 的模型不允许切换（避免切过去即请求失败）
+        if (!newModel.Enabled)
+        {
+            _renderer.ShowError(CliStrings.Format("ChatModelDisabledFormat", modelRef));
+            return currentAgent;
+        }
 
         // 创建新的 LLM 客户端
         ILlmClient newLlmClient;

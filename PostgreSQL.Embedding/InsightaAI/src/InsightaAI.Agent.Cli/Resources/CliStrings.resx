@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8"?>
 <root>
   <!-- 
     Microsoft ResX Schema 
@@ -721,7 +721,9 @@
   <data name="ChatModelNotConfiguredFormat" xml:space="preserve">
     <value>Model '{0}' is not configured in config.json</value>
   </data>
-  <data name="ChatModelSwitchedFormat" xml:space="preserve">
+  <data name="ChatModelDisabledFormat" xml:space="preserve">
+    <value>Model '{0}' is disabled. Enable it in models.json before switching</value>
+  </data>  <data name="ChatModelSwitchedFormat" xml:space="preserve">
     <value>Switched to {0}/{1}</value>
   </data>
   <data name="ChatCompactingFormat" xml:space="preserve">
