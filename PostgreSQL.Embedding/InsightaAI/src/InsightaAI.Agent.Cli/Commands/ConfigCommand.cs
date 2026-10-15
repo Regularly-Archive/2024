@@ -129,6 +129,7 @@ public static class ConfigCommand
 
         var addModelIdOption = new Option<string>("--model-id", CliStrings.CommonModelIdOptionDescription);
         var addEnabledOption = new Option<bool>("--enabled", CliStrings.CommonEnabledOptionDescription);
+        addEnabledOption.SetDefaultValue(true);
         var addCapabilitiesOption = new Option<string?>("--capabilities", CliStrings.CommonCapabilitiesOptionDescription);
         var addCommand = Bind(
             new Command("add", CliStrings.ConfigModelAddDescription),

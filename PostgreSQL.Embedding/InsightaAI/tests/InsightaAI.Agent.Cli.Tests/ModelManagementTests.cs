@@ -1,5 +1,8 @@
-﻿using InsightaAI.Agent.Cli.Models;
+﻿using InsightaAI.Agent.Cli.Commands;
+using InsightaAI.Agent.Cli.Models;
+using System.CommandLine;
 using InsightaAI.LLM.Models;
+using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
 namespace InsightaAI.Agent.Cli.Tests;
@@ -214,5 +217,27 @@ public class ModelManagementTests : IDisposable
         var set = config.BuildInitialModelOverrides("anthropic/claude-sonnet");
 
         Assert.Equal("anthropic/claude-sonnet", set.Primary.Model);
+    }
+
+    // ---- model add --enabled 命令层绑定（回归：缺省曾落盘 false）----
+
+    [Theory]
+    [InlineData(new string[0], true)]
+    [InlineData(new[] { "--enabled", "true" }, true)]
+    [InlineData(new[] { "--enabled", "false" }, false)]
+    public void ModelAddCommand_EnabledBinding_FollowsDesignDefault(string[] extraArgs, bool expected)
+    {
+        // 设计 §4.1：add 的 --enabled 缺省 true；handler 不执行，只锁 option 绑定层
+        var scopeFactory = new ServiceCollection()
+            .BuildServiceProvider()
+            .GetRequiredService<IServiceScopeFactory>();
+        var command = ConfigCommand.Create(scopeFactory);
+
+        var parseResult = command.Parse(
+            $"config model add testprov/test-model --model-id m {string.Join(' ', extraArgs)}");
+
+        var enabledOption = parseResult.CommandResult.Command.Options.OfType<Option<bool>>()
+            .First(o => o.Name == "enabled");
+        Assert.Equal(expected, parseResult.GetValueForOption(enabledOption));
     }
 }
