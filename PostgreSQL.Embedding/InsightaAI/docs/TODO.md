@@ -706,7 +706,7 @@ CliConfig (config.json) ←最终配置链路─ AgentFactory 映射 → AgentCo
 **完成记录（2026-10-15）**：
 
 - 落地结构：`Apps/Config/ConfigApplication.cs`（sealed partial，非交互 get/set + provider/model CRUD + 投影）、`Apps/Config/ConfigApplication.Interactive.cs`（交互向导）、`Apps/Config/SecretPrompter.cs`（`ISecretPrompter` + `ConsoleSecretPrompter`）；`Commands/ConfigCommand.cs` 只剩参数定义 + `Bind` + `ExecAsync`；`Program.cs` 注册 `AddScoped<ConfigApplication>()`。
-- beta4 陷阱（`SetHandler(handler, symbol)` 只绑定不注册）收口到 `ConfigReadWrite.Bind`；9 参数 `ModelSetAsync` 走 `InvocationContext` + `GetValueForOption`。
+- beta4 陷阱（`SetHandler(handler, symbol)` 只绑定不注册）收口到 `ConfigCommand.Bind`；9 参数 `ModelSetAsync` 走 `InvocationContext` + `GetValueForOption`。
 - 测试：`ConfigReadWriteTests` → `ConfigApplicationTests`（断言未动）全绿，全量 734/734；CLI 逐命令回归 27/27 PASS（get/set 错误分支、provider CRUD、model CRUD 含 9 参数路径、引用守卫、持久化落盘）。
 - 附注：`Environment.SpecialFolder.UserProfile` 不吃 `USERPROFILE` 环境变量（Windows 从注册表 ProfileList 解析），进程级配置隔离只能备份/恢复 `~/.insighta/{config,models,auth}.json`。
 
