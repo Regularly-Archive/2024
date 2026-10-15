@@ -2,7 +2,7 @@
 
 - 状态：**已定稿**（2026-10-14 Review 通过：run 覆盖语义确认为临时子任务通道、快照规则明确主必填/辅选填、旧记录 key 映射用 provider+model 拼接、补 provider 批量停用用例）
 - 日期：2026-10-14（v1 2026-10-13；v2 整合 ChatGPT 讨论与会话继承裁决；v3 收敛全局/会话为同一结构 `ModelSelectionSet`）
-- 范围：`InsightaAI.Agent.Cli`（CliConfig / ConfigReadWrite / RunApplication / AgentFactory / ChatApplication）、`ModelEntry`、`SessionRecord`、桌面对接契约（P2.5）
+- 范围：`InsightaAI.Agent.Cli`（CliConfig / ConfigApplication / RunApplication / AgentFactory / ChatApplication）、`ModelEntry`、`SessionRecord`、桌面对接契约（P2.5）
 - 决策来源：2026-10-13~14 与元培多轮讨论；ChatGPT 设计交流（[分享链接](https://chatgpt.com/share/6aced462-f930-83ea-8c0b-6ddfefac98bf)）中经甄别吸收的部分
 
 ## 1. 背景
@@ -304,7 +304,7 @@ if slot == vision    and model == null: model = primary（必查 DeclaresMultimo
 
 **测试计划**
 
-- ConfigReadWriteTests：enabled/capabilities 增删改投影、值域拒绝、provider 批量写盘原子性、派生态计算、§4.5 旧键迁移
+- ConfigApplicationTests：enabled/capabilities 增删改投影、值域拒绝、provider 批量写盘原子性、派生态计算、§4.5 旧键迁移
 - ModelEntry 序列化 roundtrip：旧 JSON 缺字段 = 默认值、`enabled=false` 落盘 true 省略
 - ModelSelectionSet / SessionRecord：解析链（覆盖 > 记录 > 全局 > 兜底）、槽位 null 语义、旧记录映射、`run` 覆盖不修改记录
 - RunProtocolTests：`--model` 单次覆盖生效、disabled 硬报错、`--profile` 互斥

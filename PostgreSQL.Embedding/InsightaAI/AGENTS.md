@@ -329,9 +329,9 @@ Percho fork 桌面工作台（`docs/architecture/percho-fork-design.md`，分支
 
 - `config get [--json] [key]` 与 `config set <key> <value>`：标量偏好键白名单（language / primary_model / secondary_model / vision_model / custom_instructions / max_tool_rounds / enable_builtin_tools / parallel_tool_execution）；`envs` / `security` / `models` 拒绝 CLI 写入并提示手工编辑——配置分层合并（默认值 < 配置文件 < 环境变量 < 部署覆盖）后的有效视图只在 C# 侧，桌面复刻合并语义必然漂移。
 - `config provider|model list/get/add/set/remove`：非交互管理供应商与模型；`--json` 仅 list/get。add 拒绝已存在（set 做部分更新）；`model remove` 守护 primary/secondary/vision_model 引用；`provider remove` 守护 `{name}/` 前缀模型引用；`--adapter` 校验 KnownAdapters；model key 必须含 `/`；`--api-key` / `--api-key-env` 互斥。错误统一 stderr + exit 1。
-- JSON 投影契约（`ConfigReadWriteTests` 锁定 camelCase 字段名）：provider 的 `apiKey` 明文输出、空串归一化 null。决策（元培拍板）：配置文件本身明文落盘，CLI 掩码不构成真实保密边界，反而破坏桌面 UI 编辑回显——掩码职责归桌面 UI（眼睛输入框），LAN 远程场景由 LAN 投影层做字段过滤；终端人类可读输出保留 `***尾4`。`mcp` / `skills` 的 `--json` 仅挂在 list（scope 分组 sections 投影），变更类子命令以 exit code + stderr 为信号。
+- JSON 投影契约（`ConfigApplicationTests` 锁定 camelCase 字段名）：provider 的 `apiKey` 明文输出、空串归一化 null。决策（元培拍板）：配置文件本身明文落盘，CLI 掩码不构成真实保密边界，反而破坏桌面 UI 编辑回显——掩码职责归桌面 UI（眼睛输入框），LAN 远程场景由 LAN 投影层做字段过滤；终端人类可读输出保留 `***尾4`。`mcp` / `skills` 的 `--json` 仅挂在 list（scope 分组 sections 投影），变更类子命令以 exit code + stderr 为信号。
 - 存储拆分：`CliConfig` 保存拆写 `config.json`（偏好 + AuthConfig）与 `models.json`（ModelEntry），首次保存自动迁移旧单文件（`MigrateModelsIfNeeded`），实机验证 13 模型 key 一致。
-- **beta4 陷阱**：`SetHandler(handler, symbol)` 只做参数绑定、不注册 symbol——option/argument 必须显式 `AddOption`/`AddArgument`（`ConfigReadWrite.Bind` helper）；漏掉时帮助里无此参数且静默失效。后续所有新子命令都会踩。
+- **beta4 陷阱**：`SetHandler(handler, symbol)` 只做参数绑定、不注册 symbol——option/argument 必须显式 `AddOption`/`AddArgument`（`ConfigCommand.Bind` helper）；漏掉时帮助里无此参数且静默失效。后续所有新子命令都会踩。
 
 ### Percho 桌面工作台进展（2026-10-13）
 
@@ -349,7 +349,7 @@ Percho fork 桌面工作台（`docs/architecture/percho-fork-design.md`，分支
 
 ### CLI 配置命令面：ConfigApplication 拆分（2026-10-15）
 
-- `ConfigCommand` 退化为纯参数定义（symbol 声明 + `ConfigReadWrite.Bind` + `ExecAsync` 转发），全部语义校验、文件读写与呈现逻辑移入 `Apps/Config/ConfigApplication.cs`（sealed partial 实例类，DI 注册 `AddScoped<ConfigApplication>()`），交互向导在 `ConfigApplication.Interactive.cs`。测试改名 `ConfigApplicationTests`（断言未动）。
+- `ConfigCommand` 退化为纯参数定义（symbol 声明 + `ConfigCommand.Bind` + `ExecAsync` 转发），全部语义校验、文件读写与呈现逻辑移入 `Apps/Config/ConfigApplication.cs`（sealed partial 实例类，DI 注册 `AddScoped<ConfigApplication>()`），交互向导在 `ConfigApplication.Interactive.cs`。测试改名 `ConfigApplicationTests`（断言未动）。
 - 交互式 API key 输入走注入的 `ISecretPrompter`（`Apps/Config/SecretPrompter.cs`，`ConsoleSecretPrompter` 默认实现），`TryResolveApiKey` 不再直接摸 `Console`；非交互回退链：`--api-key` → `--api-key-env` → 可交互时 prompter 补问 → stdin 重定向时报 `API key required` exit 1。
 - beta4 陷阱持续有效：`SetHandler(handler, symbol)` 只绑定不注册，option/argument 必须显式 `AddOption`/`AddArgument`（收口在 `ConfigCommand.Bind`）；>8 参数的 handler 走 `InvocationContext` + `GetValueForOption`（`ModelSetAsync`）。
 - 验证：CLI 逐命令回归 27/27 PASS；`Environment.SpecialFolder.UserProfile` 不吃 `USERPROFILE` 环境变量（Windows 从注册表 ProfileList 解析），进程级配置隔离只能备份/恢复 `~/.insighta/{config,models,auth}.json`，勿再用假 HOME 方案。

@@ -583,7 +583,8 @@ public class CliConfig
     public void Save() => SaveTo(ConfigPath, ModelsPath);
 
     /// <summary>
-    /// 保存到指定位置（config.json 与 models.json 分别原子覆盖写入）
+    /// 保存到指定位置（config.json 与 models.json 分别整文件覆盖写入；非原子写，
+    /// 两次写盘之间失败会留下不一致对）
     /// </summary>
     public void SaveTo(string configPath, string modelsPath)
     {

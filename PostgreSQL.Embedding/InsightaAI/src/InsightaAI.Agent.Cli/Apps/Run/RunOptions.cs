@@ -32,19 +32,19 @@ public sealed record RunRequest
     /// <summary>
     /// Main model key (provider/model in models.json). Null falls back to
     /// config primary_model. Must reference an enabled model with a configured
-    /// provider. Ignored with a subagent profile.
+    /// provider. Cannot be combined with --profile.
     /// </summary>
     public string? Model { get; init; }
 
     /// <summary>
     /// Secondary model key override (helper tasks such as summaries). Null falls
-    /// back to config secondary_model. Ignored with a subagent profile.
+    /// back to config secondary_model. Cannot be combined with --profile.
     /// </summary>
     public string? SecondaryModel { get; init; }
 
     /// <summary>
     /// Vision model key override (read_image visual tool). Null falls back to
-    /// config vision_model. Ignored with a subagent profile.
+    /// config vision_model. Cannot be combined with --profile.
     /// </summary>
     public string? VisionModel { get; init; }
 }
