@@ -376,6 +376,12 @@ public sealed class ChatApplication : IChatApplication
         RegisterDelegationTool(toolRegistry, agentOptions);
         var newAgent = await _agentFactory.CreateAsync(agentOptions);
 
+        // 落盘切换（设计 §7）：overrides 固化基准（§6.5 旧会话）+ 新主模型；兼容字段由 UpdateModelOverridesAsync 同步
+        var overrides = session.ModelOverrides
+            ?? new InsightaAI.Agent.Models.ModelSelectionSet { Primary = { Model = $"{session.Provider}/{session.Model}" } };
+        overrides.Primary.Model = modelRef;
+        await session.UpdateModelOverridesAsync(overrides);
+
         _renderer.ShowSuccess(CliStrings.Format("ChatModelSwitchedFormat", newProviderName, newModel.ModelId));
         return newAgent;
     }

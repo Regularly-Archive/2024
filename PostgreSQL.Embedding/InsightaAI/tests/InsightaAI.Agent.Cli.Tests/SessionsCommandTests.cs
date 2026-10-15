@@ -29,6 +29,50 @@ public class SessionsCommandTests : IDisposable
     private Task<SessionRecord> NewSessionAsync(string? title = null, string? projectId = null, string? workDir = null)
         => _storage.CreateSessionAsync("test-model", "test-provider", title, workDir: workDir, projectId: projectId);
 
+    // ---------- list --json 投影：overrides 优先（设计 §7） ----------
+
+    [Fact]
+    public async Task JsonProjection_ShouldPrefer_ModelOverridesPrimary()
+    {
+        var session = await NewSessionAsync();
+        var reloaded = await _storage.GetMainSessionAsync(session.Id);
+        reloaded!.ModelOverrides = new InsightaAI.Agent.Models.ModelSelectionSet { Primary = { Model = "zai/new-model" } };
+        await _storage.UpdateSessionAsync(reloaded);
+
+        var item = SessionJsonItem.FromRecord(reloaded);
+
+        Assert.Equal("zai/new-model", item.Model);
+        Assert.Equal("zai", item.Provider);
+    }
+
+    [Fact]
+    public void JsonProjection_ShouldFallback_ToSnapshotFields_WhenNoOverrides()
+    {
+        var record = _storage.CreateSessionAsync("bare-model", "bare-provider").GetAwaiter().GetResult();
+
+        var item = SessionJsonItem.FromRecord(record);
+
+        Assert.Equal("bare-model", item.Model);
+        Assert.Equal("bare-provider", item.Provider);
+    }
+
+    // ---------- UpdateModelOverridesAsync：兼容字段同步（设计 §7） ----------
+
+    [Fact]
+    public async Task UpdateModelOverrides_ShouldSync_CompatModelProviderFields()
+    {
+        var record = await _storage.CreateSessionAsync("old-model", "old-provider");
+        var chatSession = new ChatSession(_storage, record);
+
+        await chatSession.UpdateModelOverridesAsync(
+            new InsightaAI.Agent.Models.ModelSelectionSet { Primary = { Model = "zai/new-model" } });
+
+        var reloaded = await _storage.GetMainSessionAsync(record.Id);
+        Assert.Equal("zai/new-model", reloaded!.ModelOverrides!.Primary.Model);
+        Assert.Equal("zai", reloaded.Provider);
+        Assert.Equal("new-model", reloaded.Model);
+    }
+
     // ---------- rename ----------
 
     [Fact]

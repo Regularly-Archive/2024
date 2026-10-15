@@ -15,8 +15,8 @@ public class ChatSession
     private bool _titleGenerationAttempted;
 
     public string SessionId { get; }
-    public string Model { get; }
-    public string Provider { get; }
+    public string Model => _session.Model;
+    public string Provider => _session.Provider;
     /// <summary>会话级模型选择集；null = 旧记录未创建（解析时 primary 从 Model 映射，辅助槽位落全局）</summary>
     public InsightaAI.Agent.Models.ModelSelectionSet? ModelOverrides => _session.ModelOverrides;
     public string? Title => _session.Title;
@@ -29,8 +29,6 @@ public class ChatSession
         _storage = storage;
         _session = session;
         SessionId = session.Id;
-        Model = session.Model;
-        Provider = session.Provider;
     }
 
     public async Task UpdateTitleAsync(string title)
@@ -44,12 +42,19 @@ public class ChatSession
     }
 
     /// <summary>
-    /// 更新会话级模型选择集（sessions update 通道，设计 §7）。
-    /// 只写 model_overrides，不动 Model/Provider 记录。
+    /// 更新会话级模型选择集（sessions update / /model 通道，设计 §7）。
+    /// 除 model_overrides 外同步兼容字段：Model/Provider 始终反映最近生效的主模型——
+    /// overrides 主模型显式切换 → 新值；clear（Primary.Model = null）→ 跟随全局 primary_model。
     /// </summary>
     public async Task UpdateModelOverridesAsync(InsightaAI.Agent.Models.ModelSelectionSet? modelOverrides)
     {
         _session.ModelOverrides = modelOverrides;
+        // ?? 右侧惰性求值：非 clear 分支不触发 CliConfig.Load()
+        var primaryKey = modelOverrides?.Primary.Model ?? InsightaAI.Agent.Cli.Models.CliConfig.Load().PrimaryModel;
+        if (primaryKey is { } && primaryKey.Contains('/'))
+        {
+            (_session.Provider, _session.Model) = InsightaAI.Agent.Cli.Models.CliConfig.ParseModelReference(primaryKey);
+        }
         _session.UpdatedAt = DateTime.UtcNow;
         await _storage.UpdateSessionAsync(_session);
     }

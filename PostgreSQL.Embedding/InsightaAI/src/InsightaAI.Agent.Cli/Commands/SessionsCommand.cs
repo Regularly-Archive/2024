@@ -203,7 +203,7 @@ public class SessionsCommand
         {
             var all = await GetAllAsync(scope);
             Console.WriteLine(JsonSerializer.Serialize(
-                all.Select(ToJsonItem).ToList(), JsonOutputOptions));
+                all.Select(SessionJsonItem.FromRecord).ToList(), JsonOutputOptions));
             return 0;
         }
 
@@ -541,17 +541,6 @@ public class SessionsCommand
     /// <summary>--project 解析结果：注册项目或未注册路径兜底作用域。</summary>
     private sealed record ProjectScope(ProjectRecord? Project, string? PathScope);
 
-    private static SessionJsonItem ToJsonItem(SessionRecord session) => new(
-        session.Id,
-        session.Title,
-        session.Model,
-        session.Provider,
-        session.WorkDir,
-        session.ProjectId,
-        session.MessageCount,
-        session.CreatedAt,
-        session.UpdatedAt);
-
     private static readonly JsonSerializerOptions JsonOutputOptions = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
@@ -571,4 +560,32 @@ public sealed record SessionJsonItem(
     string? ProjectId,
     int MessageCount,
     DateTime CreatedAt,
-    DateTime UpdatedAt);
+    DateTime UpdatedAt)
+{
+    /// <summary>
+    /// 投影显示实际生效的主模型（设计 §7）：model_overrides 优先，
+    /// 为空（旧记录）时回退创建快照字段；provider 同步从生效 key 解析。
+    /// model/provider 两列是过渡形态，后期由 model_overrides 成为唯一事实源后移除。
+    /// </summary>
+    public static SessionJsonItem FromRecord(SessionRecord session)
+    {
+        string model = session.Model;
+        string provider = session.Provider;
+        if (session.ModelOverrides?.Primary.Model is { } key)
+        {
+            model = key;
+            provider = key.Split('/', 2)[0];
+        }
+
+        return new SessionJsonItem(
+            session.Id,
+            session.Title,
+            model,
+            provider,
+            session.WorkDir,
+            session.ProjectId,
+            session.MessageCount,
+            session.CreatedAt,
+            session.UpdatedAt);
+    }
+}
