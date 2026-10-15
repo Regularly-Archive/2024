@@ -374,7 +374,7 @@ public sealed class RunApplication
     /// 模型解析链（设计 §5.3）：run 覆盖 > 会话 model_overrides > 全局 model_defaults > 主模型兜底。
     /// 旧记录（model_overrides 缺失）primary 从 Model/Provider 拼 key 映射（§6.5）；
     /// secondary 无条件兜底 primary；vision 兜底 primary 但必查 DeclaresMultimodal（§3.5），
-    /// 显式非 multimodal 时拒绝 fallback（vision 返回 null，read_image 保持未配置语义）。
+    /// 显式非 multimodal 时拒绝 fallback（vision 返回 null，read_image 报"主模型不支持图像，请配置视觉模型"）。
     /// 产出模型统一过 EnsureModelUsable。
     /// </summary>
     private (ModelEntry Primary, ReasoningPreference? PrimaryThinking, string? SecondaryRef, string? VisionRef)
@@ -407,9 +407,8 @@ public sealed class RunApplication
         {
             var secondarySource = request.SecondaryModel is not null ? "--secondary-model"
                 : sessionSet?.Secondary.Model is not null ? "session model" : "secondary_model";
-            (_, var secondaryEntry) = _config.EnsureModelUsable(_auth, secondaryKey, secondarySource);
+            _config.EnsureModelUsable(_auth, secondaryKey, secondarySource);
             secondaryRef = secondaryKey;
-            _ = secondaryEntry;
         }
 
         // ---- vision：fallback primary 必查 DeclaresMultimodal，显式非 multimodal 拒绝 fallback ----

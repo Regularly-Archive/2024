@@ -30,7 +30,8 @@ public sealed record AgentCreationOptions
     public ReasoningPreference? ThinkingPreference { get; init; }
     /// <summary>
     /// Host-provided vision model key override (run --vision-model). Null falls back
-    /// to Config.VisionModel; both null means the visual tool reports "not configured".
+    /// to Config.VisionModel; both null leaves read_image unavailable, reporting the
+    /// host-registered VisionUnavailableReason (e.g. non-multimodal primary) or a generic notice.
     /// </summary>
     public string? VisionModelOverride { get; init; }
     /// <summary>Host-validated user identity for this Agent instance.</summary>

@@ -58,10 +58,24 @@ public class VisionTool : ITool
             // 默认 prompt 使用中文，使视觉模型默认输出中文（TODO #23 V2）
             : "请用中文尽可能详细地描述这张图片。";
 
-        var vision = context.Services?.GetService<IVisionService>();
+        IVisionService? vision = null;
+        try
+        {
+            vision = context.Services?.GetService<IVisionService>();
+        }
+        catch (InvalidOperationException)
+        {
+            // 服务已登记但依赖缺失（如宿主未提供 VisionOptions）视作未配置
+        }
+
         if (vision is null)
-            return ToolResult.FromError("Vision model is not configured. Configure a vision model " +
-                "(e.g. via 'config vision-model') before using this tool.");
+        {
+            // 宿主可注册 VisionUnavailableReason 说明不可用原因（如主模型显式非多模态，设计 §3.5）
+            var reason = context.Services?.GetService<VisionUnavailableReason>();
+            return ToolResult.FromError(reason?.Message
+                ?? "Vision model is not configured. Configure a vision model " +
+                   "(e.g. via 'config vision-model') before using this tool.");
+        }
 
         try
         {

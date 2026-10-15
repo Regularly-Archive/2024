@@ -154,6 +154,12 @@ public sealed class AgentFactory : IAgentFactory
                         ClientFactory = modelRef => LlmClientFactory.Create(_llmClientFactory, options.Auth, options.Config, modelRef)
                     });
                 }
+                else if (CliConfig.DeclaresMultimodal(options.Model) == false)
+                {
+                    // 无视觉模型且主模型显式非 multimodal：拒绝 fallback 的原因透传给 read_image
+                    // （模型管理设计 §3.5 / 验收 18），避免只报"未配置"丢失原因
+                    services.AddSingleton(new VisionUnavailableReason("主模型不支持图像，请配置视觉模型。"));
+                }
             })
             .Build();
 
