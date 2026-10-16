@@ -29,7 +29,7 @@ public static class ReasoningOffPolicy
         var valid = mode is ReasoningOffMode.Unknown or ReasoningOffMode.Unsupported || adapter switch
         {
             "openai" => mode is ReasoningOffMode.EffortNone or ReasoningOffMode.ThinkingDisabled or ReasoningOffMode.EnableThinkingFalse,
-            "openai-response" => mode == ReasoningOffMode.EffortNone,
+            "openai-response" => mode is ReasoningOffMode.EffortNone or ReasoningOffMode.ThinkingDisabled,
             "anthropic" => mode == ReasoningOffMode.ThinkingDisabled,
             "gemini" => mode == ReasoningOffMode.ThinkingBudgetZero,
             _ => false

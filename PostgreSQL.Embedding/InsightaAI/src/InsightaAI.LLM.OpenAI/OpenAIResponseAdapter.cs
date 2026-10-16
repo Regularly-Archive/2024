@@ -191,9 +191,19 @@ public class OpenAIResponseAdapter : IProviderAdapter
         if (request.Reasoning is { } reasoning)
         {
             reasoning.Validate();
-            if (reasoning.Control == ReasoningControl.Off && ReasoningOffPolicy.Resolve("openai-response", request) == ReasoningOffMode.EffortNone)
+            if (reasoning.Control == ReasoningControl.Off)
             {
-                body.Reasoning = new ResponseReasoning { Effort = "none" };
+                var offMode = ReasoningOffPolicy.Resolve("openai-response", request);
+                if (offMode == ReasoningOffMode.ThinkingDisabled)
+                {
+                    // Vendor extension (e.g. Xiaomi MiMo): thinking.type = disabled.
+                    body.Thinking = new ResponseThinking { Type = "disabled" };
+                }
+                else if (offMode == ReasoningOffMode.EffortNone)
+                {
+                    body.Reasoning = new ResponseReasoning { Effort = "none" };
+                }
+                // Unknown/Unsupported keep provider defaults: no control fields.
             }
             else if (reasoning.Control == ReasoningControl.Effort)
             {

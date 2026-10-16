@@ -37,6 +37,10 @@ internal class ResponsesRequest
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public ResponseReasoning? Reasoning { get; set; }
 
+    [JsonPropertyName("thinking")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ResponseThinking? Thinking { get; set; }
+
     [JsonPropertyName("stop")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string[]? Stop { get; set; }
@@ -69,6 +73,15 @@ internal class ResponseReasoning
 {
     [JsonPropertyName("effort")]
     public required string Effort { get; set; }
+}
+
+/// <summary>
+/// Responses API 供应商扩展思考开关（如 Xiaomi MiMo thinking.type = disabled）
+/// </summary>
+internal class ResponseThinking
+{
+    [JsonPropertyName("type")]
+    public required string Type { get; set; }
 }
 
 /// <summary>

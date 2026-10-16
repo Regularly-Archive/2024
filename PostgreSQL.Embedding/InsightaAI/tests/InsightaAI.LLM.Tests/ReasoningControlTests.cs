@@ -74,18 +74,21 @@ public class ReasoningControlTests
         Assert.False(body.TryGetProperty("OffMode", out _));
     }
 
-    // ── Anthropic：仅 Budget 策略 ──
+    // ── Anthropic：effort 供应商扩展（GLM-5.3 系 reasoning_effort，8c3cf68）──
 
     [Theory]
-    [InlineData(ReasoningEffortLevel.Minimal)]
-    [InlineData(ReasoningEffortLevel.Low)]
-    [InlineData(ReasoningEffortLevel.Medium)]
-    [InlineData(ReasoningEffortLevel.High)]
-    [InlineData(ReasoningEffortLevel.XHigh)]
-    public void Anthropic_Effort_Is_Rejected_Instead_Of_Being_Mapped_To_Budget(ReasoningEffortLevel level)
+    [InlineData(ReasoningEffortLevel.Minimal, "minimal")]
+    [InlineData(ReasoningEffortLevel.Low, "low")]
+    [InlineData(ReasoningEffortLevel.Medium, "medium")]
+    [InlineData(ReasoningEffortLevel.High, "high")]
+    [InlineData(ReasoningEffortLevel.XHigh, "xhigh")]
+    [InlineData(ReasoningEffortLevel.Max, "max")]
+    public async Task Anthropic_Effort_Maps_To_ReasoningEffort(ReasoningEffortLevel level, string expected)
     {
-        Assert.Throws<NotSupportedException>(() =>
-            new AnthropicAdapter().CreateRequest(Request(level: level), TestConfig, stream: true));
+        var body = await GetBodyAsync(new AnthropicAdapter(), Request(level: level));
+        Assert.Equal(expected, body.GetProperty("reasoning_effort").GetString());
+        Assert.Equal("enabled", body.GetProperty("thinking").GetProperty("type").GetString());
+        Assert.Equal(1, body.GetProperty("temperature").GetDouble());
     }
 
     [Fact]
@@ -180,6 +183,18 @@ public class ReasoningControlTests
         var @default = await GetBodyAsync(adapter, Request(model: "gpt-5.2", reasoning: new ReasoningConfig()));
         Assert.Equal("none", off.GetProperty("reasoning").GetProperty("effort").GetString());
         Assert.False(@default.TryGetProperty("reasoning", out _));
+    }
+
+    [Fact]
+    public async Task Responses_ThinkingDisabled_Sends_VendorThinkingOff()
+    {
+        // Vendor extension (e.g. Xiaomi MiMo on the Responses endpoint): thinking.type = disabled.
+        var adapter = new OpenAIResponseAdapter();
+        var off = await GetBodyAsync(adapter, Request(model: "mimo-v2.6-pro", reasoning: ReasoningConfig.Off() with { OffMode = ReasoningOffMode.ThinkingDisabled }));
+        var @default = await GetBodyAsync(adapter, Request(model: "mimo-v2.6-pro", reasoning: new ReasoningConfig()));
+        Assert.Equal("disabled", off.GetProperty("thinking").GetProperty("type").GetString());
+        Assert.False(off.TryGetProperty("reasoning", out _));
+        Assert.False(@default.TryGetProperty("thinking", out _));
     }
 
     // ── OpenAI-compatible endpoints：Off 由精确配置映射 ──
