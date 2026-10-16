@@ -46,6 +46,22 @@ public class SessionsCommandTests : IDisposable
     }
 
     [Fact]
+    public async Task JsonProjection_ShouldExpose_ThinkingLevel()
+    {
+        var session = await NewSessionAsync();
+        var reloaded = await _storage.GetMainSessionAsync(session.Id);
+        reloaded!.ModelOverrides = new InsightaAI.Agent.Models.ModelSelectionSet
+        {
+            Primary = { Model = "zai/new-model", Thinking = ReasoningPreference.Balance }
+        };
+        await _storage.UpdateSessionAsync(reloaded);
+
+        var item = SessionJsonItem.FromRecord(reloaded);
+
+        Assert.Equal("balance", item.ThinkingLevel);
+    }
+
+    [Fact]
     public void JsonProjection_ShouldFallback_ToSnapshotFields_WhenNoOverrides()
     {
         var record = _storage.CreateSessionAsync("bare-model", "bare-provider").GetAwaiter().GetResult();
@@ -54,6 +70,7 @@ public class SessionsCommandTests : IDisposable
 
         Assert.Equal("bare-model", item.Model);
         Assert.Equal("bare-provider", item.Provider);
+        Assert.Null(item.ThinkingLevel);
     }
 
     // ---------- UpdateModelOverridesAsync：兼容字段同步（设计 §7） ----------
@@ -382,6 +399,85 @@ public class SessionsCommandTests : IDisposable
         var reloaded = await ChatSession.LoadAsync(_storage, session.Id);
         Assert.Equal("test-provider/test-model", reloaded!.ModelOverrides!.Primary.Model);
         Assert.Null(reloaded.ModelOverrides!.Vision.Model);
+    }
+
+    // ---------- update --thinking 写入校验（P3）：配置齐全才判定，缺配置放行 ----------
+
+    [Fact]
+    public void SupportsThinking_RejectsUnsupportedLevel()
+    {
+        // gemini-2.5-flash 目录条目只支持 default/off：balance 被拒（验收 P3 场景）
+        var (config, auth) = NewThinkingFixture("gemini", "gemini-2.5-flash", "gemini");
+
+        Assert.False(SessionsCommand.SupportsThinking(
+            config, auth, "gemini/gemini-2.5-flash", ReasoningPreference.Balance,
+            InsightaAI.Agent.Cli.Models.ModelReasoningCapabilityCatalog.LoadDefault()));
+    }
+
+    [Fact]
+    public void SupportsThinking_AcceptsSupportedLevel()
+    {
+        var (config, auth) = NewThinkingFixture("gemini", "gemini-2.5-flash", "gemini");
+
+        Assert.True(SessionsCommand.SupportsThinking(
+            config, auth, "gemini/gemini-2.5-flash", ReasoningPreference.Off,
+            InsightaAI.Agent.Cli.Models.ModelReasoningCapabilityCatalog.LoadDefault()));
+    }
+
+    [Fact]
+    public void SupportsThinking_PassesThrough_UnknownModel()
+    {
+        // 模型不在 models.json：放行（运行时 ModelReasoningMiddleware 兜底拒绝）
+        var config = new InsightaAI.Agent.Cli.Models.CliConfig();
+        var auth = new InsightaAI.Agent.Cli.Models.AuthConfig();
+
+        Assert.True(SessionsCommand.SupportsThinking(
+            config, auth, "ghost/unknown", ReasoningPreference.Balance,
+            InsightaAI.Agent.Cli.Models.ModelReasoningCapabilityCatalog.LoadDefault()));
+    }
+
+    [Fact]
+    public void SupportsThinking_PassesThrough_UnknownProvider()
+    {
+        var (config, auth) = NewThinkingFixture("other-adapter", "m", "openai");
+
+        Assert.True(SessionsCommand.SupportsThinking(
+            config, auth, "zhipu/m", ReasoningPreference.Balance,
+            InsightaAI.Agent.Cli.Models.ModelReasoningCapabilityCatalog.LoadDefault()));
+    }
+
+    [Fact]
+    public void SupportsThinking_Glm53_RejectsOff()
+    {
+        // GLM-5.3 系思考恒开（目录无 off 档）：off 被拒——真发 disabled 会 400 code 1210
+        var (config, auth) = NewThinkingFixture("zhipu", "glm-5.3-flash", "anthropic");
+
+        Assert.False(SessionsCommand.SupportsThinking(
+            config, auth, "zhipu/glm-5.3-flash", ReasoningPreference.Off,
+            InsightaAI.Agent.Cli.Models.ModelReasoningCapabilityCatalog.LoadDefault()));
+    }
+
+    [Fact]
+    public void SupportsThinking_Glm53_AcceptsEffortLevels()
+    {
+        var (config, auth) = NewThinkingFixture("zhipu", "glm-5.3-flash", "anthropic");
+
+        Assert.True(SessionsCommand.SupportsThinking(
+            config, auth, "zhipu/glm-5.3-flash", ReasoningPreference.Balance,
+            InsightaAI.Agent.Cli.Models.ModelReasoningCapabilityCatalog.LoadDefault()));
+        Assert.True(SessionsCommand.SupportsThinking(
+            config, auth, "zhipu/glm-5.3-flash", ReasoningPreference.Deep,
+            InsightaAI.Agent.Cli.Models.ModelReasoningCapabilityCatalog.LoadDefault()));
+    }
+
+    private static (InsightaAI.Agent.Cli.Models.CliConfig Config, InsightaAI.Agent.Cli.Models.AuthConfig Auth) NewThinkingFixture(
+        string provider, string modelId, string adapter)
+    {
+        var config = new InsightaAI.Agent.Cli.Models.CliConfig();
+        config.Models[$"{provider}/{modelId}"] = new InsightaAI.Agent.Cli.Models.ModelEntry { ModelId = modelId };
+        var auth = new InsightaAI.Agent.Cli.Models.AuthConfig();
+        auth.Providers[provider] = new InsightaAI.Agent.Cli.Models.ProviderEntry { Adapter = adapter };
+        return (config, auth);
     }
 
     private string NewProjectDir(string name)

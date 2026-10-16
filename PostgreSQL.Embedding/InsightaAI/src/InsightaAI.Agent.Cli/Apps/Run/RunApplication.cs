@@ -124,15 +124,36 @@ public sealed class RunApplication
                     toolRegistry.Register(new AskUserTool(ipcAsk.AskAsync));
                 }
 
-                // copy-on-create：创建会话快照全局 model_defaults，run 覆盖不修改会话记录（设计 §6.2）
-                var snapshotModel = _config.GetModel(_config.PrimaryModel);
+                // 会话级模型变更（设计 §6.2 v2，验收 P1/P2）：
+                // 显式 --model 落入会话记录；overrides 只存偏离全局的状态，secondary/vision 留空跟随全局
+                if (request.Model is not null)
+                {
+                    _config.EnsureModelUsable(_auth, request.Model, "run --model");
+                }
+                var snapshotModel = request.Model is not null
+                    ? _config.GetModel(request.Model)
+                    : _config.GetModel(_config.PrimaryModel);
+                var createOverrides = request.Model is null
+                    ? null
+                    : new ModelSelectionSet { Primary = { Model = request.Model } };
                 session = await GetSessionAsync(
                     request.SessionId,
                     snapshotModel,
-                    _config.BuildInitialModelOverrides(),
+                    createOverrides,
                     validateModel: false,
                     cancellationToken).ConfigureAwait(false);
                 sessionId = session.SessionId;
+
+                // 已存在会话时，显式 --model 与记录不一致则以 --model 更新（含顶层兼容字段同步）
+                var effectivePrimary = session.ModelOverrides?.Primary.Model
+                    ?? $"{session.Provider}/{session.Model}";
+                if (request.Model is not null
+                    && !string.Equals(effectivePrimary, request.Model, StringComparison.OrdinalIgnoreCase))
+                {
+                    var set = session.ModelOverrides ?? new ModelSelectionSet();
+                    set.Primary.Model = request.Model;
+                    await session.UpdateModelOverridesAsync(set).ConfigureAwait(false);
+                }
 
                 // 解析链（设计 §5.3）：run 覆盖 > 会话记录 > 全局 model_defaults > 主模型兜底
                 var (primaryEntry, primaryThinking, secondaryRef, visionRef, primaryKey) = ResolveModelSelections(session, request);

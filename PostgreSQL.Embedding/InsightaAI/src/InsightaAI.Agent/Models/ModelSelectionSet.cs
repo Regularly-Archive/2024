@@ -1,7 +1,19 @@
-﻿using System.Text.Json.Serialization;
+﻿using System.Text.Json;
+using System.Text.Json.Serialization;
 using InsightaAI.LLM.Models;
 
 namespace InsightaAI.Agent.Models;
+
+/// <summary>
+/// thinking 档位统一 camelCase 字符串（如 "balance"）。
+/// 直接用无参 <see cref="JsonStringEnumConverter{ReasoningPreference}"/> 会输出 PascalCase（成员原名），
+/// 与 config.json / run 事件流的 camelCase 约定不一致（attribute 优先级高于 options 级 converter）。
+/// </summary>
+public sealed class CamelCaseReasoningPreferenceConverter
+    : JsonStringEnumConverter<ReasoningPreference>
+{
+    public CamelCaseReasoningPreferenceConverter() : base(JsonNamingPolicy.CamelCase) { }
+}
 
 /// <summary>
 /// 一个模型槽位的选择（primary / secondary / vision 复用同一结构）。
@@ -16,7 +28,7 @@ public class ModelSelection
 
     [JsonPropertyName("thinking")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    [JsonConverter(typeof(JsonStringEnumConverter<ReasoningPreference>))]
+    [JsonConverter(typeof(CamelCaseReasoningPreferenceConverter))]
     public ReasoningPreference? Thinking { get; set; }
 }
 

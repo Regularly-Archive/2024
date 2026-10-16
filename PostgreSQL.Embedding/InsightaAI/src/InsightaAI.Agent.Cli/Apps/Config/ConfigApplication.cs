@@ -501,7 +501,11 @@ public sealed partial class ConfigApplication
             return Task.FromResult(Fail(CliStrings.ConfigModelKeyNotFoundFormat, key));
         }
 
-        var item = ToModelJsonItem(key, entry, config.PrimaryModel);
+        var auth = AuthConfig.Load();
+        var catalog = InsightaAI.Agent.Cli.Models.ModelReasoningCapabilityCatalog.LoadDefault();
+        var item = ToModelJsonItem(
+            key, entry, config.PrimaryModel,
+            ResolveThinkingLevels(key, entry, auth, catalog));
         if (json)
         {
             WriteJson(item);
@@ -660,13 +664,47 @@ public sealed partial class ConfigApplication
 
     private static List<ModelJsonItem> BuildModelItems(CliConfig config)
     {
+        var auth = AuthConfig.Load();
+        var catalog = InsightaAI.Agent.Cli.Models.ModelReasoningCapabilityCatalog.LoadDefault();
         return config.Models
-            .Select(kvp => ToModelJsonItem(kvp.Key, kvp.Value, config.PrimaryModel))
+            .Select(kvp => ToModelJsonItem(
+                kvp.Key, kvp.Value, config.PrimaryModel,
+                ResolveThinkingLevels(kvp.Key, kvp.Value, auth, catalog)))
             .OrderBy(m => m.Key, StringComparer.OrdinalIgnoreCase)
             .ToList();
     }
 
-    public static ModelJsonItem ToModelJsonItem(string key, ModelEntry entry, string? primaryModel) => new(
+    /// <summary>
+    /// 模型支持的思考档位（小写，恒含 default）。与运行时 ModelReasoningMiddleware 同一判定来源；
+    /// provider 未配置或能力目录无条目时收敛为 ["default"]。
+    /// </summary>
+    private static List<string> ResolveThinkingLevels(
+        string key, ModelEntry entry, AuthConfig auth,
+        InsightaAI.Agent.Cli.Models.ModelReasoningCapabilityCatalog catalog)
+    {
+        InsightaAI.LLM.Models.ReasoningPreference[] order =
+        [
+            InsightaAI.LLM.Models.ReasoningPreference.Default,
+            InsightaAI.LLM.Models.ReasoningPreference.Fast,
+            InsightaAI.LLM.Models.ReasoningPreference.Off,
+            InsightaAI.LLM.Models.ReasoningPreference.Balance,
+            InsightaAI.LLM.Models.ReasoningPreference.Deep,
+        ];
+
+        var (providerName, _) = CliConfig.ParseModelReference(key);
+        if (!auth.Providers.TryGetValue(providerName, out var provider))
+        {
+            return ["default"];
+        }
+
+        var resolver = new InsightaAI.Agent.Cli.Services.ModelReasoningResolver(key, provider.Adapter, entry, catalog);
+        return order
+            .Where(resolver.Supports)
+            .Select(p => p.ToString().ToLowerInvariant())
+            .ToList();
+    }
+
+    public static ModelJsonItem ToModelJsonItem(string key, ModelEntry entry, string? primaryModel, List<string>? thinkingLevels = null) => new(
         key,
         entry.ModelId,
         entry.MaxTokens,
@@ -675,7 +713,8 @@ public sealed partial class ConfigApplication
         key == primaryModel,
         CliConfig.ParseModelReference(key).ProviderName,
         entry.Enabled,
-        entry.Capabilities);
+        entry.Capabilities,
+        thinkingLevels ?? ["default"]);
 
     private static void WriteModelLine(ModelJsonItem item)
     {
@@ -688,6 +727,11 @@ public sealed partial class ConfigApplication
         if (item.HasReasoning)
         {
             tags.Add("[dim]reasoning override[/]");
+        }
+
+        if (item.ThinkingLevels is { Count: > 0 })
+        {
+            tags.Add($"[dim]thinking: {Markup.Escape(string.Join("/", item.ThinkingLevels))}[/]");
         }
 
         if (!item.Enabled)
@@ -880,7 +924,8 @@ public sealed partial class ConfigApplication
         bool IsPrimary,
         string Provider,
         bool Enabled,
-        List<string>? Capabilities);
+        List<string>? Capabilities,
+        List<string>? ThinkingLevels = null);
 
     #endregion
 }

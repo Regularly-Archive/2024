@@ -635,7 +635,7 @@ public sealed class ChatApplication : IChatApplication
             providerName,
             workDir2,
             project.Id,
-            modelOverrides: config.BuildInitialModelOverrides());
+            modelOverrides: null); // overrides 只存偏离全局的状态：新会话不快照全局默认（设计 §6.2 v2）
     }
 
     private void RestoreWorkDir(string? workDir)

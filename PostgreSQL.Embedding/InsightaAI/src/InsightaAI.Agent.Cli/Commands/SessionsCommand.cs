@@ -427,6 +427,23 @@ public class SessionsCommand
             set.Primary.Model = model!.Trim();
         if (clearModel)
             set.Primary.Model = null;
+
+        // 写入校验（P3）：模型与 provider 配置齐全时，目标主模型必须支持该档位（与运行时
+        // ModelReasoningMiddleware 同一判定来源）。配置缺失时放行——历史会话记录的模型可能
+        // 已从配置移除，写入侧硬拒会让 thinking 无法调整；运行时仍会兜底拒绝。
+        if (preference is { } pref && pref != InsightaAI.LLM.Models.ReasoningPreference.Default)
+        {
+            var targetModel = set.Primary.Model ?? config.PrimaryModel;
+            if (!SupportsThinking(config, auth, targetModel, pref, ModelReasoningCapabilityCatalog.LoadDefault()))
+            {
+                _renderer.ShowError(CliStrings.Format(
+                    "SessionsUpdateThinkingUnsupportedFormat",
+                    pref.ToString().ToLowerInvariant(),
+                    Markup.Escape(targetModel ?? string.Empty)));
+                return 1;
+            }
+        }
+
         if (!string.IsNullOrWhiteSpace(thinking))
             set.Primary.Thinking = preference;
 
@@ -443,6 +460,33 @@ public class SessionsCommand
         await session.UpdateModelOverridesAsync(set);
         _renderer.ShowSuccess(CliStrings.Format("SessionsUpdateDoneFormat", Markup.Escape(sessionId)));
         return 0;
+    }
+
+    /// <summary>
+    /// 目标主模型是否支持该思考档位（public 供宿主与测试复用）。
+    /// 判定门控：模型无条目、provider 无配置或目标为空 → 放行（返回 true）。
+    /// </summary>
+    public static bool SupportsThinking(
+        CliConfig config,
+        AuthConfig auth,
+        string? targetModel,
+        InsightaAI.LLM.Models.ReasoningPreference preference,
+        ModelReasoningCapabilityCatalog catalog)
+    {
+        if (string.IsNullOrWhiteSpace(targetModel)
+            || !config.Models.TryGetValue(targetModel, out var entry))
+        {
+            return true;
+        }
+
+        var (providerName, _) = CliConfig.ParseModelReference(targetModel);
+        if (!auth.Providers.TryGetValue(providerName, out var provider))
+        {
+            return true;
+        }
+
+        var resolver = new ModelReasoningResolver(targetModel, provider.Adapter, entry, catalog);
+        return resolver.Supports(preference);
     }
 
     /// <summary>
@@ -560,7 +604,8 @@ public sealed record SessionJsonItem(
     string? ProjectId,
     int MessageCount,
     DateTime CreatedAt,
-    DateTime UpdatedAt)
+    DateTime UpdatedAt,
+    string? ThinkingLevel = null)
 {
     /// <summary>
     /// 投影显示实际生效的主模型（设计 §7）：model_overrides 优先，
@@ -571,10 +616,17 @@ public sealed record SessionJsonItem(
     {
         string model = session.Model;
         string provider = session.Provider;
+        string? thinkingLevel = null;
         if (session.ModelOverrides?.Primary.Model is { } key)
         {
             model = key;
             provider = key.Split('/', 2)[0];
+        }
+
+        // 会话级思考档位（小写）；旧记录无 overrides 时为 null（跟随模型默认）
+        if (session.ModelOverrides?.Primary.Thinking is { } thinking)
+        {
+            thinkingLevel = thinking.ToString().ToLowerInvariant();
         }
 
         return new SessionJsonItem(
@@ -586,6 +638,7 @@ public sealed record SessionJsonItem(
             session.ProjectId,
             session.MessageCount,
             session.CreatedAt,
-            session.UpdatedAt);
+            session.UpdatedAt,
+            thinkingLevel);
     }
 }

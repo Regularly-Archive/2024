@@ -848,4 +848,5 @@
   <data name="SessionsUpdateDoneFormat" xml:space="preserve"><value>会话 '{0}' 的模型选择已更新。</value></data>
   <data name="SessionsUpdateInvalidThinkingFormat" xml:space="preserve"><value>未知推理强度 '{0}'，可选：default、fast、off、balance、deep。</value></data>
   <data name="SessionsUpdateNothingFormat" xml:space="preserve"><value>无事可更新：请至少提供一个模型、推理强度或清除选项。</value></data>
+  <data name="SessionsUpdateThinkingUnsupportedFormat" xml:space="preserve"><value>模型 '{1}' 不支持推理强度 '{0}'，可用档位见 config model list。</value></data>
 </root>

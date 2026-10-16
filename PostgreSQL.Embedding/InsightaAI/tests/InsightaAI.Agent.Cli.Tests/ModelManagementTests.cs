@@ -160,53 +160,7 @@ public class ModelManagementTests : IDisposable
         Assert.Equal(expected, CliConfig.DeclaresMultimodal(entry));
     }
 
-    // ---- copy-on-create 快照规则（BuildInitialModelOverrides）----
-
-    [Fact]
-    public void BuildInitialModelOverrides_PrimaryAlwaysSnapshotted()
-    {
-        var config = new CliConfig { PrimaryModel = "zai/glm-flash" };
-
-        var set = config.BuildInitialModelOverrides();
-
-        Assert.Equal("zai/glm-flash", set.Primary.Model);
-    }
-
-    [Fact]
-    public void BuildInitialModelOverrides_AssistantSlotsOmitUnset()
-    {
-        var config = new CliConfig { PrimaryModel = "zai/glm-flash" };
-
-        var set = config.BuildInitialModelOverrides();
-
-        // 辅助槽位全局未配置 → 不落快照（保持 null = 跟随全局）
-        Assert.Null(set.Secondary.Model);
-        Assert.Null(set.Vision.Model);
-    }
-
-    [Fact]
-    public void BuildInitialModelOverrides_AssistantSlotsSnapshotWhenConfigured()
-    {
-        var config = new CliConfig
-        {
-            PrimaryModel = "zai/glm-flash",
-            ModelDefaults =
-            {
-                Primary = { Thinking = ReasoningPreference.Fast },
-                Secondary = { Model = "openai/gpt-4o-mini", Thinking = ReasoningPreference.Off },
-                Vision = { Model = "zhipu/glm-flash" }
-            }
-        };
-
-        var set = config.BuildInitialModelOverrides();
-
-        Assert.Equal(ReasoningPreference.Fast, set.Primary.Thinking);
-        Assert.Equal("openai/gpt-4o-mini", set.Secondary.Model);
-        Assert.Equal(ReasoningPreference.Off, set.Secondary.Thinking);
-        Assert.Equal("zhipu/glm-flash", set.Vision.Model);
-        // 辅助 thinking v1 恒 null
-        Assert.Null(set.Vision.Thinking);
-    }
+    // ---- 快照规则（仅 profile 分支：会话锁定 profile 模型；普通 run/chat 新会话不再快照全局默认）----
 
     [Fact]
     public void BuildInitialModelOverrides_PrimaryKeyOverride()

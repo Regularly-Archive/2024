@@ -848,4 +848,5 @@
   <data name="SessionsUpdateDoneFormat" xml:space="preserve"><value>Session '{0}' model selection updated.</value></data>
   <data name="SessionsUpdateInvalidThinkingFormat" xml:space="preserve"><value>Unknown thinking level '{0}'. Expected default, fast, off, balance, or deep.</value></data>
   <data name="SessionsUpdateNothingFormat" xml:space="preserve"><value>Nothing to update: provide at least one model, thinking, or clear option.</value></data>
+  <data name="SessionsUpdateThinkingUnsupportedFormat" xml:space="preserve"><value>Model '{1}' does not support thinking level '{0}'. See 'config model list' for supported levels.</value></data>
 </root>

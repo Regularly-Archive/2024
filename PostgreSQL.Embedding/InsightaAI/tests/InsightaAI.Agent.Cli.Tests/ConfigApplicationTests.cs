@@ -79,6 +79,10 @@ public class ConfigApplicationTests
         Assert.Equal(131072, item.ContextWindow);
         Assert.False(item.HasReasoning);
         Assert.True(item.IsPrimary);
+
+        // 未显式传档位时收敛为 default-only（未知能力模型语义）
+        Assert.NotNull(item.ThinkingLevels);
+        Assert.Equal(["default"], item.ThinkingLevels);
     }
 
     [Fact]
@@ -103,6 +107,7 @@ public class ConfigApplicationTests
         Assert.Contains("\"contextWindow\"", json);
         Assert.Contains("\"hasReasoning\"", json);
         Assert.Contains("\"isPrimary\"", json);
+        Assert.Contains("\"thinkingLevels\"", json);
     }
 
     // ---- config get 键白名单 ----
