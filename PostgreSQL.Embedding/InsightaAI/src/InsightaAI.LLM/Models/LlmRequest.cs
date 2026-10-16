@@ -179,7 +179,10 @@ public enum ReasoningEffortLevel
     High,
 
     /// <summary>超深度思考（仅部分模型支持；不支持时由能力矩阵降级，M2）</summary>
-    XHigh
+    XHigh,
+
+    /// <summary>最大深度思考（智谱 GLM-5.3 系原生档位，模型默认档）</summary>
+    Max
 }
 
 /// <summary>

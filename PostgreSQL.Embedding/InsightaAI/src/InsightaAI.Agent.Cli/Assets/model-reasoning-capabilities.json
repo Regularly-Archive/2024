@@ -98,5 +98,42 @@
         "off": { "control": "off", "offMode": "thinkingDisabled" }
       }
     }
+  },
+  {
+    "adapter": "openai",
+    "model_id": "mimo-v2.6-pro",
+    "capability": {
+      "strategy": "none",
+      "supported": ["default", "off"],
+      "mappings": {
+        "off": { "control": "off", "offMode": "thinkingDisabled" }
+      }
+    }
+  },
+  {
+    "adapter": "anthropic",
+    "model_id": "glm-5.3",
+    "capability": {
+      "strategy": "effort",
+      "supported": ["default", "fast", "balance", "deep"],
+      "mappings": {
+        "fast": { "control": "effort", "effort": "low" },
+        "balance": { "control": "effort", "effort": "high" },
+        "deep": { "control": "effort", "effort": "max" }
+      }
+    }
+  },
+  {
+    "adapter": "anthropic",
+    "model_id": "glm-5.3-flash",
+    "capability": {
+      "strategy": "effort",
+      "supported": ["default", "fast", "balance", "deep"],
+      "mappings": {
+        "fast": { "control": "effort", "effort": "low" },
+        "balance": { "control": "effort", "effort": "high" },
+        "deep": { "control": "effort", "effort": "max" }
+      }
+    }
   }
 ]

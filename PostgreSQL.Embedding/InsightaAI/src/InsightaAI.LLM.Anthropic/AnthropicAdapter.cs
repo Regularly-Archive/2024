@@ -225,11 +225,19 @@ public class AnthropicAdapter : IProviderAdapter
         if (request.Reasoning?.Control == ReasoningControl.Off && ReasoningOffPolicy.Resolve("anthropic", request) == ReasoningOffMode.ThinkingDisabled)
             body.Thinking = new AnthropicThinkingConfig { Type = "disabled" };
 
-        if (request.Reasoning is { Control: ReasoningControl.Effort })
+        if (request.Reasoning is { Control: ReasoningControl.Effort } effortReasoning)
         {
-            throw new NotSupportedException(
-                "AnthropicAdapter does not serialize ReasoningControl.Effort. " +
-                "Configure this deployment with the Budget strategy or add a verified Anthropic effort serializer.");
+            // 供应商扩展：Anthropic 兼容端点的顶层 reasoning_effort（智谱 GLM-5.3 系 low/high/max，
+            // budget_tokens 在该端点被忽略）。发送形状经实测验证：thinking.enabled + reasoning_effort → 200
+            if (effortReasoning.Effort is not { } effort)
+            {
+                throw new InvalidOperationException("ReasoningControl.Effort requires an Effort level.");
+            }
+
+            body.Thinking = new AnthropicThinkingConfig { Type = "enabled" };
+            body.ReasoningEffort = effort.ToString().ToLowerInvariant();
+            // Extended thinking 需要 temperature=1
+            body.Temperature = 1;
         }
 
         // 处理推理配置 (Extended Thinking)

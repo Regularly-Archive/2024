@@ -51,6 +51,14 @@ internal class AnthropicRequest
     [JsonPropertyName("thinking")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public AnthropicThinkingConfig? Thinking { get; set; }
+
+    /// <summary>
+    /// 供应商扩展（Anthropic 原生无此字段）：智谱 GLM-5.3 系在 Anthropic 兼容端点的
+    /// 推理强度 low/high/max。budget_tokens 在该端点被忽略，唯一生效的档位旋钮是它。
+    /// </summary>
+    [JsonPropertyName("reasoning_effort")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ReasoningEffort { get; set; }
 }
 
 /// <summary>
