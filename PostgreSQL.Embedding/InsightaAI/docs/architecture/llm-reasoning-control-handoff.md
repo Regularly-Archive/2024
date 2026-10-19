@@ -155,3 +155,32 @@ dotnet test tests\InsightaAI.LLM.Tests\InsightaAI.LLM.Tests.csproj --no-restore 
 - MiniMax M2.x 无法真正关闭思考，MiniMax M3 使用 disabled/adaptive；
 - Anthropic 的 thinking block 在多轮 tool-use 中有连续性要求，后续不要仅为简化而随意丢弃；
 - 各供应商的完整来源与版本注意事项见调研文档，不要依赖本手册替代原始资料。
+
+## 8. 2026-10-16 实测增补：mimo-v2.6-pro 与 profile 边界
+
+### 8.1 mimo-v2.6-pro 能力条目（已落地并实弹验证）
+
+协议来源：[mimo 深度思考文档](https://mimo.mi.com/docs/zh-CN/quick-start/usage-guide/text-generation/deep-thinking)——非 OpenAI 标准参数，OpenAI SDK 走 extra_body 传 `thinking.type = "disabled"`；mimo-v2.6-pro 默认开启思考。
+
+打包目录条目（`Assets/model-reasoning-capabilities.json`）：`adapter: "openai"` + `strategy: "none"` + `supported: [default, off]` + `off → thinkingDisabled`。Chat Completions 适配器落点为 `OpenAIAdapter.ApplyReasoningOff` → `body.Thinking = new { type = "disabled" }`（Responses 适配器有对应分支）。
+
+实弹对比（同任务 `insighta run --model mimo/mimo-v2.6-pro`）：
+
+| `--thinking` | thinkingDelta 事件 | 结论 |
+| --- | --- | --- |
+| `default` | 2 条 | 无 wire 字段，mimo 默认思考，真实输出推理流 |
+| `off` | 0 条 | `thinking.type = "disabled"` 生效，零思考 |
+
+### 8.2 部署覆盖 `reasoning: null` 的语义（已验证）
+
+`ModelReasoningResolver` 构造：`_capability = model.Reasoning ?? catalog.Find(adapter, model.ModelId)`。部署覆盖为 null（或字段缺失）时**自动回退打包目录**，不等于"未知模型"——能力仍来自目录，off 依然可用。`Resolve(Default)` 返回 null → 请求不带任何 reasoning 字段。三层分工：目录管能力、部署管覆盖、会话/run 管偏好。
+
+### 8.3 已知坑：`--thinking` 与 `--profile` 互斥（暂缓）
+
+`insighta run --help` 明确 `--thinking ... Ignored with --profile`。profile 场景（如 reviewer 子代理）当前**没有**指定 thinking 的通道，子代理始终按模型默认思考行为跑——若 profile 落在默认开思考的模型上，长 thinking 静默失败的风险仍在。
+
+候选出路（均未实施）：profile definition 增加思考档位字段；或 run 拿到 sessionId 后 `sessions update --thinking off` 再 resume。元培拍板（2026-10-16）：先不管，仅记录。
+
+### 8.4 glm-5.3-flash 不支持关闭推理
+
+元培确认（2026-10-16）：glm-5.3-flash 无法关闭推理（目录中亦无该模型条目，仅 glm-5.3 有 effort 策略）。对它发起非 default 档位会被解析器拒绝；辅助任务（SummaryService）遇此模型只能回退 default。

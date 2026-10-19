@@ -94,6 +94,11 @@ public static class RunCommand
             return await WriteUsageFailureAsync(
                 $"Unknown --thinking '{thinking}'. Expected default, fast, off, balance, or deep.");
 
+        // Explicit --thinking default must be distinguishable from an omitted flag: persistence
+        // normalizes Default to "clear the override" (same as sessions update --thinking default).
+        if (thinking is not null && thinkingPreference is null)
+            thinkingPreference = ReasoningPreference.Default;
+
         if (taskFile is not null && !string.IsNullOrWhiteSpace(task))
             return await WriteUsageFailureAsync("Provide either <task> or --task-file, not both.");
 

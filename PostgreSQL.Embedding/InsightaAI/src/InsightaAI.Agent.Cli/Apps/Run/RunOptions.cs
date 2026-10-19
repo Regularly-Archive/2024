@@ -25,6 +25,9 @@ public sealed record RunRequest
 
     /// <summary>
     /// Thinking level for the main agent. Null keeps the model default behavior.
+    /// <see cref="ReasoningPreference.Default"/> means the flag was given explicitly
+    /// ("--thinking default"): the run forces the model default and clears a persisted
+    /// session thinking override (same semantics as sessions update --thinking default).
     /// Ignored with a subagent profile, which always runs on the model default.
     /// </summary>
     public ReasoningPreference? Thinking { get; init; }

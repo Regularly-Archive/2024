@@ -124,8 +124,10 @@ public sealed class RunApplication
                     toolRegistry.Register(new AskUserTool(ipcAsk.AskAsync));
                 }
 
-                // 会话级模型变更（设计 §6.2 v2，验收 P1/P2）：
-                // 显式 --model 落入会话记录；overrides 只存偏离全局的状态，secondary/vision 留空跟随全局
+                // 会话级模型变更（设计 §6.2 v2，验收 P1/P2；thinking 对称落盘见交接 A-1/M2）：
+                // 显式 --model / --thinking 落入会话记录；overrides 只存偏离全局的状态，
+                // secondary/vision 留空跟随全局。--thinking default 规范化为清除 override
+                //（与 sessions update --thinking default 的既有行为一致，评审 M2）。
                 if (request.Model is not null)
                 {
                     _config.EnsureModelUsable(_auth, request.Model, "run --model");
@@ -133,9 +135,12 @@ public sealed class RunApplication
                 var snapshotModel = request.Model is not null
                     ? _config.GetModel(request.Model)
                     : _config.GetModel(_config.PrimaryModel);
-                var createOverrides = request.Model is null
+                var persistedThinking = request.Thinking == ReasoningPreference.Default
                     ? null
-                    : new ModelSelectionSet { Primary = { Model = request.Model } };
+                    : request.Thinking;
+                var createOverrides = request.Model is null && persistedThinking is null
+                    ? null
+                    : new ModelSelectionSet { Primary = { Model = request.Model, Thinking = persistedThinking } };
                 session = await GetSessionAsync(
                     request.SessionId,
                     snapshotModel,
@@ -144,14 +149,26 @@ public sealed class RunApplication
                     cancellationToken).ConfigureAwait(false);
                 sessionId = session.SessionId;
 
-                // 已存在会话时，显式 --model 与记录不一致则以 --model 更新（含顶层兼容字段同步）
-                var effectivePrimary = session.ModelOverrides?.Primary.Model
+                // 已存在会话时，显式 --model / --thinking 与记录不一致则以参数更新（含顶层兼容字段同步）；
+                // 未带参数的一侧保持会话记录不动。--thinking default 持久化为清除 override（评审 M2）。
+                var overrides = session.ModelOverrides;
+                var effectivePrimary = overrides?.Primary.Model
                     ?? $"{session.Provider}/{session.Model}";
-                if (request.Model is not null
-                    && !string.Equals(effectivePrimary, request.Model, StringComparison.OrdinalIgnoreCase))
+                var effectiveThinking = overrides?.Primary.Thinking;
+                var targetThinking = request.Thinking == ReasoningPreference.Default
+                    ? null
+                    : request.Thinking;
+                var modelChanged = request.Model is not null
+                    && !string.Equals(effectivePrimary, request.Model, StringComparison.OrdinalIgnoreCase);
+                var thinkingChanged = request.Thinking is not null
+                    && effectiveThinking != targetThinking;
+                if (modelChanged || thinkingChanged)
                 {
-                    var set = session.ModelOverrides ?? new ModelSelectionSet();
-                    set.Primary.Model = request.Model;
+                    var set = overrides ?? new ModelSelectionSet();
+                    if (modelChanged)
+                        set.Primary.Model = request.Model;
+                    if (thinkingChanged)
+                        set.Primary.Thinking = targetThinking;
                     await session.UpdateModelOverridesAsync(set).ConfigureAwait(false);
                 }
 
@@ -415,6 +432,8 @@ public sealed class RunApplication
         var primarySource = request.Model is not null ? "--model"
             : sessionPrimary is not null ? "session model" : "primary_model";
         var (_, primaryEntry) = _config.EnsureModelUsable(_auth, primaryKey, primarySource);
+        // run --thinking 显式传参（含 Default）总是最高优先级：Default 短路回落、强制模型默认；
+        // 仅当未传参（null）时才会话 override → 全局 model_defaults。
         var primaryThinking = request.Thinking
             ?? sessionSet?.Primary.Thinking
             ?? globalSet.Primary.Thinking;

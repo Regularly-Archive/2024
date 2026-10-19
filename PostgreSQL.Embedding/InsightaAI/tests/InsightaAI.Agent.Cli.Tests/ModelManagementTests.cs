@@ -1,8 +1,14 @@
 ﻿using InsightaAI.Agent.Cli.Commands;
 using InsightaAI.Agent.Cli.Models;
+using InsightaAI.Agent.Cli.Run;
+using InsightaAI.Agent.Cli.Services;
+using InsightaAI.Agent.Storage;
+using InsightaAI.Tests.Shared;
 using System.CommandLine;
+using System.Text.Json;
 using InsightaAI.LLM.Models;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Xunit;
 
 namespace InsightaAI.Agent.Cli.Tests;
@@ -193,5 +199,149 @@ public class ModelManagementTests : IDisposable
         var enabledOption = parseResult.CommandResult.Command.Options.OfType<Option<bool>>()
             .First(o => o.Name == "enabled");
         Assert.Equal(expected, parseResult.GetValueForOption(enabledOption));
+    }
+
+    // ---- run --thinking 对称落盘（交接 A-1/M2：与 sessions update 写入语义逐字段一致）----
+
+    [Fact]
+    public async Task Run_ThinkingOff_PersistsSessionOverride()
+    {
+        using var harness = CreateRunHarness();
+
+        var result = await harness.Application.ExecuteAsync(
+            new RunRequest { Input = "hello", Thinking = ReasoningPreference.Off }, harness.Output);
+
+        Assert.Equal(ExitCodes.Success, result.ExitCode);
+        var session = await ChatSession.LoadAsync(harness.Storage, result.SessionId!);
+        Assert.NotNull(session);
+        Assert.Equal(ReasoningPreference.Off, session!.ModelOverrides?.Primary.Thinking);
+
+        // sessions.jsonl 落盘形态与 sessions update 一致：camelCase "thinking" + 小写档位值
+        var indexLine = harness.ReadSessionIndexLine(result.SessionId!);
+        using var doc = JsonDocument.Parse(indexLine);
+        Assert.Equal("off", doc.RootElement
+            .GetProperty("model_overrides").GetProperty("primary").GetProperty("thinking").GetString());
+    }
+
+    [Fact]
+    public async Task Run_ThinkingDefault_PersistsNoThinkingField()
+    {
+        using var harness = CreateRunHarness();
+
+        var result = await harness.Application.ExecuteAsync(
+            new RunRequest { Input = "hello", Thinking = ReasoningPreference.Default }, harness.Output);
+
+        Assert.Equal(ExitCodes.Success, result.ExitCode);
+        var session = await ChatSession.LoadAsync(harness.Storage, result.SessionId!);
+        Assert.NotNull(session);
+        // --thinking default 与 sessions update --thinking default 一致（评审 M2）：清除字段，不落 "default" 字符串
+        Assert.Null(session!.ModelOverrides?.Primary.Thinking);
+        Assert.DoesNotContain("thinking", harness.ReadSessionIndexLine(result.SessionId!));
+    }
+
+    [Fact]
+    public async Task Run_ResumeWithThinking_UpdatesThenClearsOverride()
+    {
+        using var harness = CreateRunHarness();
+
+        var first = await harness.Application.ExecuteAsync(
+            new RunRequest { Input = "hello", Thinking = ReasoningPreference.Off }, harness.Output);
+        await harness.Application.ExecuteAsync(
+            new RunRequest { Input = "hello again", SessionId = first.SessionId, Thinking = ReasoningPreference.Balance },
+            harness.Output);
+
+        var afterSwitch = await ChatSession.LoadAsync(harness.Storage, first.SessionId!);
+        Assert.NotNull(afterSwitch);
+        Assert.Equal(ReasoningPreference.Balance, afterSwitch!.ModelOverrides?.Primary.Thinking);
+
+        await harness.Application.ExecuteAsync(
+            new RunRequest { Input = "hello again", SessionId = first.SessionId, Thinking = ReasoningPreference.Default },
+            harness.Output);
+
+        var afterClear = await ChatSession.LoadAsync(harness.Storage, first.SessionId!);
+        Assert.NotNull(afterClear);
+        Assert.Null(afterClear!.ModelOverrides?.Primary.Thinking);
+    }
+
+    [Fact]
+    public async Task Run_ResumeWithoutThinking_KeepsExistingOverride()
+    {
+        using var harness = CreateRunHarness();
+
+        var first = await harness.Application.ExecuteAsync(
+            new RunRequest { Input = "hello", Thinking = ReasoningPreference.Off }, harness.Output);
+        await harness.Application.ExecuteAsync(
+            new RunRequest { Input = "hello again", SessionId = first.SessionId }, harness.Output);
+
+        var session = await ChatSession.LoadAsync(harness.Storage, first.SessionId!);
+        Assert.NotNull(session);
+        Assert.Equal(ReasoningPreference.Off, session!.ModelOverrides?.Primary.Thinking);
+    }
+
+    private RunHarness CreateRunHarness()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "insighta-run-thinking-tests", Guid.NewGuid().ToString("N"));
+        var storage = new JsonlMessageStorage(root);
+        // loggerFactory / llm 不 dispose：随 xUnit 测试进程回收，与 RunProtocolTests 的局部 using 生命周期等效
+        var loggerFactory = LoggerFactory.Create(_ => { });
+        var llm = new MockLlmClient(response: "run completed", shortCircuitTitleRequests: true);
+        var agentFactory = new AgentFactory(storage, loggerFactory, new InsightaAI.LLM.LlmClientFactory());
+        var config = new CliConfig
+        {
+            PrimaryModel = "mock/test-model",
+            ParallelToolExecution = false
+        };
+        config.Models["mock/test-model"] = new ModelEntry
+        {
+            ModelId = "test-model",
+            MaxTokens = 128,
+            ContextWindow = 4096
+        };
+        var auth = new AuthConfig();
+        auth.Providers["mock"] = new ProviderEntry();
+
+        var application = new RunApplication(
+            storage,
+            agentFactory,
+            new InsightaAI.LLM.LlmClientFactory(),
+            config,
+            auth,
+            (_, _) => llm);
+        return new RunHarness(application, storage, new StringWriter(), root);
+    }
+
+    private sealed class RunHarness : IDisposable
+    {
+        public RunHarness(
+            RunApplication application,
+            JsonlMessageStorage storage,
+            StringWriter output,
+            string root)
+        {
+            Application = application;
+            Storage = storage;
+            Output = output;
+            _root = root;
+        }
+
+        public RunApplication Application { get; }
+        public JsonlMessageStorage Storage { get; }
+        public StringWriter Output { get; }
+        private readonly string _root;
+
+        public string ReadSessionIndexLine(string sessionId)
+        {
+            var indexPath = Path.Combine(_root, "sessions.jsonl");
+            Assert.True(File.Exists(indexPath), $"sessions.jsonl not found at '{indexPath}'.");
+            return File.ReadAllLines(indexPath)
+                .Single(line => line.Contains(sessionId, StringComparison.Ordinal));
+        }
+
+        public void Dispose()
+        {
+            Output.Dispose();
+            if (Directory.Exists(_root))
+                Directory.Delete(_root, true);
+        }
     }
 }
