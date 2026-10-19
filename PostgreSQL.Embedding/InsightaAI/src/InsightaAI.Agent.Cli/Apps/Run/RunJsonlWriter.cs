@@ -21,6 +21,8 @@ public sealed class RunJsonlWriter(TextWriter output)
     public async ValueTask RunStartedAsync(
         string sessionId,
         string model,
+        string? provider,
+        string thinking,
         string? profileId,
         DateTime createdAt,
         string? title = null,
@@ -29,6 +31,11 @@ public sealed class RunJsonlWriter(TextWriter output)
         var envelope = CreateEnvelope("run.started");
         envelope["sessionId"] = sessionId;
         envelope["model"] = model;
+        // Provider of the effective primary model + effective reasoning preference
+        // (camelCase: default/fast/off/balance/deep), so the host UI can sync its
+        // controls right after the run starts and mirror them on the next run.
+        envelope["provider"] = provider;
+        envelope["thinking"] = thinking;
         envelope["profileId"] = profileId;
         // Session card data for the host UI: creation time survives resume (envelope
         // timestamp is the current run's start, not the session's), null title for

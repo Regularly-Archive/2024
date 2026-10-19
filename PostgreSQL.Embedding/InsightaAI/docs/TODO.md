@@ -712,6 +712,16 @@ CliConfig (config.json) ←最终配置链路─ AgentFactory 映射 → AgentCo
 
 ---
 
+### 29. Chat resume 不消费会话 thinking override（现状缺口，2026-10-19）
+
+**背景**：run 协议已有完整 thinking 解析链（`--thinking` 覆盖 > `session.ModelOverrides.Primary.Thinking` > 全局 `model_defaults` → `options.ThinkingPreference`），且 `run.started` 已暴露生效档位（`provider` + `thinking` 字段）供 desktop UI 同步。但 ChatApplication 创建 Agent 时从未设置 `ThinkingPreference`——desktop 用 run 建的会话（如 `thinking=deep`），在终端 chat resume 时静默回落模型默认，两种入口行为不对称。
+
+- [ ] `Apps/Chat/ChatApplication.cs` agentOptions 构造处补 `ThinkingPreference = session.ModelOverrides?.Primary.Thinking ?? config.ModelDefaults.Primary.Thinking`
+- [ ] 决策：chat 内 `/model` 切换重建 Agent（`HandleModelSwitch`）是否同样携带 thinking override
+- [ ] 行为变更需实弹验证：chat resume 生效落盘档位、`sessions update --thinking` 后 resume 一致性、与全局 `model_defaults` 的合并顺序与 run 侧解析链对齐
+
+---
+
 ## 当前优先级
 
 已完成：Dashboard 拆分与 Anthropic 归一化（#17），以及 MCP Telemetry tag 命名分层与去重（#12）。后续可观测性工作保留 Agent Dashboard 的 Turn 指标、低基数行为指标评估和 Jaeger Trace Drilldown；见 `observability/observability-design.md` §8。

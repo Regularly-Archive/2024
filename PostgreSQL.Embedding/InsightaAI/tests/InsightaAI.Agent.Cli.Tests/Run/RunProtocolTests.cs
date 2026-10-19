@@ -31,7 +31,7 @@ public sealed class RunProtocolTests
         };
 
         var createdAt = new DateTime(2026, 10, 4, 12, 0, 0, DateTimeKind.Utc);
-        await writer.RunStartedAsync("session-1", "test-model", null, createdAt);
+        await writer.RunStartedAsync("session-1", "test-model", "mock", "deep", null, createdAt);
         await writer.AgentEventAsync(agentEvent);
         await writer.RunCompletedAsync(
             "session-1",
@@ -53,6 +53,9 @@ public sealed class RunProtocolTests
 
         Assert.Equal("run.started", started.GetProperty("type").GetString());
         Assert.Equal(createdAt.ToString("O"), started.GetProperty("createdAt").GetString());
+        Assert.Equal("test-model", started.GetProperty("model").GetString());
+        Assert.Equal("mock", started.GetProperty("provider").GetString());
+        Assert.Equal("deep", started.GetProperty("thinking").GetString());
         Assert.Equal("agent.event", eventEnvelope.GetProperty("type").GetString());
         var payload = eventEnvelope.GetProperty("event");
         Assert.Equal("agentLlmStream", payload.GetProperty("$type").GetString());
@@ -289,6 +292,10 @@ public sealed class RunProtocolTests
         Assert.Equal(ExitCodes.Success, result.ExitCode);
         // [0] may be the title request; the main turn is the first non-title request.
         Assert.Equal(thinking, MainTurnRequest(llm.Requests).ReasoningPreference);
+        // run.started exposes the effective preference so the host UI can mirror it.
+        Assert.Equal(
+            thinking.ToString().ToLowerInvariant(),
+            FirstEnvelope(output.ToString()).GetProperty("thinking").GetString());
     }
 
     [Fact]
@@ -311,6 +318,8 @@ public sealed class RunProtocolTests
 
         Assert.Equal(ExitCodes.Success, result.ExitCode);
         Assert.Equal(ReasoningPreference.Default, MainTurnRequest(llm.Requests).ReasoningPreference);
+        // No --thinking and no session override: run.started normalizes to "default".
+        Assert.Equal("default", FirstEnvelope(output.ToString()).GetProperty("thinking").GetString());
     }
 
     [Fact]
@@ -418,6 +427,10 @@ public sealed class RunProtocolTests
     /// <summary>The main-turn request, skipping auxiliary calls (title generation, summaries).</summary>
     private static LlmRequest MainTurnRequest(IReadOnlyList<LlmRequest> requests) =>
         requests.First(request => !IsTitleRequest(request));
+
+    /// <summary>Parses the first JSONL envelope — always <c>run.started</c> on a successful run.</summary>
+    private static JsonElement FirstEnvelope(string stdout) =>
+        JsonDocument.Parse(stdout.Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries)[0]).RootElement;
 
     [Fact]
     public async Task RunStarted_Should_Carry_Timestamp_And_Session_Title()

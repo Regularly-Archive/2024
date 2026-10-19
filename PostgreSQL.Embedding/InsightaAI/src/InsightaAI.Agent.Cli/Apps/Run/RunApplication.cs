@@ -213,9 +213,16 @@ public sealed class RunApplication
                 _ = Task.Run(() => StartPermissionResponseReaderAsync(stdin ?? Console.In, ipcHook, ipcAsk!, cancellationToken));
             }
 
+            // Effective reasoning preference: ResolveModelSelections already merged
+            // --thinking > session override > global defaults; profile runs pin the
+            // model default. Null normalizes to Default so the host UI always gets a
+            // concrete slot and can mirror it via --thinking on the next run.
+            var parsedThinking = options.ThinkingPreference ?? ReasoningPreference.Default;
             await writer.RunStartedAsync(
                 session.SessionId,
                 options.Model.ModelId,
+                session.Provider,
+                parsedThinking.ToString().ToLowerInvariant(),
                 request.ProfileId,
                 session.CreatedAt,
                 session.Title,
