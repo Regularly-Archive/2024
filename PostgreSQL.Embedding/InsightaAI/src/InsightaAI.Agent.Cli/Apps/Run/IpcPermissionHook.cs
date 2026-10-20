@@ -39,6 +39,13 @@ public sealed class IpcPermissionHook : IToolHook
         string arguments,
         ToolExecutionContext context)
     {
+        // ask_user 本身就是向用户提问的通道（宿主已有独立的 ask.request 协议），
+        // 再走工具审批是套娃；直接放行。与 AskUserTool.Name 保持一致。
+        if (string.Equals(toolName, "ask_user", StringComparison.Ordinal))
+        {
+            return ToolHookResult.Allow;
+        }
+
         var id = Guid.NewGuid().ToString("N");
         var preview = arguments.Length <= MaxArgumentPreviewLength
             ? arguments

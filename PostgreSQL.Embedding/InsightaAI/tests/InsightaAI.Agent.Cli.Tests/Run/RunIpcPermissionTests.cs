@@ -68,6 +68,19 @@ public sealed class RunIpcPermissionTests
     }
 
     [Fact]
+    public async Task Hook_Should_Pass_Through_AskUser_Without_Permission_Request()
+    {
+        using var stringWriter = new StringWriter();
+        var hook = new IpcPermissionHook(new RunJsonlWriter(stringWriter), TimeSpan.FromMinutes(1));
+
+        var result = await hook.OnBeforeExecutionAsync("ask_user", "{\"question\":\"Continue?\"}", null!);
+
+        Assert.Equal(ToolHookResult.Allow, result);
+        // ask_user 有独立协议（ask.request），审批弹窗是套娃——直通且不发 permission.request。
+        Assert.Equal(string.Empty, stringWriter.ToString());
+    }
+
+    [Fact]
     public async Task Hook_Should_Ignore_Foreign_Lines_And_Deny_All_On_CancelAll()
     {
         using var stringWriter = new StringWriter();

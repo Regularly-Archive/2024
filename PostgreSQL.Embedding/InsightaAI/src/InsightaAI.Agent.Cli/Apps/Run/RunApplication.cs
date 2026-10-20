@@ -1,3 +1,4 @@
+using System.Text;
 using InsightaAI.Agent.Abstractions;
 using InsightaAI.Agent.Cli.Hooks;
 using InsightaAI.Agent.Cli.Models;
@@ -210,7 +211,12 @@ public sealed class RunApplication
                 // Kernel32.ReadFile); awaiting it inline would pin the whole ExecuteAsync
                 // continuation chain on a blocking stdin read. Park the reader on the
                 // thread pool so ExecuteAsync can proceed to RunStartedAsync.
-                _ = Task.Run(() => StartPermissionResponseReaderAsync(stdin ?? Console.In, ipcHook, ipcAsk!, cancellationToken));
+                // stdin 编码必须显式 UTF-8：Console.In 跟随 Console.InputEncoding，
+                // Windows 中文系统默认 CP936/GBK，会把宿主写来的 UTF-8 帧解码成乱码。
+                // 不设全局 InputEncoding，避免波及交互模式（WindowsVtPromptInputSource）。
+                _ = Task.Run(() => StartPermissionResponseReaderAsync(
+                    stdin ?? new StreamReader(Console.OpenStandardInput(), Encoding.UTF8, detectEncodingFromByteOrderMarks: false),
+                    ipcHook, ipcAsk!, cancellationToken));
             }
 
             // Effective reasoning preference: ResolveModelSelections already merged

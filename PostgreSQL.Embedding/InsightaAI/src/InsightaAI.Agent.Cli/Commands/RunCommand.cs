@@ -3,6 +3,7 @@ using InsightaAI.LLM.Models;
 using Microsoft.Extensions.DependencyInjection;
 using System.CommandLine;
 using System.CommandLine.Invocation;
+using System.Text;
 
 namespace InsightaAI.Agent.Cli.Commands;
 
@@ -116,7 +117,9 @@ public static class RunCommand
                     "IPC permission mode reserves standard input for approval responses; <task> must be an argument.");
             if (!Console.IsInputRedirected)
                 return await WriteUsageFailureAsync("Task text is required. Provide <task> or pipe it through standard input.");
-            task = await Console.In.ReadToEndAsync();
+            // 显式 UTF-8：Console.In 在 Windows 中文系统按 CP936 解码管道字节，见 RunApplication。
+            task = await new StreamReader(Console.OpenStandardInput(), Encoding.UTF8, detectEncodingFromByteOrderMarks: false)
+                .ReadToEndAsync();
         }
 
         if (string.IsNullOrWhiteSpace(task))
