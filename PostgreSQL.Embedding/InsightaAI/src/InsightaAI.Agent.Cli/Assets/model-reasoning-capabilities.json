@@ -4,12 +4,24 @@
     "model_id": "gpt-5.1",
     "capability": {
       "strategy": "effort",
-      "supported": ["default", "fast", "off", "balance", "deep"],
+      "supported": [ "default", "fast", "off", "balance", "deep" ],
       "mappings": {
-        "fast": { "control": "effort", "effort": "minimal" },
-        "off": { "control": "off", "offMode": "effortNone" },
-        "balance": { "control": "effort", "effort": "medium" },
-        "deep": { "control": "effort", "effort": "xHigh" }
+        "fast": {
+          "control": "effort",
+          "effort": "minimal"
+        },
+        "off": {
+          "control": "off",
+          "offMode": "effortNone"
+        },
+        "balance": {
+          "control": "effort",
+          "effort": "medium"
+        },
+        "deep": {
+          "control": "effort",
+          "effort": "xHigh"
+        }
       }
     }
   },
@@ -18,12 +30,24 @@
     "model_id": "gpt-5.2",
     "capability": {
       "strategy": "effort",
-      "supported": ["default", "fast", "off", "balance", "deep"],
+      "supported": [ "default", "fast", "off", "balance", "deep" ],
       "mappings": {
-        "fast": { "control": "effort", "effort": "minimal" },
-        "off": { "control": "off", "offMode": "effortNone" },
-        "balance": { "control": "effort", "effort": "medium" },
-        "deep": { "control": "effort", "effort": "xHigh" }
+        "fast": {
+          "control": "effort",
+          "effort": "minimal"
+        },
+        "off": {
+          "control": "off",
+          "offMode": "effortNone"
+        },
+        "balance": {
+          "control": "effort",
+          "effort": "medium"
+        },
+        "deep": {
+          "control": "effort",
+          "effort": "xHigh"
+        }
       }
     }
   },
@@ -32,12 +56,24 @@
     "model_id": "gpt-5.1",
     "capability": {
       "strategy": "effort",
-      "supported": ["default", "fast", "off", "balance", "deep"],
+      "supported": [ "default", "fast", "off", "balance", "deep" ],
       "mappings": {
-        "fast": { "control": "effort", "effort": "minimal" },
-        "off": { "control": "off", "offMode": "effortNone" },
-        "balance": { "control": "effort", "effort": "medium" },
-        "deep": { "control": "effort", "effort": "xHigh" }
+        "fast": {
+          "control": "effort",
+          "effort": "minimal"
+        },
+        "off": {
+          "control": "off",
+          "offMode": "effortNone"
+        },
+        "balance": {
+          "control": "effort",
+          "effort": "medium"
+        },
+        "deep": {
+          "control": "effort",
+          "effort": "xHigh"
+        }
       }
     }
   },
@@ -46,12 +82,24 @@
     "model_id": "gpt-5.2",
     "capability": {
       "strategy": "effort",
-      "supported": ["default", "fast", "off", "balance", "deep"],
+      "supported": [ "default", "fast", "off", "balance", "deep" ],
       "mappings": {
-        "fast": { "control": "effort", "effort": "minimal" },
-        "off": { "control": "off", "offMode": "effortNone" },
-        "balance": { "control": "effort", "effort": "medium" },
-        "deep": { "control": "effort", "effort": "xHigh" }
+        "fast": {
+          "control": "effort",
+          "effort": "minimal"
+        },
+        "off": {
+          "control": "off",
+          "offMode": "effortNone"
+        },
+        "balance": {
+          "control": "effort",
+          "effort": "medium"
+        },
+        "deep": {
+          "control": "effort",
+          "effort": "xHigh"
+        }
       }
     }
   },
@@ -60,9 +108,12 @@
     "model_id": "gemini-2.5-flash",
     "capability": {
       "strategy": "none",
-      "supported": ["default", "off"],
+      "supported": [ "default", "off" ],
       "mappings": {
-        "off": { "control": "off", "offMode": "thinkingBudgetZero" }
+        "off": {
+          "control": "off",
+          "offMode": "thinkingBudgetZero"
+        }
       }
     }
   },
@@ -71,9 +122,12 @@
     "model_id": "gemini-2.5-flash-lite",
     "capability": {
       "strategy": "none",
-      "supported": ["default", "off"],
+      "supported": [ "default", "off" ],
       "mappings": {
-        "off": { "control": "off", "offMode": "thinkingBudgetZero" }
+        "off": {
+          "control": "off",
+          "offMode": "thinkingBudgetZero"
+        }
       }
     }
   },
@@ -82,9 +136,12 @@
     "model_id": "claude-sonnet-4-5",
     "capability": {
       "strategy": "none",
-      "supported": ["default", "off"],
+      "supported": [ "default", "off" ],
       "mappings": {
-        "off": { "control": "off", "offMode": "thinkingDisabled" }
+        "off": {
+          "control": "off",
+          "offMode": "thinkingDisabled"
+        }
       }
     }
   },
@@ -93,9 +150,12 @@
     "model_id": "claude-sonnet-4-20250514",
     "capability": {
       "strategy": "none",
-      "supported": ["default", "off"],
+      "supported": [ "default", "off" ],
       "mappings": {
-        "off": { "control": "off", "offMode": "thinkingDisabled" }
+        "off": {
+          "control": "off",
+          "offMode": "thinkingDisabled"
+        }
       }
     }
   },
@@ -104,9 +164,12 @@
     "model_id": "mimo-v2.6-pro",
     "capability": {
       "strategy": "none",
-      "supported": ["default", "off"],
+      "supported": [ "default", "off" ],
       "mappings": {
-        "off": { "control": "off", "offMode": "thinkingDisabled" }
+        "off": {
+          "control": "off",
+          "offMode": "thinkingDisabled"
+        }
       }
     }
   },
@@ -115,11 +178,20 @@
     "model_id": "glm-5.3",
     "capability": {
       "strategy": "effort",
-      "supported": ["default", "fast", "balance", "deep"],
+      "supported": [ "default", "fast", "balance", "deep" ],
       "mappings": {
-        "fast": { "control": "effort", "effort": "low" },
-        "balance": { "control": "effort", "effort": "high" },
-        "deep": { "control": "effort", "effort": "max" }
+        "fast": {
+          "control": "effort",
+          "effort": "low"
+        },
+        "balance": {
+          "control": "effort",
+          "effort": "high"
+        },
+        "deep": {
+          "control": "effort",
+          "effort": "max"
+        }
       }
     }
   },
@@ -128,11 +200,42 @@
     "model_id": "glm-5.3-flash",
     "capability": {
       "strategy": "effort",
-      "supported": ["default", "fast", "balance", "deep"],
+      "supported": [ "default", "fast", "balance", "deep" ],
       "mappings": {
-        "fast": { "control": "effort", "effort": "low" },
-        "balance": { "control": "effort", "effort": "high" },
-        "deep": { "control": "effort", "effort": "max" }
+        "fast": {
+          "control": "effort",
+          "effort": "low"
+        },
+        "balance": {
+          "control": "effort",
+          "effort": "high"
+        },
+        "deep": {
+          "control": "effort",
+          "effort": "max"
+        }
+      }
+    }
+  },
+  {
+    "adapter": "anthropic",
+    "model_id": "sensenova/sensenova-6.8-flash-lite",
+    "capability": {
+      "strategy": "effort",
+      "supported": [ "default", "fast", "balance", "deep" ],
+      "mappings": {
+        "fast": {
+          "control": "effort",
+          "effort": "low"
+        },
+        "balance": {
+          "control": "effort",
+          "effort": "high"
+        },
+        "deep": {
+          "control": "effort",
+          "effort": "xhigh"
+        }
       }
     }
   }
