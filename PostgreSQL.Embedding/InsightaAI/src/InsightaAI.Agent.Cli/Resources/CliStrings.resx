@@ -805,6 +805,13 @@
   <data name="ConfigProviderExistsFormat" xml:space="preserve"><value>Provider '{0}' already exists</value></data>
   <data name="ConfigProviderInUseFormat" xml:space="preserve"><value>Provider '{0}' is still referenced by models: {1}. Remove them first.</value></data>
   <data name="ConfigAdapterInvalidFormat" xml:space="preserve"><value>Unknown adapter '{0}'. Valid: {1}</value></data>
+  <data name="CommonModelsJsonOptionDescription" xml:space="preserve"><value>JSON array of model definitions to register with the provider</value></data>
+  <data name="CommonModelsFileOptionDescription" xml:space="preserve"><value>Path to a JSON file with model definitions to register with the provider (mutually exclusive with --models-json)</value></data>
+  <data name="ConfigProviderModelsJsonInvalidFormat" xml:space="preserve"><value>Invalid --models-json payload: {0}</value></data>
+  <data name="ConfigProviderModelsFileInvalidFormat" xml:space="preserve"><value>Invalid --models-file payload: {0}</value></data>
+  <data name="ConfigProviderModelsFileConflict" xml:space="preserve"><value>--models-json and --models-file cannot be used together</value></data>
+  <data name="ConfigProviderModelsFileReadFailedFormat" xml:space="preserve"><value>Failed to read --models-file '{0}': {1}</value></data>
+  <data name="ConfigProviderModelsRegisteredFormat" xml:space="preserve"><value>{0} model(s) registered</value></data>
   <data name="ConfigModelListDescription" xml:space="preserve"><value>List models</value></data>
   <data name="ConfigModelGetDescription" xml:space="preserve"><value>Show one model</value></data>
   <data name="ConfigModelAddDescription" xml:space="preserve"><value>Add a model</value></data>

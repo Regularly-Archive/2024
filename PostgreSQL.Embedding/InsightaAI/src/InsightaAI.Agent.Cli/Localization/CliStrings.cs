@@ -180,6 +180,13 @@ public static class CliStrings
     public static string ConfigProviderExistsFormat => Get(nameof(ConfigProviderExistsFormat));
     public static string ConfigProviderInUseFormat => Get(nameof(ConfigProviderInUseFormat));
     public static string ConfigAdapterInvalidFormat => Get(nameof(ConfigAdapterInvalidFormat));
+    public static string CommonModelsJsonOptionDescription => Get(nameof(CommonModelsJsonOptionDescription));
+    public static string CommonModelsFileOptionDescription => Get(nameof(CommonModelsFileOptionDescription));
+    public static string ConfigProviderModelsJsonInvalidFormat => Get(nameof(ConfigProviderModelsJsonInvalidFormat));
+    public static string ConfigProviderModelsFileInvalidFormat => Get(nameof(ConfigProviderModelsFileInvalidFormat));
+    public static string ConfigProviderModelsFileConflict => Get(nameof(ConfigProviderModelsFileConflict));
+    public static string ConfigProviderModelsFileReadFailedFormat => Get(nameof(ConfigProviderModelsFileReadFailedFormat));
+    public static string ConfigProviderModelsRegisteredFormat => Get(nameof(ConfigProviderModelsRegisteredFormat));
     public static string ConfigModelListDescription => Get(nameof(ConfigModelListDescription));
     public static string ConfigModelGetDescription => Get(nameof(ConfigModelGetDescription));
     public static string ConfigModelAddDescription => Get(nameof(ConfigModelAddDescription));

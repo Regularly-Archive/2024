@@ -85,13 +85,15 @@ public static class ConfigCommand
         getCommand.SetHandler((string name, bool json) => ExecAsync(scopeFactory, app => app.ProviderGetAsync(name, json)), nameArgument, jsonOption);
 
         var addAdapterOption = new Option<string>("--adapter", CliStrings.CommonAdapterOptionDescription);
+        var addModelsJsonOption = new Option<string?>("--models-json", CliStrings.CommonModelsJsonOptionDescription);
+        var addModelsFileOption = new Option<string?>("--models-file", CliStrings.CommonModelsFileOptionDescription);
         var addCommand = Bind(
             new Command("add", CliStrings.ConfigProviderAddDescription),
-            nameArgument, addAdapterOption, baseUrlOption, apiKeyOption, apiKeyEnvOption);
+            nameArgument, addAdapterOption, baseUrlOption, apiKeyOption, apiKeyEnvOption, addModelsJsonOption, addModelsFileOption);
         addCommand.SetHandler(
-            (string name, string adapter, string? baseUrl, string? apiKey, string? apiKeyEnv) =>
-                ExecAsync(scopeFactory, app => app.ProviderAddAsync(name, adapter, baseUrl, apiKey, apiKeyEnv)),
-            nameArgument, addAdapterOption, baseUrlOption, apiKeyOption, apiKeyEnvOption);
+            (string name, string adapter, string? baseUrl, string? apiKey, string? apiKeyEnv, string? modelsJson, string? modelsFile) =>
+                ExecAsync(scopeFactory, app => app.ProviderAddAsync(name, adapter, baseUrl, apiKey, apiKeyEnv, modelsJson, modelsFile)),
+            nameArgument, addAdapterOption, baseUrlOption, apiKeyOption, apiKeyEnvOption, addModelsJsonOption, addModelsFileOption);
 
         var setAdapterOption = new Option<string?>("--adapter", CliStrings.CommonAdapterOptionDescription);
         var setEnabledOption = new Option<bool?>("--enabled", CliStrings.CommonProviderEnabledOptionDescription);

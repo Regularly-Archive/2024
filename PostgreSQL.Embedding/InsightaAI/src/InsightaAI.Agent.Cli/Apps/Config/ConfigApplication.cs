@@ -269,7 +269,7 @@ public sealed partial class ConfigApplication
         return Task.FromResult(0);
     }
 
-    public Task<int> ProviderAddAsync(string name, string adapter, string? baseUrl, string? apiKey, string? apiKeyEnv)
+    public Task<int> ProviderAddAsync(string name, string adapter, string? baseUrl, string? apiKey, string? apiKeyEnv, string? modelsJson, string? modelsFile)
     {
         var auth = AuthConfig.Load();
         if (auth.Providers.ContainsKey(name))
@@ -287,6 +287,47 @@ public sealed partial class ConfigApplication
             return Task.FromResult(1);
         }
 
+        // 批量模型载荷来源：--models-json 内嵌 / --models-file 文件，二选一（文件避免命令行引号转义）。
+        var modelsFromFile = modelsFile is not null;
+        if (modelsJson is not null && modelsFile is not null)
+        {
+            return Task.FromResult(Fail(CliStrings.ConfigProviderModelsFileConflict));
+        }
+
+        if (modelsFile is not null)
+        {
+            try
+            {
+                modelsJson = File.ReadAllText(modelsFile);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException)
+            {
+                return Task.FromResult(Fail(CliStrings.ConfigProviderModelsFileReadFailedFormat, modelsFile, ex.Message));
+            }
+        }
+
+        // 批量模型载荷：解析 + 预校验在一切落盘之前，任一条目失败即整体失败（零落盘，对齐 ProviderSetAsync 校验前置）。
+        List<ModelEntry>? batchModels = null;
+        CliConfig? config = null;
+        if (modelsJson is not null)
+        {
+            if (!TryParseModelsPayload(modelsJson, modelsFromFile, out batchModels))
+            {
+                return Task.FromResult(1);
+            }
+
+            config = CliConfig.Load();
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var entry in batchModels)
+            {
+                var key = $"{name}/{entry.ModelId}";
+                if (!seen.Add(key) || config.Models.ContainsKey(key))
+                {
+                    return Task.FromResult(Fail(CliStrings.ConfigModelKeyExistsFormat, key));
+                }
+            }
+        }
+
         auth.Providers[name] = new ProviderEntry
         {
             Adapter = adapter,
@@ -294,6 +335,16 @@ public sealed partial class ConfigApplication
             BaseUrl = string.IsNullOrWhiteSpace(baseUrl) ? null : baseUrl.Trim()
         };
         auth.Save();
+
+        if (batchModels is { Count: > 0 })
+        {
+            foreach (var entry in batchModels)
+            {
+                config!.Models[$"{name}/{entry.ModelId}"] = entry;
+            }
+            config!.Save();
+            AnsiConsole.MarkupLine(CliStrings.Format(CliStrings.ConfigProviderModelsRegisteredFormat, batchModels.Count));
+        }
 
         AnsiConsole.MarkupLine($"[green]{CliStrings.ConfigSaved}[/]");
         AnsiConsole.MarkupLine($"[dim]  Auth: {Markup.Escape(AuthConfig.AuthConfigPath)}[/]");
@@ -852,6 +903,100 @@ public sealed partial class ConfigApplication
         }
 
         capabilities = parsed.Count > 0 ? parsed : null;
+        return true;
+    }
+
+    /// <summary>
+    /// config provider add --models-json 单条模型定义（camelCase；未知字段拒绝，防拼写静默丢失）。
+    /// schema 与 ModelEntry 可设置子集对齐，pi 语义字段（name/reasoning:boolean/imageInput）不收，转换在桌面服务层。
+    /// </summary>
+    [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+    private sealed class ProviderModelPayload
+    {
+        [JsonPropertyName("modelId")]
+        public string? ModelId { get; set; }
+
+        [JsonPropertyName("maxTokens")]
+        public int? MaxTokens { get; set; }
+
+        [JsonPropertyName("contextWindow")]
+        public int? ContextWindow { get; set; }
+
+        [JsonPropertyName("capabilities")]
+        public List<string>? Capabilities { get; set; }
+
+        [JsonPropertyName("enabled")]
+        public bool? Enabled { get; set; }
+    }
+
+    /// <summary>
+    /// 解析 --models-json / --models-file 批量模型载荷（设计 provider-models-batch-design §3.3）：坏 JSON / 条目非法直接报错；
+    /// 条目级校验文案与单条 model add 同款（能力白名单 / 正整数）；key 冲突由调用方连同 models.json 一并判定。
+    /// fromFile 决定错误文案指向哪个参数（--models-file 的错误不应让用户去查 --models-json）。
+    /// </summary>
+    private static bool TryParseModelsPayload(string json, bool fromFile, out List<ModelEntry> entries)
+    {
+        entries = [];
+
+        List<ProviderModelPayload>? items;
+        try
+        {
+            items = JsonSerializer.Deserialize<List<ProviderModelPayload>>(json);
+        }
+        catch (JsonException ex)
+        {
+            Fail(fromFile ? CliStrings.ConfigProviderModelsFileInvalidFormat : CliStrings.ConfigProviderModelsJsonInvalidFormat, ex.Message);
+            return false;
+        }
+
+        if (items is null)
+        {
+            Fail(fromFile ? CliStrings.ConfigProviderModelsFileInvalidFormat : CliStrings.ConfigProviderModelsJsonInvalidFormat, "payload must be a JSON array");
+            return false;
+        }
+
+        foreach (var item in items)
+        {
+            var modelId = item.ModelId?.Trim();
+            if (string.IsNullOrEmpty(modelId))
+            {
+                Fail(CliStrings.ConfigModelKeyInvalidFormat);
+                return false;
+            }
+
+            if ((item.MaxTokens is <= 0) || (item.ContextWindow is <= 0))
+            {
+                Fail(CliStrings.ConfigInvalidIntFormat,
+                    item.MaxTokens is <= 0 ? item.MaxTokens : item.ContextWindow);
+                return false;
+            }
+
+            List<string>? capabilities = null;
+            if (item.Capabilities is not null)
+            {
+                foreach (var capability in item.Capabilities)
+                {
+                    if (!ModelEntry.KnownCapabilities.Contains(capability, StringComparer.OrdinalIgnoreCase))
+                    {
+                        Fail(CliStrings.ConfigModelCapabilityInvalidFormat,
+                            capability, string.Join(", ", ModelEntry.KnownCapabilities));
+                        return false;
+                    }
+                }
+
+                capabilities = item.Capabilities;
+            }
+
+            entries.Add(new ModelEntry
+            {
+                ModelId = modelId,
+                MaxTokens = item.MaxTokens,
+                ContextWindow = item.ContextWindow,
+                Enabled = item.Enabled ?? true,
+                Capabilities = capabilities
+            });
+        }
+
         return true;
     }
 

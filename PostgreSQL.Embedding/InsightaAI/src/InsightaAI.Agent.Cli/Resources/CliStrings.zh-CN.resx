@@ -805,6 +805,13 @@
   <data name="ConfigProviderExistsFormat" xml:space="preserve"><value>供应商“{0}”已存在</value></data>
   <data name="ConfigProviderInUseFormat" xml:space="preserve"><value>供应商“{0}”仍被以下模型引用：{1}，请先删除这些模型</value></data>
   <data name="ConfigAdapterInvalidFormat" xml:space="preserve"><value>未知的 adapter“{0}”，可用值：{1}</value></data>
+  <data name="CommonModelsJsonOptionDescription" xml:space="preserve"><value>随供应商一并注册的模型定义 JSON 数组</value></data>
+  <data name="CommonModelsFileOptionDescription" xml:space="preserve"><value>随供应商一并注册的模型定义 JSON 文件路径（与 --models-json 互斥）</value></data>
+  <data name="ConfigProviderModelsJsonInvalidFormat" xml:space="preserve"><value>--models-json 载荷无效：{0}</value></data>
+  <data name="ConfigProviderModelsFileInvalidFormat" xml:space="preserve"><value>--models-file 载荷无效：{0}</value></data>
+  <data name="ConfigProviderModelsFileConflict" xml:space="preserve"><value>--models-json 与 --models-file 不能同时使用</value></data>
+  <data name="ConfigProviderModelsFileReadFailedFormat" xml:space="preserve"><value>读取 --models-file 文件失败：{0}：{1}</value></data>
+  <data name="ConfigProviderModelsRegisteredFormat" xml:space="preserve"><value>已注册 {0} 个模型</value></data>
   <data name="ConfigModelListDescription" xml:space="preserve"><value>列出模型</value></data>
   <data name="ConfigModelGetDescription" xml:space="preserve"><value>查看单个模型</value></data>
   <data name="ConfigModelAddDescription" xml:space="preserve"><value>添加模型</value></data>
