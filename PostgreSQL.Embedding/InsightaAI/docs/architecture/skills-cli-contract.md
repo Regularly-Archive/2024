@@ -97,7 +97,7 @@ SkillRegistry（ConcurrentDictionary<string, ISkill>，键 = name）
 约定：
 
 - `path`（scope 级）：扫描根目录；`path`（条目级，D3 新增）：单个技能目录绝对路径
-- `allowedTools`：null（未声明）或工具名数组；frontmatter 的标量空格分隔写法（`allowed-tools: Read Grep`）与 YAML 列表写法均归一化为数组，desktop 拿到即用无需再切分
+- `allowedTools`：null（未声明）或工具名数组；frontmatter 的标量写法（空格分隔 `allowed-tools: Read Grep`——agentskills.io 规范形态；逗号分隔 `allowed-tools: Read, Grep`——Claude Code 生态形态，空白与逗号均作分隔符）与 YAML 列表写法（元素内可携带逗号粘连的多个工具名）均归一化为数组，desktop 拿到即用无需再切分；`Bash(git:*)` 等参数语法不含分隔符不受影响（2026-10-23 对齐 agentskills.io 规范与 Claude Code 生态双兼容）
 - 项目 scope 元素的 `path` 随 CLI 进程 cwd 变化（desktop spawn 时显式设定 cwd，见消费侧文档 §4.3）
 - 目录不存在时对应 scope 元素 `skills: []`（不报错）；命令整体失败（异常）按 §4.2 信号
 

@@ -203,21 +203,24 @@ public class LocalSkillProvider : ISkillProvider
 
     /// <summary>
     /// 将 frontmatter 的 allowed-tools 归一化为工具名数组：
-    /// 标量按空白拆分（"Read Grep" → ["Read", "Grep"]）、YAML 列表逐项转换、null 保持 null。
+    /// 标量按空白与逗号拆分（agentskills.io 规范为空格分隔，Claude Code 生态存在逗号分隔写法，两者兼容；
+    /// Bash(git:*) 等参数语法不含分隔符，不受影响）、YAML 列表逐项递归拆分、null 保持 null。
     /// </summary>
     private static string[]? FormatAllowedTools(object? allowedTools)
     {
         return allowedTools switch
         {
             null => null,
-            string value => value.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries),
+            string value => SplitScalarTools(value),
             IEnumerable<object> values => values
-                .Select(v => v?.ToString() ?? string.Empty)
-                .Where(v => v.Length > 0)
+                .SelectMany(v => SplitScalarTools(v?.ToString() ?? string.Empty))
                 .ToArray(),
-            _ => [allowedTools.ToString() ?? string.Empty]
+            _ => SplitScalarTools(allowedTools.ToString() ?? string.Empty)
         };
     }
+
+    private static string[] SplitScalarTools(string value) =>
+        value.Split([',', ' ', '\t'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
     private static string GetDefaultSkillsDirectory()
     {

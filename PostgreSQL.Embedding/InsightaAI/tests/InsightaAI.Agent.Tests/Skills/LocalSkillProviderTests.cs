@@ -113,6 +113,68 @@ public class LocalSkillProviderTests : IDisposable
         Assert.Equal(["Read", "Grep", "Bash(git:*)"], skills[0].AllowedTools);
     }
 
+    [Theory]
+    [InlineData("Read, Grep, Glob", new[] { "Read", "Grep", "Glob" })]
+    [InlineData("Read, Grep Bash(git:*)", new[] { "Read", "Grep", "Bash(git:*)" })]
+    [InlineData("Read Grep", new[] { "Read", "Grep" })]
+    [InlineData("Read,", new[] { "Read" })]
+    [InlineData("Read,,Grep", new[] { "Read", "Grep" })]
+    [InlineData("\"\"", new string[] { })]
+    public async Task ListSkillsAsync_Should_Parse_AllowedTools_ScalarForms(string toolsValue, string[] expected)
+    {
+        // Arrange
+        CreateSkill("test-skill", $"""
+            ---
+            name: test-skill
+            description: 测试 Skill
+            allowed-tools: {toolsValue}
+            ---
+            Instructions here.
+            """);
+
+        var provider = new LocalSkillProvider(_tempDir);
+
+        // Act
+        var skills = new List<SkillMetadata>();
+        await foreach (var skill in provider.ListSkillsAsync())
+        {
+            skills.Add(skill);
+        }
+
+        // Assert
+        Assert.Single(skills);
+        Assert.Equal(expected, skills[0].AllowedTools);
+    }
+
+    [Fact]
+    public async Task ListSkillsAsync_Should_Parse_AllowedTools_ListForm()
+    {
+        // Arrange：YAML 列表形式，元素内允许携带逗号/空格粘连的多个工具名
+        CreateSkill("test-skill", """
+            ---
+            name: test-skill
+            description: 测试 Skill
+            allowed-tools:
+              - Read, Grep
+              - Bash(git:*)
+            ---
+            Instructions here.
+            """);
+
+        var provider = new LocalSkillProvider(_tempDir);
+
+        // Act
+        var skills = new List<SkillMetadata>();
+        await foreach (var skill in provider.ListSkillsAsync())
+        {
+            skills.Add(skill);
+        }
+
+        // Assert
+        Assert.Single(skills);
+        Assert.Equal(["Read", "Grep", "Bash(git:*)"], skills[0].AllowedTools);
+    }
+
     [Fact]
     public async Task ListSkillsAsync_Should_Skip_Invalid_Skills()
     {
