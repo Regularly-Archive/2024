@@ -166,7 +166,7 @@ public sealed class AgentFactory : IAgentFactory
         agent.AddHook(new SecurityPolicyHook(agentConfig.DenyRules));
         if (options.EnableInteractiveToolPermission)
         {
-            agent.AddHook(new ToolPermissionHook("bash", "write_file", "read_file", "edit_file", "web_fetch"));
+            agent.AddHook(new ToolPermissionHook("bash", "write_file", "read_file", "edit_file", "web_fetch", "capture_screen"));
         }
 
         // 会话恢复时预填持久化的授权列表；须在任何审批 hook 之前完成，
