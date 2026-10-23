@@ -24,7 +24,7 @@ desktop S1 要把技能选项卡的数据源从 pi 运行时切到 Insighta CLI�
 ### 2.2 SKILL.md 格式约束
 
 - frontmatter 必需：`name`、`description`（缺任一 → 拒绝加载/安装，报 "Could not parse SKILL.md"）
-- 可选：`allowed-tools`（hyphenated YAML，字符串或列表均收）
+- 可选：`allowed-tools`（hyphenated YAML，字符串或列表均收）。**键名必须 kebab-case**：camelCase 写法（`allowedTools:`）会被命名约定匹配静默忽略、解析为 null，不报错（2026-10-23 实弹踩坑：daily-note 初版用 camelCase，`skills list --json` 中 allowedTools 为 null，改 kebab-case 后数组正常）
 - 解析用 `IgnoreUnmatchedProperties`：生态 skill 携带的额外字段（license、compatibility 等）不报错，向前兼容开放约定
 
 ### 2.3 安装语义（现状保留，S1 起不进桌面链路）

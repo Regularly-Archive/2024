@@ -720,6 +720,19 @@ CliConfig (config.json) ←最终配置链路─ AgentFactory 映射 → AgentCo
 - [ ] 决策：chat 内 `/model` 切换重建 Agent（`HandleModelSwitch`）是否同样携带 thinking override
 - [ ] 行为变更需实弹验证：chat resume 生效落盘档位、`sessions update --thinking` 后 resume 一致性、与全局 `model_defaults` 的合并顺序与 run 侧解析链对齐
 
+### 30. `run` 非交互模式长 thinking 阶段静默中断（2026-10-23，复现 3/3）
+
+**现象**：`insighta run`（含 `--profile` 与主 agent 两形态）在模型长 thinking 输出阶段进程静默退出——无 stderr、无 `run.failed` 事件、JSONL 事件流终止于 thinkingDelta/toolEnd。desktop 侧 reviewer 子代理审查任务连续 3 次中断（事件流 3100~4600 行、均在第 8 轮 thinking 附近），换 `mimo/mimo-v2.6-pro --thinking off` 后一次通过。
+
+**线索**：
+- `zhipu/glm-5.3-flash` 不支持 `--thinking off`（仅 default 档），长思考任务必触
+- 中断点全部在 thinking 流式段，疑似流式管道/进程生命周期待查
+- 复现命令：`insighta run --profile reviewer --task-file <md> --workdir <dir>`（reviewer 为全局 subagent）
+
+- [ ] 排查 RunApplication/事件泵在长 thinking 流下的退出路径（无错误输出的静默 return）
+- [ ] 验证 mimo 等模型 `--thinking default` 下是否同样中断（隔离 thinking 因素）
+- [ ] 修复后补回归：长任务 + 高轮次（8+ 轮）run 不中断
+
 ---
 
 ## 当前优先级
