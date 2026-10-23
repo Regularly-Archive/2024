@@ -1,0 +1,165 @@
+﻿# MCP 配置管理契约（CLI 侧，S2/M1）
+
+- 状态：**M1 规划定稿**（2026-10-23 与元培对齐方向），未实施
+- 消费侧：Agent.Desktop 仓库 `packages/desktop/src/renderer/src/components/settings/McpPanel.tsx`（现为占位，M2/M3 实现内容）
+- 依据：2026-10-23 现状盘点（`mcp list/add/remove` 实弹 + 源码走读）；缺口清单继承 skills 契约文档 §6.3
+
+## 1. 背景
+
+skills S1（设置面板 Skills tab）完成后，设置面板第二块是 **MCP 插件管理**：编辑、启用/禁用、添加、删除。桌面端菜单已存在（`McpPanel` 占位"pi SDK 暂不支持 MCP"），内容由本阶段实现；CLI 是唯一数据源与写入通道（与 skills 同模式：desktop 不直接改配置文件）。
+
+MCP 配置已重定向 `.agents` 约定（`23c6567`）：
+
+- 全局：`~/.agents/mcp.json`
+- 项目：`<cwd>/.agents/mcp.json`
+
+## 2. 现状（2026-10-23 盘点）
+
+### 2.1 存储与模型
+
+文件结构（snake_case，`System.Text.Json` 序列化）：
+
+```json
+{ "servers": { "<name>": { "name": "...", "description": "...", "transport": "stdio|http",
+    "command": "...", "args": ["..."], "env": {"K": "V"}, "endpoint": "...", "headers": {"K": "V"} } } }
+```
+
+模型 `McpServerConfig`（src/InsightaAI.Agent/Mcp/McpServerConfig.cs）：`Name`/`Description`/`Transport`/`Command`/`Args`/`Env`/`Endpoint`/`Headers`。**无 Enabled**。
+
+读写：`JsonMcpServerProvider`——`GetServersAsync`/`GetServerAsync`/`AddServerAsync`（upsert 语义）/`RemoveServerAsync`；`SaveConfigAsync` 直接 `File.WriteAllTextAsync`（非原子）。
+
+### 2.2 命令面
+
+| 命令 | 现有参数 | 备注 |
+|---|---|---|
+| `mcp list [--scope] [--json]` | scope 缺省双 scope 输出 | JSON 按 scope 分组 `{scope, path, servers[]}` |
+| `mcp add <name>` | `--transport stdio\|sse`、`--command`、`--args`、`--url`、`--description`、`--scope global\|project` | 缺 `--env`/`--header`；重名走 `AnsiConsole.Confirm` 交互 |
+| `mcp remove <name> [--scope]` | | |
+
+### 2.3 已知缺陷（M1 全部处置）
+
+| # | 缺陷 | 处置 |
+|---|---|---|
+| 1 | **`--transport http --url` 静默丢 url**：`AddAsync` 仅在 sse 分支给 `Endpoint` 赋值 | 修：http 分支同样赋值 |
+| 2 | 术语不一致：add help 写 `sse`、模型注释写 `http`、存量数据是 `http` | 统一 `stdio\|http`（help/校验/文档），存量 `sse` 值读取时兼容视为 http |
+| 3 | 无 `--env`/`--header`（luckin 的 Authorization、amap 的 key 无法经 CLI 配置） | add/update 补齐 |
+| 4 | 重名 `AnsiConsole.Confirm` 交互——desktop spawn 非交互场景挂起/失败 | add 增 `--force`；桌面永远 `--force` |
+| 5 | 无 update 语义（编辑=删除重建，env/headers 全丢） | 新增 `mcp update` |
+| 6 | 无 Enabled 字段（启停只能删配置） | 模型补 `Enabled: bool?` |
+| 7 | `list --json` 明文输出 headers/env 密钥 | M2 desktop 读路径掩码投影（对齐 provider `apiKeySet` 模式）；CLI 侧不掩码（CLI 本地使用者已可见文件） |
+| 8 | `SaveConfigAsync` 非原子写，并发/中断可损坏 mcp.json | temp 文件 + `File.Move` 原子替换 |
+| 9 | `--args` 单字符串空格 split，含空格参数无法表达 | 维持现状（MCP 场景罕见），文档注明 |
+
+## 3. 已定决策（元培拍板，不再议）
+
+1. 桌面端 MCP 菜单已存在，本阶段只实现内容，UI 独立 `McpPanel`（与 Skills 平级）。
+2. 分期：**M1**（CLI 地基）→ **M2**（desktop 只读列表 + enabled 开关）→ **M3**（desktop 全 CRUD 表单）。
+3. 所有 CLI 写命令必须非交互可用（desktop spawn 前提）。
+4. 启用/禁用不单独设 enable/disable 命令，统一走 `mcp update --enabled`。
+5. 配置文件仍是唯一事实源；desktop 不直接读写 mcp.json，全部经 CLI。
+
+## 4. M1 设计（CLI 侧）
+
+### 4.1 模型变更
+
+```csharp
+public record McpServerConfig
+{
+    // ...现有字段不变...
+    /// <summary>是否启用（null = 启用；存量文件无此字段零迁移）</summary>
+    public bool? Enabled { get; init; }
+}
+```
+
+- 反序列化：字段缺失 → `null` → 视为启用（`enabled == false` 才禁用）。
+- 序列化：`DefaultIgnoreCondition = WhenWritingNull`，`Enabled == null` 不写出，存量文件不被噪音污染。
+- 运行时过滤：`JsonMcpServerProvider.GetServersAsync` 剔除 `Enabled == false` 的条目（内核加载链不动，收口在 provider）。
+
+### 4.2 命令变更
+
+**`mcp add <name>` 增强**：
+
+```
+--transport <stdio|http>     （原 sse 改 http；输入 sse 兼容接受并归一为 http）
+--command <path>             stdio 必填
+--args <args>                空格 split（现状保留）
+--url <url>                  http 必填（修复静默丢失）
+--env <KEY=VALUE>            可重复；http/stdio 均可
+--header <KEY=VALUE>         可重复；http 专用（stdio 传了报错警告）
+--description <text>
+--scope <global|project>     缺省 global
+--force                      重名时直接覆盖（跳过 Confirm；非交互场景必须）
+```
+
+无 `--force` 且重名时：stdin 可交互则维持 Confirm，不可交互（`Console.IsInputRedirected` 或 `--json`）直接报错退出非 0。
+
+**`mcp update <name>` 新增**（部分更新：传了才改，未传保持原值）：
+
+```
+mcp update <name> [--scope global|project]
+    [--description <text>] [--transport <stdio|http>]
+    [--command <path>] [--args <args>] [--url <url>]
+    [--env <KEY=VALUE>]... [--header <KEY=VALUE>]...
+    [--clear-env] [--clear-header]
+    [--enabled <true|false>]
+    [--force]
+```
+
+- 不存在时报错退出非 0（update 不隐式创建，创建语义归 add）。
+- `--env`/`--header` 传了即**整体替换**该 map（与"传了才改"自洽：想清空用 `--clear-env`/`--clear-header`）。
+- transport 与字段联动校验同 add（切 transport 时另一形态字段置 null）。
+- `--force`：update 天然非交互，仅保留参数对称性（重名不存在问题，忽略）。
+
+**`mcp list [--json]`**：servers[] 条目补 `"enabled": true|false|null`（null=未声明=启用；为消费方输出归一 `true`）。
+
+**help/文案**：`sse` 全部改 `http`（CliStrings 资源 + 注释）。
+
+### 4.3 原子写
+
+`SaveConfigAsync`：写 `_configPath + ".tmp"` → `File.Move(tmp, _configPath, overwrite: true)`。异常时清理 tmp。
+
+## 5. 数据契约（`mcp list --json` 输出，desktop 消费面）
+
+```json
+[
+  {
+    "scope": "global",
+    "path": "C:\\Users\\<user>\\.agents",
+    "servers": [
+      {
+        "name": "amap_mcp",
+        "description": "Amap MCP Server",
+        "transport": "http",
+        "command": null,
+        "args": null,
+        "env": null,
+        "endpoint": "https://mcp.amap.com/mcp?key=...",
+        "headers": null,
+        "enabled": true
+      }
+    ]
+  },
+  { "scope": "project", "path": "<cwd>\\.agents", "servers": [] }
+]
+```
+
+- `enabled`：`true`/`false`（null 归一输出 true）；M2 起 desktop 读此字段渲染开关。
+- `headers`/`env` **CLI 侧保持明文**（本机文件本可见）；desktop 侧掩码投影在消费侧实现（M2/M3 文档约定），不在本契约范围。
+- 写命令信号约定沿用 skills 契约 §4.2：成功退出 0，失败非 0 + stderr 消息；`add`/`update` 支持 `--json` 输出写后状态（M3 表单回显用，可与 skills D5 一并定稿）。
+
+## 6. 实施清单（CLI 侧，M1）✅ 2026-10-23 完成
+
+- [x] `McpServerConfig.Enabled`（bool?）+ JsonOptions `WhenWritingNull` + 读取兼容 `sse` 值归一 http
+- [x] `JsonMcpServerProvider`：~~`GetServersAsync` 过滤 disabled~~（实现偏差：过滤收口改在 `McpRegistry`——Provider 过滤会导致 `mcp list` 看不到禁用项）；`SaveConfigAsync` 原子写（tmp + Move）
+- [x] `McpCommand.AddAsync`：http url 修复、`--env`/`--header`（`AllowMultipleArgumentsPerToken` 重复参数解析 KEY=VAL）、`--force`、非交互重名报错、术语 http；**追加固化**：非法 transport 值报错退出（存量是静默写入）
+- [x] `McpCommand.UpdateAsync`：部分更新 + `--enabled`/`--clear-env`/`--clear-header` + transport 联动校验（stdio 下 header 忽略并警告）
+- [x] `ListAsync --json`：条目补 `enabled`（null→true）；人类可读输出禁用项追加"(disabled)"标记
+- [x] CliStrings 资源：sse→http 全量替换（含 `McpSseUrlRequired`→`McpHttpUrlRequired` key 改名）+ update 命令文案（中英双语 13 块）
+- [x] 测试：`JsonMcpServerProviderTests` 8 用例（读写往返/upsert 语义/null 省略/存量兼容/禁用可见/原子写无 tmp 残留）；实弹 14 case（CRUD + 错误退出码 + enabled 往返 + clear）；全量 789 通过
+- [x] 文档：本契约勾实施状态；skills 契约 §6.3 已整节删除（MCP 内容由本文档全量继承）
+
+**实现补充记录**（2026-10-23 实施时确定）：
+- **退出码**：所有错误分支经 `WriteError` 输出并置 `Environment.ExitCode = 1`；System.CommandLine 只认 `ctx.ExitCode`，add/update handler 末尾做传播（`if (Environment.ExitCode != 0) ctx.ExitCode = Environment.ExitCode`）。脚本/桌面侧可以退出码判断成败
+- **重名交互三态**：`--force` 直接覆盖；管道/脚本环境（`Console.IsInputRedirected`）报错非零退出；交互终端保留 Confirm 询问
+- **`--enabled` 类型**：`Option<bool?>`，未传 = null = 保持原值；JSON 投影层归一 null→true，消费方无需处理三态
+

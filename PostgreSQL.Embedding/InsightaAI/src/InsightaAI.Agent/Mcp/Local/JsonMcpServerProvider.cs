@@ -61,13 +61,17 @@ public class JsonMcpServerProvider : IMcpServerProvider
             Directory.CreateDirectory(dir);
         }
 
+        // 原子写：先写临时文件再替换，避免进程中断/并发写损坏 mcp.json
+        var tmpPath = _configPath + ".tmp";
         var json = JsonSerializer.Serialize(config, JsonOptions);
-        await File.WriteAllTextAsync(_configPath, json, cancellationToken);
+        await File.WriteAllTextAsync(tmpPath, json, cancellationToken);
+        File.Move(tmpPath, _configPath, overwrite: true);
     }
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         WriteIndented = true,
-        PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower
+        PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
+        DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull
     };
 }

@@ -147,12 +147,3 @@ SkillRegistry（ConcurrentDictionary<string, ISkill>，键 = name）
 
 就近原则：项目级先注册、全局后注册，同名时项目生效（§2.4、实施清单 #3）。`list --json` 为原始扫描输出（两 scope 各列各的，不去重、不标注生效者）；生效判定以内核注册顺序为准。desktop 只读平铺展示两条属预期行为。
 
-### 6.3 MCP S2 前置缺口（未排期，与 skills 无关但同期记录）
-
-| 缺口 | 细节 |
-|---|---|
-| http 传输 url 丢失 | `mcp add` 的 `Endpoint` 仅在 sse 分支赋值，`--transport http --url` 静默丢 url |
-| 缺参数 | 无 `--env`、`--header`（现有 luckin/amap 配置 CLI 无法重建） |
-| 重名交互 | 同 §2.5 Confirm 崩溃问题 |
-| 无 update 语义 | 只有 add/remove，桌面"编辑"需 CLI 补 `set` 或 `--force` |
-| 密钥显示 | `mcp list --json` 含明文 header/env，桌面读路径需掩码投影（对齐 provider `apiKeySet` 模式） |

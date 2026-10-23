@@ -48,6 +48,11 @@ public class McpCommand
         var urlOption = new Option<string?>("--url", CliStrings.McpUrlOptionDescription);
         var descriptionOption = new Option<string?>("--description", CliStrings.McpDescriptionOptionDescription);
         var addScopeOption = new Option<string?>("--scope", CliStrings.ScopeOptionDescriptionWithDefault);
+        var envOption = new Option<string[]>("--env", () => Array.Empty<string>(), CliStrings.McpEnvOptionDescription);
+        envOption.AllowMultipleArgumentsPerToken = true;
+        var headerOption = new Option<string[]>("--header", () => Array.Empty<string>(), CliStrings.McpHeaderOptionDescription);
+        headerOption.AllowMultipleArgumentsPerToken = true;
+        var forceOption = new Option<bool>("--force", CliStrings.McpForceOptionDescription);
 
         addCommand.AddArgument(nameArgument);
         addCommand.AddOption(transportOption);
@@ -56,9 +61,25 @@ public class McpCommand
         addCommand.AddOption(urlOption);
         addCommand.AddOption(descriptionOption);
         addCommand.AddOption(addScopeOption);
-        addCommand.SetHandler((name, transport, cmd, args, url, description, scope)
-            => AddAsync(name, transport, cmd, args, url, description, scope),
-            nameArgument, transportOption, commandOption, argsOption, urlOption, descriptionOption, addScopeOption);
+        addCommand.AddOption(envOption);
+        addCommand.AddOption(headerOption);
+        addCommand.AddOption(forceOption);
+        addCommand.SetHandler(async ctx =>
+        {
+            var parse = ctx.ParseResult;
+            await AddAsync(
+                parse.GetValueForArgument(nameArgument),
+                parse.GetValueForOption(transportOption),
+                parse.GetValueForOption(commandOption),
+                parse.GetValueForOption(argsOption),
+                parse.GetValueForOption(urlOption),
+                parse.GetValueForOption(descriptionOption),
+                parse.GetValueForOption(envOption) ?? [],
+                parse.GetValueForOption(headerOption) ?? [],
+                parse.GetValueForOption(forceOption),
+                parse.GetValueForOption(addScopeOption));
+            if (Environment.ExitCode != 0) ctx.ExitCode = Environment.ExitCode;
+        });
 
         // remove 子命令
         var removeCommand = new Command("remove", CliStrings.McpRemoveDescription);
@@ -68,8 +89,57 @@ public class McpCommand
         removeCommand.AddOption(removeScopeOption);
         removeCommand.SetHandler((name, scope) => RemoveAsync(name, scope), removeNameArgument, removeScopeOption);
 
+        // update 子命令（部分更新：仅覆盖显式传入的字段）
+        var updateCommand = new Command("update", CliStrings.McpUpdateDescription);
+        var updateNameArgument = new Argument<string>("name", CliStrings.McpNameArgumentDescription);
+        var updateTransportOption = new Option<string?>("--transport", CliStrings.McpTransportOptionDescription);
+        var updateCommandOption = new Option<string?>("--command", CliStrings.McpCommandOptionDescription);
+        var updateArgsOption = new Option<string?>("--args", CliStrings.McpArgsOptionDescription);
+        var updateUrlOption = new Option<string?>("--url", CliStrings.McpUrlOptionDescription);
+        var updateDescriptionOption = new Option<string?>("--description", CliStrings.McpDescriptionOptionDescription);
+        var updateEnvOption = new Option<string[]>("--env", () => Array.Empty<string>(), CliStrings.McpEnvOptionDescription);
+        updateEnvOption.AllowMultipleArgumentsPerToken = true;
+        var updateHeaderOption = new Option<string[]>("--header", () => Array.Empty<string>(), CliStrings.McpHeaderOptionDescription);
+        updateHeaderOption.AllowMultipleArgumentsPerToken = true;
+        var updateClearEnvOption = new Option<bool>("--clear-env", CliStrings.McpClearEnvOptionDescription);
+        var updateClearHeaderOption = new Option<bool>("--clear-header", CliStrings.McpClearHeaderOptionDescription);
+        var updateEnabledOption = new Option<bool?>("--enabled", CliStrings.McpEnabledOptionDescription);
+        var updateScopeOption = new Option<string?>("--scope", CliStrings.ScopeOptionDescriptionWithDefault);
+
+        updateCommand.AddArgument(updateNameArgument);
+        updateCommand.AddOption(updateTransportOption);
+        updateCommand.AddOption(updateCommandOption);
+        updateCommand.AddOption(updateArgsOption);
+        updateCommand.AddOption(updateUrlOption);
+        updateCommand.AddOption(updateDescriptionOption);
+        updateCommand.AddOption(updateEnvOption);
+        updateCommand.AddOption(updateHeaderOption);
+        updateCommand.AddOption(updateClearEnvOption);
+        updateCommand.AddOption(updateClearHeaderOption);
+        updateCommand.AddOption(updateEnabledOption);
+        updateCommand.AddOption(updateScopeOption);
+        updateCommand.SetHandler(async ctx =>
+        {
+            var parse = ctx.ParseResult;
+            await UpdateAsync(
+                parse.GetValueForArgument(updateNameArgument),
+                parse.GetValueForOption(updateTransportOption),
+                parse.GetValueForOption(updateCommandOption),
+                parse.GetValueForOption(updateArgsOption),
+                parse.GetValueForOption(updateUrlOption),
+                parse.GetValueForOption(updateDescriptionOption),
+                parse.GetValueForOption(updateEnvOption) ?? [],
+                parse.GetValueForOption(updateHeaderOption) ?? [],
+                parse.GetValueForOption(updateClearEnvOption),
+                parse.GetValueForOption(updateClearHeaderOption),
+                parse.GetValueForOption(updateEnabledOption),
+                parse.GetValueForOption(updateScopeOption));
+            if (Environment.ExitCode != 0) ctx.ExitCode = Environment.ExitCode;
+        });
+
         command.AddCommand(listCommand);
         command.AddCommand(addCommand);
+        command.AddCommand(updateCommand);
         command.AddCommand(removeCommand);
 
         return command;
@@ -139,7 +209,9 @@ public class McpCommand
                     : server.Endpoint ?? "";
 
                 table.AddRow(
-                    new Text(server.Name),
+                    new Text(server.Enabled == false
+                        ? $"{server.Name} {CliStrings.McpListDisabledTag}"
+                        : server.Name),
                     new Text(server.Transport),
                     new Text(endpoint),
                     new Text(server.Description ?? ""));
@@ -161,16 +233,56 @@ public class McpCommand
         string? args,
         string? url,
         string? description,
+        string[] env,
+        string[] headers,
+        bool force,
         string? scope)
     {
         var targetScope = scope ?? "global";
         var provider = new JsonMcpServerProvider(
             targetScope == "project" ? ProjectMcpConfigPath : GlobalMcpConfigPath);
 
-        // 检查是否已存在
-        var existing = await provider.GetServerAsync(name);
-        if (existing != null)
+        var transportValue = NormalizeTransport(transport);
+        if (transportValue is not ("stdio" or "http"))
         {
+            WriteError(CliStrings.Format("McpInvalidTransport", transport));
+            return;
+        }
+
+        var envDict = ParseKeyValuePairs(env, "--env");
+        if (envDict == null) return;
+        var headerDict = ParseKeyValuePairs(headers, "--header");
+        if (headerDict == null) return;
+
+        if (transportValue == "stdio")
+        {
+            if (string.IsNullOrWhiteSpace(command))
+            {
+                WriteError(CliStrings.McpStdioCommandRequired);
+                return;
+            }
+
+            if (headerDict.Count > 0)
+            {
+                AnsiConsole.MarkupLine($"[yellow]{CliStrings.McpStdioHeaderIgnored}[/]");
+            }
+        }
+        else if (string.IsNullOrWhiteSpace(url))
+        {
+            WriteError(CliStrings.McpHttpUrlRequired);
+            return;
+        }
+
+        // 检查是否已存在：--force 直接覆盖；管道/脚本环境（无交互 stdin）报错退出；交互终端询问
+        var existing = await provider.GetServerAsync(name);
+        if (existing != null && !force)
+        {
+            if (Console.IsInputRedirected)
+            {
+                WriteError(CliStrings.Format("McpServerExistsNonInteractiveFormat", Markup.Escape(name)));
+                return;
+            }
+
             var overwrite = AnsiConsole.Confirm(
                 CliStrings.Format("McpOverwritePromptFormat", Markup.Escape(name)), false);
             if (!overwrite)
@@ -180,27 +292,17 @@ public class McpCommand
             }
         }
 
-        if (transport == "sse" && string.IsNullOrEmpty(url))
-        {
-            AnsiConsole.MarkupLine($"[red]{CliStrings.ErrorPrefix}: {CliStrings.McpSseUrlRequired}[/]");
-            return;
-        }
-
-        if (transport == "stdio" && string.IsNullOrEmpty(command))
-        {
-            AnsiConsole.MarkupLine($"[red]{CliStrings.ErrorPrefix}: {CliStrings.McpStdioCommandRequired}[/]");
-            return;
-        }
-
         var config = new McpServerConfig
         {
             Name = name,
-            Transport = transport,
-            Command = transport == "stdio" ? command : null,
-            Args = transport == "stdio" && !string.IsNullOrEmpty(args)
+            Transport = transportValue,
+            Command = transportValue == "stdio" ? command : null,
+            Args = transportValue == "stdio" && !string.IsNullOrEmpty(args)
                 ? args.Split(' ', StringSplitOptions.RemoveEmptyEntries)
                 : null,
-            Endpoint = transport == "sse" ? url : null,
+            Endpoint = transportValue == "http" ? url : null,
+            Headers = transportValue == "http" && headerDict.Count > 0 ? headerDict : null,
+            Env = envDict.Count > 0 ? envDict : null,
             Description = description
         };
 
@@ -210,6 +312,141 @@ public class McpCommand
             Markup.Escape(name),
             GetScopeDisplayName(targetScope));
         AnsiConsole.MarkupLine($"[green]✓[/] {added}");
+    }
+
+    /// <summary>
+    /// 更新 MCP 服务器（部分更新：仅覆盖显式传入的字段）
+    /// </summary>
+    private async Task UpdateAsync(
+        string name,
+        string? transport,
+        string? command,
+        string? args,
+        string? url,
+        string? description,
+        string[] env,
+        string[] headers,
+        bool clearEnv,
+        bool clearHeaders,
+        bool? enabled,
+        string? scope)
+    {
+        var targetScope = scope ?? "global";
+        var provider = new JsonMcpServerProvider(
+            targetScope == "project" ? ProjectMcpConfigPath : GlobalMcpConfigPath);
+
+        var existing = await provider.GetServerAsync(name);
+        if (existing == null)
+        {
+            WriteError(CliStrings.Format("McpNotFoundFormat", Markup.Escape(name)));
+            return;
+        }
+
+        var transportValue = existing.Transport;
+        if (!string.IsNullOrWhiteSpace(transport))
+        {
+            transportValue = NormalizeTransport(transport);
+            if (transportValue is not ("stdio" or "http"))
+            {
+                WriteError(CliStrings.Format("McpInvalidTransport", transport));
+                return;
+            }
+        }
+
+        var envValue = existing.Env is null ? null : new Dictionary<string, string>(existing.Env);
+        if (clearEnv)
+        {
+            envValue = null;
+        }
+        else if (env.Length > 0)
+        {
+            var parsed = ParseKeyValuePairs(env, "--env");
+            if (parsed == null) return;
+            envValue ??= new Dictionary<string, string>();
+            foreach (var (key, value) in parsed) envValue[key] = value;
+        }
+
+        var headerValue = existing.Headers is null ? null : new Dictionary<string, string>(existing.Headers);
+        if (clearHeaders)
+        {
+            headerValue = null;
+        }
+        else if (headers.Length > 0)
+        {
+            var parsed = ParseKeyValuePairs(headers, "--header");
+            if (parsed == null) return;
+            headerValue ??= new Dictionary<string, string>();
+            foreach (var (key, value) in parsed) headerValue[key] = value;
+        }
+
+        if (transportValue == "stdio" && headerValue is { Count: > 0 })
+        {
+            AnsiConsole.MarkupLine($"[yellow]{CliStrings.McpStdioHeaderIgnored}[/]");
+            headerValue = null;
+        }
+
+        var config = existing with
+        {
+            Transport = transportValue,
+            Command = command ?? existing.Command,
+            Args = args != null
+                ? args.Split(' ', StringSplitOptions.RemoveEmptyEntries)
+                : existing.Args,
+            Endpoint = url ?? existing.Endpoint,
+            Description = description ?? existing.Description,
+            Env = envValue,
+            Headers = transportValue == "http" ? headerValue : null,
+            Enabled = enabled ?? existing.Enabled
+        };
+
+        await provider.AddServerAsync(config);
+
+        var message = CliStrings.Format(
+            "McpUpdatedFormat",
+            Markup.Escape(name),
+            GetScopeDisplayName(targetScope));
+        AnsiConsole.MarkupLine($"[green]✓[/] {message}");
+    }
+
+    /// <summary>
+    /// 传输方式归一：sse 是 http 的历史别名；未知值原样返回（由调用方校验报错）
+    /// </summary>
+    /// <summary>
+    /// 输出错误并标记非零退出码（供脚本/桌面侧判断命令成败）
+    /// </summary>
+    private static void WriteError(string message)
+    {
+        Environment.ExitCode = 1;
+        AnsiConsole.MarkupLine($"[red]{CliStrings.ErrorPrefix}: {message}[/]");
+    }
+
+    private static string NormalizeTransport(string transport) => transport.ToLowerInvariant() switch
+    {
+        "sse" => "http",
+        "http" => "http",
+        "stdio" => "stdio",
+        _ => transport.ToLowerInvariant()
+    };
+
+    /// <summary>
+    /// 解析 KEY=VALUE 参数列表；空数组返回空字典，格式非法时输出错误并返回 null
+    /// </summary>
+    private static Dictionary<string, string>? ParseKeyValuePairs(string[] pairs, string optionName)
+    {
+        var result = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var pair in pairs)
+        {
+            var index = pair.IndexOf('=');
+            if (index <= 0)
+            {
+                WriteError(CliStrings.Format("McpInvalidKeyValuePairFormat", optionName, Markup.Escape(pair)));
+                return null;
+            }
+
+            result[pair[..index]] = pair[(index + 1)..];
+        }
+
+        return result;
     }
 
     /// <summary>
@@ -293,7 +530,8 @@ public class McpCommand
         server.Args,
         server.Env,
         server.Endpoint,
-        server.Headers);
+        server.Headers,
+        server.Enabled ?? true);
 }
 
 /// <summary>
@@ -312,4 +550,5 @@ public sealed record McpServerJsonItem(
     string[]? Args,
     IReadOnlyDictionary<string, string>? Env,
     string? Endpoint,
-    IReadOnlyDictionary<string, string>? Headers);
+    IReadOnlyDictionary<string, string>? Headers,
+    bool Enabled = true);

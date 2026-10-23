@@ -28,6 +28,11 @@ public record McpServerConfig
 
     /// <summary>HTTP 模式：请求头</summary>
     public Dictionary<string, string>? Headers { get; init; }
+
+    /// <summary>
+    /// 是否启用（null = 启用；存量配置无此字段，反序列化为 null 视为启用，写入时 null 不落盘）
+    /// </summary>
+    public bool? Enabled { get; init; }
 }
 
 /// <summary>

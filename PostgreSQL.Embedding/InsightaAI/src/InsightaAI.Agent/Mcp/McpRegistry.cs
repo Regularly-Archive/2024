@@ -34,6 +34,7 @@ public class McpRegistry
             var servers = await provider.GetServersAsync(cancellationToken);
             foreach (var server in servers)
             {
+                if (server.Enabled == false) continue; // 禁用的服务器不注册（mcp list 仍可见）
                 _serverCache.TryAdd(server.Name, server);
                 result.Add(new McpServerMetadata
                 {

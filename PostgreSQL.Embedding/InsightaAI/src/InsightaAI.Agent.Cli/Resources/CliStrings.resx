@@ -238,7 +238,7 @@
     <value>Server name</value>
   </data>
   <data name="McpTransportOptionDescription" xml:space="preserve">
-    <value>Transport: stdio or sse</value>
+    <value>Transport: stdio or http</value>
   </data>
   <data name="McpCommandOptionDescription" xml:space="preserve">
     <value>Executable path for stdio transport</value>
@@ -247,7 +247,7 @@
     <value>Command-line arguments</value>
   </data>
   <data name="McpUrlOptionDescription" xml:space="preserve">
-    <value>Endpoint URL for SSE transport</value>
+    <value>Endpoint URL for http transport</value>
   </data>
   <data name="McpDescriptionOptionDescription" xml:space="preserve">
     <value>Server description</value>
@@ -270,8 +270,8 @@
   <data name="McpOverwritePromptFormat" xml:space="preserve">
     <value>MCP server '{0}' already exists. Overwrite it?</value>
   </data>
-  <data name="McpSseUrlRequired" xml:space="preserve">
-    <value>SSE transport requires --url</value>
+  <data name="McpHttpUrlRequired" xml:space="preserve">
+    <value>http transport requires --url</value>
   </data>
   <data name="McpStdioCommandRequired" xml:space="preserve">
     <value>stdio transport requires --command</value>
@@ -857,4 +857,43 @@
   <data name="SessionsUpdateInvalidThinkingFormat" xml:space="preserve"><value>Unknown thinking level '{0}'. Expected default, fast, off, balance, or deep.</value></data>
   <data name="SessionsUpdateNothingFormat" xml:space="preserve"><value>Nothing to update: provide at least one model, thinking, or clear option.</value></data>
   <data name="SessionsUpdateThinkingUnsupportedFormat" xml:space="preserve"><value>Model '{1}' does not support thinking level '{0}'. See 'config model list' for supported levels.</value></data>
+  <data name="McpUpdateDescription" xml:space="preserve">
+    <value>Update an MCP server (partial update: unspecified fields keep current values)</value>
+  </data>
+  <data name="McpEnabledOptionDescription" xml:space="preserve">
+    <value>Enable (true) or disable (false) the server</value>
+  </data>
+  <data name="McpEnvOptionDescription" xml:space="preserve">
+    <value>Environment variable KEY=VALUE (repeatable)</value>
+  </data>
+  <data name="McpHeaderOptionDescription" xml:space="preserve">
+    <value>HTTP header KEY=VALUE (repeatable; http transport only)</value>
+  </data>
+  <data name="McpForceOptionDescription" xml:space="preserve">
+    <value>Overwrite the existing server without confirmation</value>
+  </data>
+  <data name="McpClearEnvOptionDescription" xml:space="preserve">
+    <value>Remove all environment variables</value>
+  </data>
+  <data name="McpClearHeaderOptionDescription" xml:space="preserve">
+    <value>Remove all HTTP headers</value>
+  </data>
+  <data name="McpServerExistsNonInteractiveFormat" xml:space="preserve">
+    <value>MCP server '{0}' already exists (use --force to overwrite)</value>
+  </data>
+  <data name="McpUpdatedFormat" xml:space="preserve">
+    <value>MCP server '{0}' updated in {1} scope</value>
+  </data>
+  <data name="McpStdioHeaderIgnored" xml:space="preserve">
+    <value>Headers apply to http transport only; ignored for stdio</value>
+  </data>
+  <data name="McpListDisabledTag" xml:space="preserve">
+    <value>(disabled)</value>
+  </data>
+  <data name="McpInvalidTransport" xml:space="preserve">
+    <value>Invalid --transport '{0}' (expected stdio or http)</value>
+  </data>
+  <data name="McpInvalidKeyValuePairFormat" xml:space="preserve">
+    <value>Invalid {0} entry '{1}': expected KEY=VALUE</value>
+  </data>
 </root>

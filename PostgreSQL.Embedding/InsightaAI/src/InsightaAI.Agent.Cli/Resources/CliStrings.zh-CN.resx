@@ -238,7 +238,7 @@
     <value>服务器名称</value>
   </data>
   <data name="McpTransportOptionDescription" xml:space="preserve">
-    <value>传输方式：stdio 或 sse</value>
+    <value>传输方式：stdio 或 http</value>
   </data>
   <data name="McpCommandOptionDescription" xml:space="preserve">
     <value>stdio 模式的可执行文件路径</value>
@@ -247,7 +247,7 @@
     <value>命令行参数</value>
   </data>
   <data name="McpUrlOptionDescription" xml:space="preserve">
-    <value>SSE 模式的端点 URL</value>
+    <value>http 模式的端点 URL</value>
   </data>
   <data name="McpDescriptionOptionDescription" xml:space="preserve">
     <value>服务器描述</value>
@@ -270,8 +270,8 @@
   <data name="McpOverwritePromptFormat" xml:space="preserve">
     <value>MCP 服务器“{0}”已存在，是否覆盖？</value>
   </data>
-  <data name="McpSseUrlRequired" xml:space="preserve">
-    <value>SSE 模式需要指定 --url</value>
+  <data name="McpHttpUrlRequired" xml:space="preserve">
+    <value>http 模式需要指定 --url</value>
   </data>
   <data name="McpStdioCommandRequired" xml:space="preserve">
     <value>stdio 模式需要指定 --command</value>
@@ -857,4 +857,43 @@
   <data name="SessionsUpdateInvalidThinkingFormat" xml:space="preserve"><value>未知推理强度 '{0}'，可选：default、fast、off、balance、deep。</value></data>
   <data name="SessionsUpdateNothingFormat" xml:space="preserve"><value>无事可更新：请至少提供一个模型、推理强度或清除选项。</value></data>
   <data name="SessionsUpdateThinkingUnsupportedFormat" xml:space="preserve"><value>模型 '{1}' 不支持推理强度 '{0}'，可用档位见 config model list。</value></data>
+  <data name="McpUpdateDescription" xml:space="preserve">
+    <value>更新 MCP 服务器（部分更新：未指定的字段保持原值）</value>
+  </data>
+  <data name="McpEnabledOptionDescription" xml:space="preserve">
+    <value>启用（true）或禁用（false）该服务器</value>
+  </data>
+  <data name="McpEnvOptionDescription" xml:space="preserve">
+    <value>环境变量 KEY=VALUE（可重复）</value>
+  </data>
+  <data name="McpHeaderOptionDescription" xml:space="preserve">
+    <value>HTTP 请求头 KEY=VALUE（可重复；仅 http 模式）</value>
+  </data>
+  <data name="McpForceOptionDescription" xml:space="preserve">
+    <value>重名时直接覆盖，不询问</value>
+  </data>
+  <data name="McpClearEnvOptionDescription" xml:space="preserve">
+    <value>清空全部环境变量</value>
+  </data>
+  <data name="McpClearHeaderOptionDescription" xml:space="preserve">
+    <value>清空全部 HTTP 请求头</value>
+  </data>
+  <data name="McpServerExistsNonInteractiveFormat" xml:space="preserve">
+    <value>MCP 服务器“{0}”已存在（使用 --force 覆盖）</value>
+  </data>
+  <data name="McpUpdatedFormat" xml:space="preserve">
+    <value>已更新{1}范围的 MCP 服务器：{0}</value>
+  </data>
+  <data name="McpStdioHeaderIgnored" xml:space="preserve">
+    <value>请求头仅 http 模式生效，stdio 模式已忽略</value>
+  </data>
+  <data name="McpListDisabledTag" xml:space="preserve">
+    <value>（已禁用）</value>
+  </data>
+  <data name="McpInvalidTransport" xml:space="preserve">
+    <value>--transport 值“{0}”无效（仅支持 stdio 或 http）</value>
+  </data>
+  <data name="McpInvalidKeyValuePairFormat" xml:space="preserve">
+    <value>{0} 条目“{1}”格式无效，应为 KEY=VALUE</value>
+  </data>
 </root>
