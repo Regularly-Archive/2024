@@ -64,7 +64,8 @@ public class LocalSkillProvider : ISkillProvider
 
             if (metadata != null)
             {
-                yield return metadata;
+                // 附带真实目录路径：frontmatter name 可能与目录名不一致，不能由 name 反推
+                yield return metadata with { DirectoryPath = skillDir };
             }
         }
     }
@@ -200,14 +201,21 @@ public class LocalSkillProvider : ISkillProvider
         };
     }
 
-    private static string? FormatAllowedTools(object? allowedTools)
+    /// <summary>
+    /// 将 frontmatter 的 allowed-tools 归一化为工具名数组：
+    /// 标量按空白拆分（"Read Grep" → ["Read", "Grep"]）、YAML 列表逐项转换、null 保持 null。
+    /// </summary>
+    private static string[]? FormatAllowedTools(object? allowedTools)
     {
         return allowedTools switch
         {
             null => null,
-            string value => value,
-            IEnumerable<object> values => string.Join(" ", values),
-            _ => allowedTools.ToString()
+            string value => value.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries),
+            IEnumerable<object> values => values
+                .Select(v => v?.ToString() ?? string.Empty)
+                .Where(v => v.Length > 0)
+                .ToArray(),
+            _ => [allowedTools.ToString() ?? string.Empty]
         };
     }
 

@@ -590,16 +590,16 @@ public sealed class ChatApplication : IChatApplication
     {
         var registry = new SkillRegistry();
 
-        // 加载全局 Skills
-        if (Directory.Exists(CliConfig.GlobalSkillsDir))
-        {
-            registry.RegisterProvider(new LocalSkillProvider(CliConfig.GlobalSkillsDir));
-        }
-
-        // 加载项目级 Skills
+        // 就近原则：项目级 Skills 先注册，同名时项目生效、全局被遮蔽
         if (Directory.Exists(CliConfig.ProjectSkillsDir))
         {
             registry.RegisterProvider(new LocalSkillProvider(CliConfig.ProjectSkillsDir));
+        }
+
+        // 全局 Skills 后注册
+        if (Directory.Exists(CliConfig.GlobalSkillsDir))
+        {
+            registry.RegisterProvider(new LocalSkillProvider(CliConfig.GlobalSkillsDir));
         }
 
         return registry;
@@ -663,11 +663,11 @@ public sealed class ChatApplication : IChatApplication
         var globalConfigPath = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
             ".agents",
-            "mcp-servers.json");
+            "mcp.json");
         var projectConfigPath = Path.Combine(
             Directory.GetCurrentDirectory(),
-            ".insighta",
-            "mcp-servers.json");
+            ".agents",
+            "mcp.json");
 
         var globalExists = File.Exists(globalConfigPath);
         var projectExists = File.Exists(projectConfigPath);

@@ -16,12 +16,17 @@ public record SkillMetadata
     public required string Description { get; init; }
 
     /// <summary>
-    /// 预批准的工具列表（空格分隔），如 "Read Grep Bash(git:*)"
+    /// 预批准的工具名列表（null = 未声明），如 ["Read", "Grep", "Bash(git:*)"]
     /// </summary>
-    public string? AllowedTools { get; init; }
+    public string[]? AllowedTools { get; init; }
 
     /// <summary>
     /// 来源提供者名称
     /// </summary>
     public string? ProviderName { get; init; }
+
+    /// <summary>
+    /// 技能目录绝对路径（列表场景供展示/定位使用，加载场景可空）
+    /// </summary>
+    public string? DirectoryPath { get; init; }
 }

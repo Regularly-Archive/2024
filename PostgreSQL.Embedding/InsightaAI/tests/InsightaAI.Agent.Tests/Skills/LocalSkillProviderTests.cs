@@ -110,7 +110,7 @@ public class LocalSkillProviderTests : IDisposable
 
         // Assert
         Assert.Single(skills);
-        Assert.Equal("Read Grep Bash(git:*)", skills[0].AllowedTools);
+        Assert.Equal(["Read", "Grep", "Bash(git:*)"], skills[0].AllowedTools);
     }
 
     [Fact]
