@@ -618,10 +618,11 @@ public sealed class RunApplication
     private static SkillRegistry CreateSkillRegistry()
     {
         var registry = new SkillRegistry();
-        if (Directory.Exists(CliConfig.GlobalSkillsDir))
-            registry.RegisterProvider(new InsightaAI.Agent.Skills.Local.LocalSkillProvider(CliConfig.GlobalSkillsDir));
+        // 就近原则：项目级 Skills 先注册，同名时项目生效、全局被遮蔽
         if (Directory.Exists(CliConfig.ProjectSkillsDir))
             registry.RegisterProvider(new InsightaAI.Agent.Skills.Local.LocalSkillProvider(CliConfig.ProjectSkillsDir));
+        if (Directory.Exists(CliConfig.GlobalSkillsDir))
+            registry.RegisterProvider(new InsightaAI.Agent.Skills.Local.LocalSkillProvider(CliConfig.GlobalSkillsDir));
         return registry;
     }
 
@@ -629,8 +630,8 @@ public sealed class RunApplication
     {
         var globalPath = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
-            ".agents", "mcp-servers.json");
-        var projectPath = Path.Combine(Directory.GetCurrentDirectory(), ".insighta", "mcp-servers.json");
+            ".agents", "mcp.json");
+        var projectPath = Path.Combine(Directory.GetCurrentDirectory(), ".agents", "mcp.json");
         if (!File.Exists(globalPath) && !File.Exists(projectPath))
             return null;
 

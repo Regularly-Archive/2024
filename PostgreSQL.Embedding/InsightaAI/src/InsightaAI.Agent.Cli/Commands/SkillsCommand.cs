@@ -120,9 +120,9 @@ public class SkillsCommand
     }
 
     /// <summary>
-    /// 安装 Skill
+    /// 安装 Skill。返回进程退出码：0 成功，1 失败（保持 "exit code + stderr" 契约）。
     /// </summary>
-    private async Task InstallSkillAsync(string sourcePath, string? scope)
+    private async Task<int> InstallSkillAsync(string sourcePath, string? scope)
     {
         var targetDir = scope == "project" ? CliConfig.ProjectSkillsDir : CliConfig.GlobalSkillsDir;
 
@@ -133,14 +133,14 @@ public class SkillsCommand
                 "SkillSourceDirectoryNotFoundFormat",
                 Markup.Escape(sourcePath));
             AnsiConsole.MarkupLine($"[red]{CliStrings.ErrorPrefix}: {message}[/]");
-            return;
+            return 1;
         }
 
         var skillMdPath = Path.Combine(sourcePath, "SKILL.md");
         if (!File.Exists(skillMdPath))
         {
             AnsiConsole.MarkupLine($"[red]{CliStrings.ErrorPrefix}: {CliStrings.SkillManifestMissing}[/]");
-            return;
+            return 1;
         }
 
         // 解析 SKILL.md 获取 skill 名称
@@ -150,7 +150,7 @@ public class SkillsCommand
         if (metadata == null)
         {
             AnsiConsole.MarkupLine($"[red]{CliStrings.ErrorPrefix}: {CliStrings.SkillManifestInvalid}[/]");
-            return;
+            return 1;
         }
 
         // 确保目标目录存在
@@ -169,7 +169,7 @@ public class SkillsCommand
             if (!overwrite)
             {
                 AnsiConsole.MarkupLine($"[yellow]{CliStrings.CommonCancelled}[/]");
-                return;
+                return 1;
             }
             Directory.Delete(skillTargetDir, true);
         }
@@ -182,12 +182,13 @@ public class SkillsCommand
             Markup.Escape(metadata.Name),
             Markup.Escape(skillTargetDir));
         AnsiConsole.MarkupLine($"[green]✓[/] {installed}");
+        return 0;
     }
 
     /// <summary>
-    /// 卸载 Skill
+    /// 卸载 Skill。返回进程退出码：0 成功，1 未找到。
     /// </summary>
-    private async Task UninstallSkillAsync(string skillName, string? scope)
+    private async Task<int> UninstallSkillAsync(string skillName, string? scope)
     {
         var showGlobal = scope == null || scope == "global";
         var showProject = scope == null || scope == "project";
@@ -207,7 +208,10 @@ public class SkillsCommand
         {
             var message = CliStrings.Format("SkillNotFoundFormat", Markup.Escape(skillName));
             AnsiConsole.MarkupLine($"[yellow]{message}[/]");
+            return 1;
         }
+
+        return 0;
     }
 
     /// <summary>
@@ -317,7 +321,8 @@ public class SkillsCommand
     public static SkillJsonItem ToSkillJsonItem(SkillMetadata skill) => new(
         skill.Name,
         skill.Description,
-        skill.AllowedTools);
+        skill.AllowedTools,
+        skill.DirectoryPath ?? string.Empty);
 }
 
 /// <summary>
@@ -328,4 +333,4 @@ public sealed record SkillScopeJson(string Scope, string Path, IReadOnlyList<Ski
 /// <summary>
 /// skills list --json 的单条输出契约
 /// </summary>
-public sealed record SkillJsonItem(string Name, string Description, string? AllowedTools);
+public sealed record SkillJsonItem(string Name, string Description, string[]? AllowedTools, string Path);

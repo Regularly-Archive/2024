@@ -17,12 +17,12 @@ public class McpCommand
     private static readonly string GlobalMcpConfigPath = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
         ".agents",
-        "mcp-servers.json");
+        "mcp.json");
 
     private static readonly string ProjectMcpConfigPath = Path.Combine(
         Directory.GetCurrentDirectory(),
-        ".insighta",
-        "mcp-servers.json");
+        ".agents",
+        "mcp.json");
 
     /// <summary>
     /// 创建命令对象

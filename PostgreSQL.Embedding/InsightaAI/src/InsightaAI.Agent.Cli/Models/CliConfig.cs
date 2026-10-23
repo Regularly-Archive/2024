@@ -279,12 +279,12 @@ public class CliConfig
         "skills");
 
     /// <summary>
-    /// 项目级 Skills 目录（当前工作目录下）
+    /// 项目级 Skills 目录（当前工作目录下，兼容主流工具的 .agents/skills 路径）
     /// </summary>
     public static readonly string ProjectSkillsDir = Path.Combine(
         Directory.GetCurrentDirectory(),
-        ".insighta",
-        ".skills");
+        ".agents",
+        "skills");
 
     /// <summary>
     /// CLI display language: auto, en-US, or zh-CN.

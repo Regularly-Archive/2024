@@ -70,14 +70,16 @@ public class SettingsJsonOutputTests
         {
             Name = "weather",
             Description = "Get current weather",
-            AllowedTools = "web_search web_fetch"
+            AllowedTools = ["web_search", "web_fetch"],
+            DirectoryPath = @"D:\proj\.agents\skills\weather"
         };
 
         var item = SkillsCommand.ToSkillJsonItem(skill);
 
         Assert.Equal("weather", item.Name);
         Assert.Equal("Get current weather", item.Description);
-        Assert.Equal("web_search web_fetch", item.AllowedTools);
+        Assert.Equal(["web_search", "web_fetch"], item.AllowedTools);
+        Assert.Equal(@"D:\proj\.agents\skills\weather", item.Path);
     }
 
     [Fact]
@@ -115,10 +117,18 @@ public class SettingsJsonOutputTests
 
         var skillSections = new List<SkillScopeJson>
         {
-            new("project", @"D:\proj\.insighta\skills", [new SkillJsonItem("s", "desc", null)])
+            new("project", @"D:\proj\.agents\skills",
+            [
+                new SkillJsonItem("s", "desc", null, @"D:\proj\.agents\skills\s"),
+                new SkillJsonItem("t", "desc2", ["Read", "Bash(git:*)"], @"D:\proj\.agents\skills\t")
+            ])
         };
         var skillJson = JsonSerializer.Serialize(skillSections, options);
         Assert.Contains("\"allowedTools\": null", skillJson);
+        Assert.Contains("\"allowedTools\": [", skillJson);
+        Assert.Contains("\"Read\"", skillJson);
+        Assert.Contains("\"Bash(git:*)\"", skillJson);
         Assert.Contains("\"skills\": [", skillJson);
+        Assert.Contains("\"path\": \"D:\\\\proj\\\\.agents\\\\skills\\\\s\"", skillJson);
     }
 }
