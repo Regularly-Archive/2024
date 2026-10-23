@@ -299,7 +299,7 @@ Runtime 配置   → AgentFactory / ChatApplication 创建 Agent 和运行时服
 
 ### run 协议 IPC 增强（fa5b65c / 0106137，2026-10-04）
 
-Percho fork 桌面工作台（`docs/architecture/percho-fork-design.md`，分支 `research/deepseek-harness-ui`）阶段 0：`insighta run` 成为宿主可控的子进程协议。
+Percho fork 桌面工作台（`docs/architecture/percho-fork-design.md`，分支 `research/desktop-ui`，2026-10-23 由 `research/deepseek-harness-ui` 改名）阶段 0：`insighta run` 成为宿主可控的子进程协议。
 
 - `run --permission-mode ipc`：`IpcPermissionHook` 挂起工具调用（TCS），stdout 以 `permission.request` JSONL（与 Agent 事件同流共享写锁）发出审批请求，宿主经 stdin 回 `permission.response`（allow/allowAlways/deny）；超时（10 分钟）、stdin EOF、CancelAll 一律 fail closed 到 Deny。IPC 模式保留 stdin 故 task 必须走参数，且与 `--profile` 互斥（profile 是静态预授权）。
 - `IpcAskChannel`：IPC 模式注册带 IPC handler 的 `AskUserTool`，`ask.request`/`ask.response` 同通道往返；与权限钩子不同，无应答（超时/断连）降级为 `UnansweredNote` 提示文本让模型带着假设继续，而非 Deny。stdin reader 按「权限钩子优先、ask 通道兜底」路由，CancelAll 双通道清理。
@@ -353,6 +353,15 @@ Percho fork 桌面工作台（`docs/architecture/percho-fork-design.md`，分支
 - 交互式 API key 输入走注入的 `ISecretPrompter`（`Apps/Config/SecretPrompter.cs`，`ConsoleSecretPrompter` 默认实现），`TryResolveApiKey` 不再直接摸 `Console`；非交互回退链：`--api-key` → `--api-key-env` → 可交互时 prompter 补问 → stdin 重定向时报 `API key required` exit 1。
 - beta4 陷阱持续有效：`SetHandler(handler, symbol)` 只绑定不注册，option/argument 必须显式 `AddOption`/`AddArgument`（收口在 `ConfigCommand.Bind`）；>8 参数的 handler 走 `InvocationContext` + `GetValueForOption`（`ModelSetAsync`）。
 - 验证：CLI 逐命令回归 27/27 PASS；`Environment.SpecialFolder.UserProfile` 不吃 `USERPROFILE` 环境变量（Windows 从注册表 ProfileList 解析），进程级配置隔离只能备份/恢复 `~/.insighta/{config,models,auth}.json`，勿再用假 HOME 方案。
+
+### capture_screen 截图工具与 chat thinking 接线（2026-10-23）
+
+- `capture_screen` 内置工具（V0，`ff9beae`）：截主显示器 → 落盘 PNG（默认 temp，`output` 可指定）→ 默认视觉模型分析 → 文字描述 + footer；`analyze=false` 仅返回路径供 `read_image` 回查。视觉未配置/分析失败**降级为"截图成功+说明"**，不整次报错——截图产物与分析解耦。
+- `ScreenCaptureService`（`Vision/`）经 `IShellExecutor` 分平台，服务级 15s 超时，PNG IHDR 手解析尺寸，零图像依赖：Windows PowerShell GDI（**SetProcessDPIAware 必须先于 WinForms 程序集加载，顺序错时 150% 缩放静默丢 44% 像素**，脚本语句顺序由单测锁定）；macOS `screencapture -D 1 -x`（TCC 未授权可能 exit 0 无产物，无法程序化检测"只有壁纸"，错误附授权引导）；Linux 探测链 grim→gnome-screenshot→spectacle→scrot→maim→import（先查 DISPLAY/WAYLAND_DISPLAY 快速失败；探测到≠能跑，逐个回退，全败聚合 stderr）。
+- 权限三条线：chat 审批名单（`AgentFactory` ToolPermissionHook）加入 `capture_screen`；run IPC 全工具审批自动覆盖（`IpcPermissionHook` 仅放行 ask_user）；run 默认模式无 hook（与 bash 同待遇）；子 Agent 白名单制天然排除。
+- 拍板记录（元培）：命名 `capture_screen`；落盘 vs 内存字节选**落盘**（analyze 因此可拆）；Windows 用外部 PowerShell 编排而非 System.Drawing.Common（零新依赖）。设计文档 `docs/tools/capture-screen-design.md` 已按实现重写（V1 曾评估的"内存字节+一体分析"方案废弃，结论保留在文档调研节）。
+- chat thinking 接线（`de4cdb2`）：`ResolveChatThinking` 按 会话 model_overrides → 全局 model_defaults 解析，`run --thinking` / sessions update 落盘的档位在 chat 不再被静默无视；`config get/set primary_thinking`，空串=清除档位回模型默认（复用 `RunCommand.TryParseThinking`）。
+- 测试：Agent 412/412（+22：CaptureScreenToolTests 9 + ScreenCaptureServiceTests 13）、CLI 141/141。macOS/Linux 真机验证待做；`insighta chat` 实弹调用一次以验证装配双链（2026-09-20 装配缺口教训）。
 
 ## 当前问题与改进方向
 
