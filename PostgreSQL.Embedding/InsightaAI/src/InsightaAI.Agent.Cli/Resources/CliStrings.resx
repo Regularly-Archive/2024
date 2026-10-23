@@ -796,6 +796,7 @@
   <data name="ConfigInvalidLanguageFormat" xml:space="preserve"><value>Invalid language '{0}'. Valid: auto, en, zh</value></data>
   <data name="ConfigInvalidIntFormat" xml:space="preserve"><value>Invalid positive integer '{0}'</value></data>
   <data name="ConfigInvalidBoolFormat" xml:space="preserve"><value>Invalid boolean '{0}'. Use true or false.</value></data>
+  <data name="ConfigInvalidThinkingFormat" xml:space="preserve"><value>Invalid thinking level '{0}'. Valid: default, fast, off, balance, deep</value></data>
   <data name="ConfigProviderListDescription" xml:space="preserve"><value>List providers</value></data>
   <data name="ConfigProviderGetDescription" xml:space="preserve"><value>Show one provider</value></data>
   <data name="ConfigProviderAddDescription" xml:space="preserve"><value>Add a provider</value></data>

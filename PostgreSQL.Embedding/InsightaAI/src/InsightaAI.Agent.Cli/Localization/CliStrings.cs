@@ -171,6 +171,7 @@ public static class CliStrings
     public static string ConfigInvalidLanguageFormat => Get(nameof(ConfigInvalidLanguageFormat));
     public static string ConfigInvalidIntFormat => Get(nameof(ConfigInvalidIntFormat));
     public static string ConfigInvalidBoolFormat => Get(nameof(ConfigInvalidBoolFormat));
+    public static string ConfigInvalidThinkingFormat => Get(nameof(ConfigInvalidThinkingFormat));
     public static string ConfigProviderListDescription => Get(nameof(ConfigProviderListDescription));
     public static string ConfigProviderGetDescription => Get(nameof(ConfigProviderGetDescription));
     public static string ConfigProviderAddDescription => Get(nameof(ConfigProviderAddDescription));

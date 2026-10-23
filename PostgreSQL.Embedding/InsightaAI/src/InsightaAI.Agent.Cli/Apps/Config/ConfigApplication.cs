@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using InsightaAI.Agent.Cli.Commands;
 using InsightaAI.Agent.Cli.Localization;
 using InsightaAI.Agent.Cli.Models;
 using InsightaAI.Agent.Models;
@@ -29,7 +30,7 @@ public sealed partial class ConfigApplication
     /// <summary>config get 支持的键（config.json 偏好字段）。</summary>
     private static readonly string[] KnownKeys =
     [
-        "language", "primary_model", "secondary_model", "vision_model",
+        "language", "primary_model", "primary_thinking", "secondary_model", "vision_model",
         "custom_instructions", "max_tool_rounds", "enable_builtin_tools",
         "parallel_tool_execution", "envs", "security"
     ];
@@ -128,6 +129,18 @@ public sealed partial class ConfigApplication
                 break;
             }
 
+            case "primary_thinking":
+            {
+                if (!RunCommand.TryParseThinking(value, out var thinking))
+                {
+                    return Task.FromResult(Fail(CliStrings.ConfigInvalidThinkingFormat, value));
+                }
+
+                // "" 与显式 default 同语义：清除槽位思考档位，回落模型默认（与 run --thinking 一致）
+                config.ModelDefaults.Primary.Thinking = thinking;
+                break;
+            }
+
             case "secondary_model":
             case "vision_model":
             {
@@ -212,6 +225,7 @@ public sealed partial class ConfigApplication
         {
             case "language": value = config.Language; return true;
             case "primary_model": value = config.PrimaryModel; return true;
+            case "primary_thinking": value = config.ModelDefaults.Primary.Thinking is { } t ? t.ToString().ToLowerInvariant() : ""; return true;
             case "secondary_model": value = config.SecondaryModel; return true;
             case "vision_model": value = config.VisionModel; return true;
             case "custom_instructions": value = config.CustomInstructions; return true;

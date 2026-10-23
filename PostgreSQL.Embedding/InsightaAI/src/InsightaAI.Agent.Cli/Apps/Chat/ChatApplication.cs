@@ -21,6 +21,7 @@ using InsightaAI.Agent.Tools;
 using InsightaAI.Agent.Tools.BuiltIn;
 using InsightaAI.Agents.Subagents.Invocation;
 using InsightaAI.LLM.Abstractions;
+using InsightaAI.LLM.Models;
 using OpenTelemetry;
 using OpenTelemetry.Metrics;
 using OpenTelemetry.Resources;
@@ -131,6 +132,9 @@ public sealed class ChatApplication : IChatApplication
         config.EnsureModelUsable(auth, primaryRef, primarySource);
         var (providerName, _) = CliConfig.ParseModelReference(primaryRef);
         var model = config.GetModel(primaryRef);
+        // thinking 解析链与 run 对齐（chat 无显式传参层）：会话 override → 全局 model_defaults。
+        // 否则 run --thinking / sessions update 落盘的档位在 chat 中被静默无视。
+        var primaryThinking = ResolveChatThinking(session, config);
 
         // 创建 LLM 客户端
         ILlmClient llmClient;
@@ -159,7 +163,8 @@ public sealed class ChatApplication : IChatApplication
             SummaryService = summaryService,
             McpRegistry = mcpRegistry,
             SessionId = session.SessionId,
-            UserId = userId
+            UserId = userId,
+            ThinkingPreference = primaryThinking
         };
         RegisterDelegationTool(toolRegistry, agentOptions);
         var agent = await _agentFactory.CreateAsync(agentOptions);
@@ -182,6 +187,13 @@ public sealed class ChatApplication : IChatApplication
     {
         return ExecuteAsync(sessionId, continueLast, workDir);
     }
+
+    /// <summary>
+    /// thinking 解析链与 run 对齐（chat 无显式传参层）：会话 model_overrides → 全局 model_defaults。
+    /// 否则 run --thinking / sessions update 落盘的档位在 chat 中被静默无视。
+    /// </summary>
+    private static ReasoningPreference? ResolveChatThinking(ChatSession session, CliConfig config) =>
+        session.ModelOverrides?.Primary.Thinking ?? config.ModelDefaults.Primary.Thinking;
 
     /// <summary>
     /// 会话级遥测初始化。仅 chat 会话调用；OTLP exporter 设短超时，
