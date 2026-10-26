@@ -1,6 +1,6 @@
 ﻿# Skills 数据契约与 `.agents` 路径迁移（CLI 侧）
 
-- 状态：**S1 规划定稿**（2026-10-23 与元培逐项拍板），未实施
+- 状态：**S1 已实施**（2026-10-26 核对代码落地：`.agents` 路径迁移、条目级 `path`、exit code 修复、就近原则注册顺序均在）；**enabled（S2）方案 2026-10-26 定型**（per-scope skill-state.json，见 §6.1 修订版），待实施
 - 消费侧文档：Agent.Desktop 仓库 `docs/insighta-skills-settings.md`（协议、IPC、UI 交互逻辑）
 - 实弹依据：2026-10-23 `skills list / install / uninstall` 全流程实测（本机 Windows）
 
@@ -105,12 +105,14 @@ SkillRegistry（ConcurrentDictionary<string, ISkill>，键 = name）
 
 - exit code：0 = 成功；非 0 = 失败
 - stderr：人类可读错误原文（中/英文），desktop 原样透传展示
-- 本阶段 desktop 不消费 `install` / `uninstall`（D2），其重名交互缺陷的修复随 enabled 阶段一并考虑（届时桌面侧预检 + 确认框 + `--force` 方案已在 desktop 侧文档备查）
+- 本阶段 desktop 不消费 `install` / `uninstall`（D2），其重名交互缺陷的修复**2026-10-26 拍板不随 enabled 阶段实施**（桌面不消费 install，扩面无必要；届时桌面侧预检 + 确认框 + `--force` 方案已在 desktop 侧文档备查）
 
-### 4.3 未来契约预告（不在本阶段实施）
+### 4.3 S2 契约（enabled，2026-10-26 定型，待实施）
 
-- `skills enable/disable <name>`（无 scope 参数）+ `list --json` 聚合输出 `enabled` 字段（join §6.1 状态文件）
-- 届时需先拍板 §6.2 同名优先级
+- `skills enable/disable <name> --scope <global|project>`（缺省 global，对齐 `mcp add` 先例；桌面侧一律显式传 scope）
+  - **修正原预告**：原"无 scope 参数"作废——状态文件 per-scope（§6.1 修订版），同名双 scope 时必须明确操作对象
+- `list --json` 条目补 `enabled: boolean`（join 同 scope 状态文件；**禁用条目照常输出**，否则无法重新启用）
+- §6.2 同名优先级已拍板落地（就近原则），不再是前置项
 
 ## 5. 实施清单（CLI 侧）
 
@@ -124,24 +126,27 @@ SkillRegistry（ConcurrentDictionary<string, ISkill>，键 = name）
 
 估时：CLI 侧合计 1.5~2 人日。
 
-## 6. 存档（延后启用，防止设计丢失）
+## 6. enabled 设计（S2，2026-10-26 定型；原"用户级唯一文件"方案作废）
 
-### 6.1 enabled 状态文件 schema（延后至下一阶段）
+### 6.1 enabled 状态文件 schema（per-scope 双文件）
 
 ```jsonc
-// ~/.agents/skill-state.json —— 用户级唯一文件，不按 scope 维护
+// 全局 ~/.agents/skill-state.json + 项目 <cwd>/.agents/skill-state.json —— per-scope 各一份，与同 scope 的 mcp.json 平级
 {
   "version": 1,
   "disabledSkills": ["web-design-guidelines"]   // 缺席 = 启用（默认 true 语义以缺席成立）
 }
 ```
 
-- key 用 **frontmatter `name`**（内核 `SkillRegistry` 全链路 name 唯一键、同名先到先得；skills.sh / vercel lockfile 同以 name 为标识）
-- 不用绝对路径（跨机器失效、含 PII）；不用 scope+name 复合键（同名分别禁用无真实场景，且内核同名仅一个生效实例）
-- `skills enable/disable <name>`：enable = 移除、disable = 追加（幂等），均不触碰 SKILL.md
-- 健壮性：文件损坏视为空列表（全启用）+ 日志警告，不 block 启动
-- 演进口：`version` 字段；未来 per-project 需求升 v2 加 `projects` 维度
-- desktop UI 约束（届时）：平铺列表（禁按 scope 分组），防同名双条目出现"两个 toggle 控制同一状态"的联动 bug
+- **位置定 `.agents/` 根，不放 `skills/` 目录内**（2026-10-26 与元培确认）：`skills/` 是开放约定的"一目录一技能"布局，散文件可能被生态工具当坏技能告警；且 `skills/` 内容由生态工具写入（`npx skills add` 等）、state 文件由 Insighta 独占读写，职责分离
+- **per-scope 双文件替代原 name 级单文件**（2026-10-26 与元培评估拍板）：desktop 双条目各自持有开关（免去重强约束）、`LocalSkillProvider` 读同目录 state 文件即过滤、与 MCP per-scope enabled 形态对称
+- key 用 **frontmatter `name`**（内核 `SkillRegistry` 全链路 name 唯一键、同名先到先得；skills.sh / vercel lockfile 同以 name 为标识）；不用绝对路径（跨机器失效、含 PII）
+- `skills enable/disable <name> --scope`（§4.3）：enable = 移除、disable = 追加（幂等），均不触碰 SKILL.md
+- **同名双 scope 已知行为**（2026-10-26 拍板：不做联动/去重特殊处理）：两副本各有开关，禁用单副本 = 回落另一 scope 副本（就近原则项目优先），技能可能仍生效；真遇到使用困惑再迭代
+- 内核过滤收口：`LocalSkillProvider` 读同目录 state 文件剔除 disabled（对齐 `JsonMcpServerProvider` 剔除先例），不进 `available-skills` 提示词、`LoadSkillAsync` 拒绝；与 `skills list --json` 解耦——list 输出含 disabled 条目 + `enabled` 字段
+- 健壮性：文件损坏视为空列表（全启用）+ 日志警告，不 block 启动；写走 temp + `File.Move` 原子替换（对齐 mcp 契约 §4.3）
+- 演进口：`version` 字段保留，未来需求升 v2
+- **gitignore 指引**：项目级 `<cwd>/.agents/skill-state.json` 属个人/机器偏好，建议加入 .gitignore，防团队成员禁用状态互相污染（含个人配置的 mcp.json 同理）
 
 ### 6.2 同名优先级（已拍板，随本次迁移落地）
 
