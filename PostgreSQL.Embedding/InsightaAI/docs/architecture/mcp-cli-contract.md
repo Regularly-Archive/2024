@@ -1,6 +1,6 @@
 ﻿# MCP 配置管理契约（CLI 侧，S2/M1）
 
-- 状态：**M1 规划定稿**（2026-10-23 与元培对齐方向），未实施
+- 状态：M1 已交付（2026-10-23，见 §6）；**M1.5 增补规划定稿**（2026-10-26 与元培对齐，见 §7），未实施
 - 消费侧：Agent.Desktop 仓库 `packages/desktop/src/renderer/src/components/settings/McpPanel.tsx`（现为占位，M2/M3 实现内容）
 - 依据：2026-10-23 现状盘点（`mcp list/add/remove` 实弹 + 源码走读）；缺口清单继承 skills 契约文档 §6.3
 
@@ -57,6 +57,7 @@ MCP 配置已重定向 `.agents` 约定（`23c6567`）：
 3. 所有 CLI 写命令必须非交互可用（desktop spawn 前提）。
 4. 启用/禁用不单独设 enable/disable 命令，统一走 `mcp update --enabled`。
 5. 配置文件仍是唯一事实源；desktop 不直接读写 mcp.json，全部经 CLI。
+6. M3 前置收缩（2026-10-26）：`remove` 未命中退出码必修；`add`/`update --json` 回显否决（exit code + re-list 复查替代）；env/header 整体替换语义保持，掩码回写由表单重录交互兜底，逐键合并后置（详见 §7）。
 
 ## 4. M1 设计（CLI 侧）
 
@@ -145,7 +146,8 @@ mcp update <name> [--scope global|project]
 
 - `enabled`：`true`/`false`（null 归一输出 true）；M2 起 desktop 读此字段渲染开关。
 - `headers`/`env` **CLI 侧保持明文**（本机文件本可见）；desktop 侧掩码投影在消费侧实现（M2/M3 文档约定），不在本契约范围。
-- 写命令信号约定沿用 skills 契约 §4.2：成功退出 0，失败非 0 + stderr 消息；`add`/`update` 支持 `--json` 输出写后状态（M3 表单回显用，可与 skills D5 一并定稿）。
+- 写命令信号约定沿用 skills 契约 §4.2：成功退出 0，失败非 0 + stderr 消息。
+- ~~`add`/`update` 支持 `--json` 输出写后状态~~ **定稿为不做**（2026-10-26，见 §7.2）：写后确认 = exit code + `list --json` 复查。
 
 ## 6. 实施清单（CLI 侧，M1）✅ 2026-10-23 完成
 
@@ -162,4 +164,40 @@ mcp update <name> [--scope global|project]
 - **退出码**：所有错误分支经 `WriteError` 输出并置 `Environment.ExitCode = 1`；System.CommandLine 只认 `ctx.ExitCode`，add/update handler 末尾做传播（`if (Environment.ExitCode != 0) ctx.ExitCode = Environment.ExitCode`）。脚本/桌面侧可以退出码判断成败
 - **重名交互三态**：`--force` 直接覆盖；管道/脚本环境（`Console.IsInputRedirected`）报错非零退出；交互终端保留 Confirm 询问
 - **`--enabled` 类型**：`Option<bool?>`，未传 = null = 保持原值；JSON 投影层归一 null→true，消费方无需处理三态
+
+## 7. M1.5 增补（2026-10-26 决策，M3 表单前置）
+
+M3（desktop 全 CRUD 表单）启动前的 CLI 前置清单。原预留项盘点后收缩为：一必修、一否决、一后置。
+
+### 7.1 必修：`remove` 未命中退出码
+
+现状（`McpCommand.RemoveAsync`）：未命中目标只打黄色提示、不设退出码，且 remove 的 SetHandler 没有 add/update 那样的 `if (Environment.ExitCode != 0) ctx.ExitCode = ...` 传播——**未命中 exit 0**，桌面 spawn 无法判断成败，违反 §4 写命令信号约定（skills D5 同款契约）。
+
+修法：未命中走 `WriteError` + `Environment.ExitCode = 1`；handler 补退出码传播。命中删除成功维持 exit 0。
+
+### 7.2 否决：`add`/`update --json` 写后回显
+
+原预留（§5 末条）定稿为不做：
+
+- 先例：provider 批量设计已裁决"桌面确认成功靠 exit code + 随后 `provider list --json` 复查"；kernel-swap-design 亦裁定变更类子命令以 exit code + stderr 为信号、无需 JSON。
+- 写后 re-list 一次 spawn 成本可忽略，且少一条明文秘密经回显回流桌面的通道。
+- `mcp list --json` 已含全字段（enabled 归一后），表单回显数据源完备。
+
+### 7.3 后置：env/header 逐键合并（`--remove-env`/`--remove-header`）
+
+**决策：v1 保持 `update --env`/`--header` 整体替换语义不变。**
+
+背景（掩码回写约束）：desktop 读路径是掩码投影（env/headers 值恒 `••••••`，明文不过 IPC），写路径整体替换——map 多键且用户只改其一或增删键时，桌面发不出"部分修改"的表达（重发明文拿不到、不发丢键）。评估后不作为 v1 缺口：
+
+- 场景低频：MCP server 的 env/header 键数通常 0-2（amap 一个 key、luckin 一个 Authorization），全量重录成本可忽略；
+- 有现成交互范式：desktop 表单"未触碰不传、触碰即全量重录"（同构 provider apiKey 留空=不改）；整体替换语义下未传即保持原值，这部分自洽；
+- desktop 侧决策记录见 Agent.Desktop 仓 `docs/insighta-mcp-settings.md` §5。
+
+后手（触发条件 = 重录交互实测痛）：`update --env KEY=VAL` 改逐键 upsert + 新增 `--remove-env KEY`（可重复，header 对称），未提及的键不动。届时注意 add（从零构建）与 update（合并）语义差异需在 help/文档写清。
+
+### 7.4 桌面侧纪律（非 CLI 改动，随 M3 落地）
+
+- `remove` 永远显式传 `--scope`（CLI 无 scope 时双 scope 循环删除是有意设计，桌面不用）；
+- 写路径明文直传走 provider D1 模式（renderer 表单 → IPC → backend → spawn CLI）；读路径掩码红线不变；
+- 删除确认弹窗由 desktop 负责，CLI 保持非交互。
 
