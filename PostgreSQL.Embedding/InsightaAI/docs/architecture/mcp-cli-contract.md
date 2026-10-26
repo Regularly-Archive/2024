@@ -1,7 +1,7 @@
-﻿# MCP 配置管理契约（CLI 侧，S2/M1）
+﻿# MCP 配置管理契约（CLI 侧，S2/M1-M4）
 
-- 状态：M1 已交付（2026-10-23，见 §6）；M1.5 复核闭环（2026-10-26，§7 无剩余实施项）；**`mcp test` 已实现**（2026-10-26，见 §8）
-- 消费侧：Agent.Desktop 仓库 `packages/desktop/src/renderer/src/components/settings/McpPanel.tsx`（现为占位，M2/M3 实现内容）
+- 状态：M1 已交付（2026-10-23，见 §6）；M1.5 复核闭环（2026-10-26，§7 无剩余实施项）；**`mcp test` 已实现**（2026-10-26，见 §8）；消费侧 M2-M4 已全量交付并验收（2026-10-26，desktop `02f28bf`、`0724db6`）
+- 消费侧：Agent.Desktop 仓库 `packages/desktop/src/renderer/src/components/settings/McpPanel.tsx` + `McpServerForm.tsx`（M2 列表/启停/测试、M3 掩码表单/移除、M4 增删改全链路，均已实施）
 - 依据：2026-10-23 现状盘点（`mcp list/add/remove` 实弹 + 源码走读）；缺口清单继承 skills 契约文档 §6.3
 
 ## 1. 背景
@@ -168,7 +168,7 @@ mcp update <name> [--scope global|project]
 
 ## 7. M1.5 增补（2026-10-26 决策，M3 表单前置）
 
-M3（desktop 全 CRUD 表单）启动前的 CLI 前置清单。原预留项盘点后收缩为：一必修、一否决、一后置。
+M3（desktop 全 CRUD 表单）启动前的 CLI 前置清单。原预留项盘点后收缩为：一必修、一否决、一后置。M3/M4 已于同日落地（desktop `02f28bf`），本清单全部闭环。
 
 ### 7.1 必修：`remove` 未命中退出码 ✅ 已随 M1 落实（c1eff56）
 
@@ -196,7 +196,7 @@ M3（desktop 全 CRUD 表单）启动前的 CLI 前置清单。原预留项盘�
 
 后手（触发条件 = 重录交互实测痛）：`update --env KEY=VAL` 改逐键 upsert + 新增 `--remove-env KEY`（可重复，header 对称），未提及的键不动。届时注意 add（从零构建）与 update（合并）语义差异需在 help/文档写清。
 
-### 7.4 桌面侧纪律（非 CLI 改动，随 M3 落地）
+### 7.4 桌面侧纪律（非 CLI 改动）✅ 已随 M3/M4 落地（`02f28bf`）
 
 - `remove` 永远显式传 `--scope`（CLI 无 scope 时双 scope 循环删除是有意设计，桌面不用）；
 - 写路径明文直传走 provider D1 模式（renderer 表单 → IPC → backend → spawn CLI）；读路径掩码红线不变；
@@ -219,7 +219,7 @@ insighta mcp test <name> [--scope global|project] [--timeout <seconds>] [--json]
 - **超时**：`--timeout` 秒数，缺省 15（stdio server 冷启动如 npx 拉包较慢）；超时/连接失败/协议异常均 WriteError + 非零退出，错误原文回传。
 - **成功语义**：exit 0；验证深度 = initialize 握手（不做 tools/list）；人类可读输出 ✓ + 能力域一行，`--json` 输出 `{name, scope, transport, capabilities:[域], state:"connected", elapsedMs}`。
 - **失败形态**：沿用退出码约定（非零 + stderr），不在 JSON 里表达失败——desktop 靠 exit code 判断（对齐 §7.2）。
-- **消费方**：desktop McpPanel 行级"测试连接"按钮（随 M3 或后置），与 provider 侧 `config model test` 同构。
+- **消费方**：desktop McpPanel 行级"测试连接"按钮（已随 M2 落地），与 provider 侧 `config model test` 同构。
 
 ### 8.3 实现落定（2026-10-26）
 
