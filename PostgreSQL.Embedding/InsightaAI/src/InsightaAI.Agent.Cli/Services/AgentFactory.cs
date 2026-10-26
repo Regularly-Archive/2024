@@ -124,7 +124,7 @@ public sealed class AgentFactory : IAgentFactory
             .WithContextManager(contextManager)
             .WithMemoryManager(memoryManager)
             .WithMessageStore(_messageStorage)
-            .WithLoggerFactory(_loggerFactory)
+            .WithLoggerFactory(_loggerFactory!) // 构造函数 ThrowIfNull 保证非空
             .ConfigureServices(services =>
             {
                 services.AddSingleton<IEnvironmentVariableReader>(environment);
