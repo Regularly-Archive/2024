@@ -1,10 +1,12 @@
 ﻿using System.CommandLine;
+using System.Diagnostics;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using InsightaAI.Agent.Cli.Localization;
 using InsightaAI.Agent.Cli.Models;
 using InsightaAI.Agent.Mcp;
 using InsightaAI.Agent.Mcp.Local;
+using ModelContextProtocol.Client;
 using Spectre.Console;
 
 namespace InsightaAI.Agent.Cli.Commands;
@@ -69,7 +71,7 @@ public class McpCommand
             var parse = ctx.ParseResult;
             await AddAsync(
                 parse.GetValueForArgument(nameArgument),
-                parse.GetValueForOption(transportOption),
+                parse.GetValueForOption(transportOption)!,
                 parse.GetValueForOption(commandOption),
                 parse.GetValueForOption(argsOption),
                 parse.GetValueForOption(urlOption),
@@ -87,7 +89,14 @@ public class McpCommand
         var removeScopeOption = new Option<string?>("--scope", CliStrings.ScopeOptionDescription);
         removeCommand.AddArgument(removeNameArgument);
         removeCommand.AddOption(removeScopeOption);
-        removeCommand.SetHandler((name, scope) => RemoveAsync(name, scope), removeNameArgument, removeScopeOption);
+        removeCommand.SetHandler(async ctx =>
+        {
+            var parse = ctx.ParseResult;
+            await RemoveAsync(
+                parse.GetValueForArgument(removeNameArgument),
+                parse.GetValueForOption(removeScopeOption));
+            if (Environment.ExitCode != 0) ctx.ExitCode = Environment.ExitCode;
+        });
 
         // update 子命令（部分更新：仅覆盖显式传入的字段）
         var updateCommand = new Command("update", CliStrings.McpUpdateDescription);
@@ -137,10 +146,32 @@ public class McpCommand
             if (Environment.ExitCode != 0) ctx.ExitCode = Environment.ExitCode;
         });
 
+        // test 子命令（连通性 + 工具清单验证，契约 §8）
+        var testCommand = new Command("test", CliStrings.McpTestDescription);
+        var testNameArgument = new Argument<string>("name", CliStrings.McpNameArgumentDescription);
+        var testScopeOption = new Option<string?>("--scope", CliStrings.ScopeOptionDescription);
+        var testTimeoutOption = new Option<int>("--timeout", () => 15, CliStrings.McpTestTimeoutOptionDescription);
+        var testJsonOption = new Option<bool>("--json", CliStrings.CommonJsonOptionDescription);
+        testCommand.AddArgument(testNameArgument);
+        testCommand.AddOption(testScopeOption);
+        testCommand.AddOption(testTimeoutOption);
+        testCommand.AddOption(testJsonOption);
+        testCommand.SetHandler(async ctx =>
+        {
+            var parse = ctx.ParseResult;
+            await TestAsync(
+                parse.GetValueForArgument(testNameArgument),
+                parse.GetValueForOption(testScopeOption),
+                parse.GetValueForOption(testTimeoutOption),
+                parse.GetValueForOption(testJsonOption));
+            if (Environment.ExitCode != 0) ctx.ExitCode = Environment.ExitCode;
+        });
+
         command.AddCommand(listCommand);
         command.AddCommand(addCommand);
         command.AddCommand(updateCommand);
         command.AddCommand(removeCommand);
+        command.AddCommand(testCommand);
 
         return command;
     }
@@ -473,9 +504,100 @@ public class McpCommand
 
         if (!removed)
         {
-            var message = CliStrings.Format("McpNotFoundFormat", Markup.Escape(name));
-            AnsiConsole.MarkupLine($"[yellow]{message}[/]");
+            WriteError(CliStrings.Format("McpNotFoundFormat", Markup.Escape(name)));
         }
+    }
+
+    /// <summary>
+    /// 测试 MCP 服务器连通性（initialize 握手 + 能力域，契约 §8；轻量验证，不做 tools/list）
+    /// </summary>
+    private async Task TestAsync(string name, string? scope, int timeoutSeconds, bool json)
+    {
+        if (timeoutSeconds <= 0)
+        {
+            WriteError(CliStrings.McpTestTimeoutInvalid);
+            return;
+        }
+
+        // scope 检索：显式单 scope；缺省双 scope 时 project 命中优先（与内核"就近生效"一致）
+        var providers = GetProviders(scope);
+        if (scope == null)
+        {
+            providers = providers
+                .OrderByDescending(p => p.Scope.Equals("project", StringComparison.OrdinalIgnoreCase))
+                .ToList();
+        }
+
+        McpServerConfig? config = null;
+        var foundScope = "";
+        foreach (var (scopeName, provider) in providers)
+        {
+            var server = await provider.GetServerAsync(name);
+            if (server == null) continue;
+            config = server;
+            foundScope = scopeName;
+            break;
+        }
+
+        if (config == null)
+        {
+            WriteError(CliStrings.Format("McpNotFoundFormat", Markup.Escape(name)));
+            return;
+        }
+
+        var stopwatch = Stopwatch.StartNew();
+        try
+        {
+            await using var pool = new SimpleMcpConnectionPool();
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(timeoutSeconds));
+            var connection = await pool.GetConnectionAsync(config, cts.Token);
+            stopwatch.Stop();
+
+            var capabilities = ReadCapabilityDomains(connection);
+
+            if (json)
+            {
+                var payload = new McpTestResultJson(
+                    config.Name,
+                    foundScope.ToLowerInvariant(),
+                    config.Transport,
+                    capabilities,
+                    "connected",
+                    (int)stopwatch.ElapsedMilliseconds);
+                Console.Out.WriteLine(JsonSerializer.Serialize(payload, new JsonSerializerOptions
+                {
+                    PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+                    WriteIndented = true,
+                    Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+                }));
+                return;
+            }
+
+            AnsiConsole.MarkupLine($"[green]✓[/] {CliStrings.Format("McpTestOkFormat", Markup.Escape(name), GetScopeDisplayName(foundScope))}");
+            AnsiConsole.MarkupLine(CliStrings.Format("McpTestCapabilitiesFormat", capabilities.Count == 0 ? "-" : string.Join(", ", capabilities)));
+        }
+        catch (OperationCanceledException)
+        {
+            WriteError(CliStrings.Format("McpTestTimeoutFormat", Markup.Escape(name), timeoutSeconds));
+        }
+        catch (Exception ex)
+        {
+            WriteError(CliStrings.Format("McpTestFailedFormat", Markup.Escape(name), Markup.Escape(ex.Message)));
+        }
+    }
+
+    /// <summary>从握手结果读取服务器能力域（tools/resources/prompts/logging/completions）</summary>
+    private static IReadOnlyList<string> ReadCapabilityDomains(McpClient connection)
+    {
+        var domains = new List<string>();
+        var caps = connection.ServerCapabilities;
+        if (caps == null) return domains;
+        if (caps.Tools != null) domains.Add("tools");
+        if (caps.Resources != null) domains.Add("resources");
+        if (caps.Prompts != null) domains.Add("prompts");
+        if (caps.Logging != null) domains.Add("logging");
+        if (caps.Completions != null) domains.Add("completions");
+        return domains;
     }
 
     private static string GetScopeDisplayName(string scope)
@@ -552,3 +674,14 @@ public sealed record McpServerJsonItem(
     string? Endpoint,
     IReadOnlyDictionary<string, string>? Headers,
     bool Enabled = true);
+
+/// <summary>
+/// mcp test --json 的输出契约（initialize 握手成功态；失败走退出码 + stderr，契约 §8.2）
+/// </summary>
+public sealed record McpTestResultJson(
+    string Name,
+    string Scope,
+    string Transport,
+    IReadOnlyList<string> Capabilities,
+    string State,
+    int ElapsedMs);

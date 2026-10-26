@@ -896,4 +896,25 @@
   <data name="McpInvalidKeyValuePairFormat" xml:space="preserve">
     <value>{0} 条目“{1}”格式无效，应为 KEY=VALUE</value>
   </data>
+  <data name="McpTestDescription" xml:space="preserve">
+    <value>测试 MCP 服务器连通性（initialize 握手）并报告其能力域</value>
+  </data>
+  <data name="McpTestTimeoutOptionDescription" xml:space="preserve">
+    <value>超时秒数（默认 15）</value>
+  </data>
+  <data name="McpTestOkFormat" xml:space="preserve">
+    <value>MCP 服务器“{0}”连接成功（{1}）</value>
+  </data>
+  <data name="McpTestCapabilitiesFormat" xml:space="preserve">
+    <value>能力：{0}</value>
+  </data>
+  <data name="McpTestTimeoutFormat" xml:space="preserve">
+    <value>连接超时（{1} 秒）：{0}</value>
+  </data>
+  <data name="McpTestFailedFormat" xml:space="preserve">
+    <value>连接失败：{0} — {1}</value>
+  </data>
+  <data name="McpTestTimeoutInvalid" xml:space="preserve">
+    <value>--timeout 必须为正整数</value>
+  </data>
 </root>

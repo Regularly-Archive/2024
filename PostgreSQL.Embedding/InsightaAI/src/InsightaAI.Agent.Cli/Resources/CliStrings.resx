@@ -896,4 +896,25 @@
   <data name="McpInvalidKeyValuePairFormat" xml:space="preserve">
     <value>Invalid {0} entry '{1}': expected KEY=VALUE</value>
   </data>
+  <data name="McpTestDescription" xml:space="preserve">
+    <value>Test MCP server connectivity (initialize handshake) and report its capability domains</value>
+  </data>
+  <data name="McpTestTimeoutOptionDescription" xml:space="preserve">
+    <value>Timeout in seconds (default 15)</value>
+  </data>
+  <data name="McpTestOkFormat" xml:space="preserve">
+    <value>MCP server '{0}' connected ({1})</value>
+  </data>
+  <data name="McpTestCapabilitiesFormat" xml:space="preserve">
+    <value>Capabilities: {0}</value>
+  </data>
+  <data name="McpTestTimeoutFormat" xml:space="preserve">
+    <value>Connection timed out after {1}s: {0}</value>
+  </data>
+  <data name="McpTestFailedFormat" xml:space="preserve">
+    <value>Connection failed: {0} — {1}</value>
+  </data>
+  <data name="McpTestTimeoutInvalid" xml:space="preserve">
+    <value>--timeout must be a positive integer</value>
+  </data>
 </root>

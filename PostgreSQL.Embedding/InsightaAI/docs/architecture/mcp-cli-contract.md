@@ -1,6 +1,6 @@
 ﻿# MCP 配置管理契约（CLI 侧，S2/M1）
 
-- 状态：M1 已交付（2026-10-23，见 §6）；**M1.5 增补规划定稿**（2026-10-26 与元培对齐，见 §7），未实施
+- 状态：M1 已交付（2026-10-23，见 §6）；M1.5 复核闭环（2026-10-26，§7 无剩余实施项）；**`mcp test` 已实现**（2026-10-26，见 §8）
 - 消费侧：Agent.Desktop 仓库 `packages/desktop/src/renderer/src/components/settings/McpPanel.tsx`（现为占位，M2/M3 实现内容）
 - 依据：2026-10-23 现状盘点（`mcp list/add/remove` 实弹 + 源码走读）；缺口清单继承 skills 契约文档 §6.3
 
@@ -58,6 +58,7 @@ MCP 配置已重定向 `.agents` 约定（`23c6567`）：
 4. 启用/禁用不单独设 enable/disable 命令，统一走 `mcp update --enabled`。
 5. 配置文件仍是唯一事实源；desktop 不直接读写 mcp.json，全部经 CLI。
 6. M3 前置收缩（2026-10-26）：`remove` 未命中退出码必修；`add`/`update --json` 回显否决（exit code + re-list 复查替代）；env/header 整体替换语义保持，掩码回写由表单重录交互兜底，逐键合并后置（详见 §7）。
+7. 新增 `mcp test` 连通性验证（2026-10-26）：initialize 握手验证 + 能力域报告，复用连接池设施，详见 §8。
 
 ## 4. M1 设计（CLI 侧）
 
@@ -169,11 +170,11 @@ mcp update <name> [--scope global|project]
 
 M3（desktop 全 CRUD 表单）启动前的 CLI 前置清单。原预留项盘点后收缩为：一必修、一否决、一后置。
 
-### 7.1 必修：`remove` 未命中退出码
+### 7.1 必修：`remove` 未命中退出码 ✅ 已随 M1 落实（c1eff56）
 
-现状（`McpCommand.RemoveAsync`）：未命中目标只打黄色提示、不设退出码，且 remove 的 SetHandler 没有 add/update 那样的 `if (Environment.ExitCode != 0) ctx.ExitCode = ...` 传播——**未命中 exit 0**，桌面 spawn 无法判断成败，违反 §4 写命令信号约定（skills D5 同款契约）。
+盘点时记录的"未命中只打黄色提示、handler 无退出码传播"为过期状态——2026-10-26 复核发现 `c1eff56`（M1 实现提交）已包含修复：未命中走 `WriteError`（内置 `Environment.ExitCode = 1`），SetHandler 带退出码传播（`if (Environment.ExitCode != 0) ctx.ExitCode = ...`）。
 
-修法：未命中走 `WriteError` + `Environment.ExitCode = 1`；handler 补退出码传播。命中删除成功维持 exit 0。
+实弹复核（2026-10-26，temp cwd + project scope）：未命中 `Error: MCP server not found` + exit 1；命中 `✓ removed` + exit 0 + mcp.json servers 清空；`dotnet build` 0 警告 0 错误。本节保留为决策记录。
 
 ### 7.2 否决：`add`/`update --json` 写后回显
 
@@ -200,4 +201,30 @@ M3（desktop 全 CRUD 表单）启动前的 CLI 前置清单。原预留项盘�
 - `remove` 永远显式传 `--scope`（CLI 无 scope 时双 scope 循环删除是有意设计，桌面不用）；
 - 写路径明文直传走 provider D1 模式（renderer 表单 → IPC → backend → spawn CLI）；读路径掩码红线不变；
 - 删除确认弹窗由 desktop 负责，CLI 保持非交互。
+
+## 8. `mcp test` 连通性验证（2026-10-26 实现，同日轻量化）
+
+需求（元培提出）：验证 MCP server 配置是否正确——只需要"可用"信号，不列工具清单。初版实现 tools/list 全量输出后按反馈收敛为握手级验证。
+
+### 8.1 命令形态
+
+```
+insighta mcp test <name> [--scope global|project] [--timeout <seconds>] [--json]
+```
+
+### 8.2 设计要点
+
+- **复用现有设施**：`IMcpConnectionPool.GetConnectionAsync(config, ct)`（src/InsightaAI.Agent/Mcp/，底层 ModelContextProtocol SDK）——连接/握手全在池内，CLI 侧零协议代码；命令结束 dispose 池即断开连接。
+- **scope 缺省语义**：双 scope 检索，project 命中优先（与内核"就近生效"一致）；`--scope` 显式限定单 scope；两 scope 均未命中 = WriteError 非零退出。
+- **超时**：`--timeout` 秒数，缺省 15（stdio server 冷启动如 npx 拉包较慢）；超时/连接失败/协议异常均 WriteError + 非零退出，错误原文回传。
+- **成功语义**：exit 0；验证深度 = initialize 握手（不做 tools/list）；人类可读输出 ✓ + 能力域一行，`--json` 输出 `{name, scope, transport, capabilities:[域], state:"connected", elapsedMs}`。
+- **失败形态**：沿用退出码约定（非零 + stderr），不在 JSON 里表达失败——desktop 靠 exit code 判断（对齐 §7.2）。
+- **消费方**：desktop McpPanel 行级"测试连接"按钮（随 M3 或后置），与 provider 侧 `config model test` 同构。
+
+### 8.3 实现落定（2026-10-26）
+
+- **验证深度**：initialize 握手成功即返回（GetConnectionAsync），能力域从 McpClient.ServerCapabilities 读取（tools/resources/prompts/logging/completions）；不做 tools/list
+- **输出形态**（轻量化定稿）：`--json` = `{name, scope, transport, capabilities, state:"connected", elapsedMs}`；人类可读 = ✓ 连接成功（scope）+ 能力域一行
+- **进程清理**：`await using` dispose 连接池，SDK 关停 stdio 进程；超时实弹（npx 冷启动）未见进程残留
+- **实弹覆盖（2026-10-26，轻量版复验）**：http 成功（amap，capabilities ["tools","logging"]，elapsedMs 423）、stdio 成功（antv，capabilities ["tools"]）、连接失败（错误原文含 stderr tail，exit 1）、超时（npx 冷启动，exit 1）、未命中（exit 1）、`--timeout 0` 校验（exit 1）；`dotnet test` CLI.Tests 141/141 通过
 

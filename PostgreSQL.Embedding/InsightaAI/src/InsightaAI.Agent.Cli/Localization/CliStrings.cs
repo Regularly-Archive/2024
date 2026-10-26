@@ -85,6 +85,13 @@ public static class CliStrings
     public static string McpListDisabledTag => Get(nameof(McpListDisabledTag));
     public static string McpInvalidTransport => Get(nameof(McpInvalidTransport));
     public static string McpInvalidKeyValuePairFormat => Get(nameof(McpInvalidKeyValuePairFormat));
+    public static string McpTestDescription => Get(nameof(McpTestDescription));
+    public static string McpTestTimeoutOptionDescription => Get(nameof(McpTestTimeoutOptionDescription));
+    public static string McpTestOkFormat => Get(nameof(McpTestOkFormat));
+    public static string McpTestCapabilitiesFormat => Get(nameof(McpTestCapabilitiesFormat));
+    public static string McpTestTimeoutFormat => Get(nameof(McpTestTimeoutFormat));
+    public static string McpTestFailedFormat => Get(nameof(McpTestFailedFormat));
+    public static string McpTestTimeoutInvalid => Get(nameof(McpTestTimeoutInvalid));
     public static string SkillsDescription => Get(nameof(SkillsDescription));
     public static string SkillsListDescription => Get(nameof(SkillsListDescription));
     public static string SkillsInstallDescription => Get(nameof(SkillsInstallDescription));
