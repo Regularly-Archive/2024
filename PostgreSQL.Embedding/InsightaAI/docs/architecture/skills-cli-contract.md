@@ -1,6 +1,6 @@
 ﻿# Skills 数据契约与 `.agents` 路径迁移（CLI 侧）
 
-- 状态：**S1 已实施**（2026-10-26 核对代码落地：`.agents` 路径迁移、条目级 `path`、exit code 修复、就近原则注册顺序均在）；**enabled（S2）方案 2026-10-26 定型**（per-scope skill-state.json，见 §6.1 修订版），待实施
+- 状态：**S1 已实施**（2026-10-26 核对代码落地：`.agents` 路径迁移、条目级 `path`、exit code 修复、就近原则注册顺序均在）；**enabled（S2）已实施**（2026-10-26：per-scope skill-state.json + `enable/disable --scope` + 内核过滤，冒烟通过，见 §4.3/§6.1）
 - 消费侧文档：Agent.Desktop 仓库 `docs/insighta-skills-settings.md`（协议、IPC、UI 交互逻辑）
 - 实弹依据：2026-10-23 `skills list / install / uninstall` 全流程实测（本机 Windows）
 
@@ -107,7 +107,7 @@ SkillRegistry（ConcurrentDictionary<string, ISkill>，键 = name）
 - stderr：人类可读错误原文（中/英文），desktop 原样透传展示
 - 本阶段 desktop 不消费 `install` / `uninstall`（D2），其重名交互缺陷的修复**2026-10-26 拍板不随 enabled 阶段实施**（桌面不消费 install，扩面无必要；届时桌面侧预检 + 确认框 + `--force` 方案已在 desktop 侧文档备查）
 
-### 4.3 S2 契约（enabled，2026-10-26 定型，待实施）
+### 4.3 S2 契约（enabled，已实施 2026-10-26）
 
 - `skills enable/disable <name> --scope <global|project>`（缺省 global，对齐 `mcp add` 先例；桌面侧一律显式传 scope）
   - **修正原预告**：原"无 scope 参数"作废——状态文件 per-scope（§6.1 修订版），同名双 scope 时必须明确操作对象
@@ -126,7 +126,7 @@ SkillRegistry（ConcurrentDictionary<string, ISkill>，键 = name）
 
 估时：CLI 侧合计 1.5~2 人日。
 
-## 6. enabled 设计（S2，2026-10-26 定型；原"用户级唯一文件"方案作废）
+## 6. enabled 设计（S2，已实施 2026-10-26；原"用户级唯一文件"方案作废）
 
 ### 6.1 enabled 状态文件 schema（per-scope 双文件）
 
