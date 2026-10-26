@@ -387,6 +387,127 @@ public class LocalSkillProviderTests : IDisposable
         Assert.Null(skill);
     }
 
+    [Fact]
+    public async Task ListSkillsAsync_DisabledSkill_IsExcluded()
+    {
+        // Arrange：嵌套 .agents 布局，状态文件与 skills 目录同级（勿直接用 _tempDir，避免读到 %TEMP% 共享状态）
+        var (skillsDir, stateStore) = CreateSkillsScope();
+        CreateSkillIn(skillsDir, "active-skill", """
+            ---
+            name: active-skill
+            description: 正常技能
+            ---
+            Instructions.
+            """);
+        CreateSkillIn(skillsDir, "disabled-skill", """
+            ---
+            name: disabled-skill
+            description: 已禁用技能
+            ---
+            Instructions.
+            """);
+        await stateStore.SetDisabledAsync("disabled-skill", disabled: true);
+        var provider = new LocalSkillProvider(skillsDir);
+
+        // Act
+        var names = new List<string>();
+        await foreach (var skill in provider.ListSkillsAsync())
+        {
+            names.Add(skill.Name);
+        }
+
+        // Assert：禁用技能不出现在内核列表（available-skills 提示词来源）
+        Assert.Contains("active-skill", names);
+        Assert.DoesNotContain("disabled-skill", names);
+    }
+
+    [Fact]
+    public async Task LoadSkillAsync_DisabledSkill_ReturnsNull()
+    {
+        // Arrange
+        var (skillsDir, stateStore) = CreateSkillsScope();
+        CreateSkillIn(skillsDir, "disabled-skill", """
+            ---
+            name: disabled-skill
+            description: 已禁用技能
+            ---
+            Instructions.
+            """);
+        await stateStore.SetDisabledAsync("disabled-skill", disabled: true);
+        var provider = new LocalSkillProvider(skillsDir);
+
+        // Act
+        var skill = await provider.LoadSkillAsync("disabled-skill");
+
+        // Assert：禁用技能激活被拒绝
+        Assert.Null(skill);
+    }
+
+    [Fact]
+    public async Task ListSkillsAsync_NoStateFilter_ListsDisabledSkills()
+    {
+        // Arrange：CLI skills list 场景（applySkillStateFilter: false 自行 join enabled）
+        var (skillsDir, stateStore) = CreateSkillsScope();
+        CreateSkillIn(skillsDir, "disabled-skill", """
+            ---
+            name: disabled-skill
+            description: 已禁用技能
+            ---
+            Instructions.
+            """);
+        await stateStore.SetDisabledAsync("disabled-skill", disabled: true);
+        var provider = new LocalSkillProvider(skillsDir, applySkillStateFilter: false);
+
+        // Act
+        var names = new List<string>();
+        await foreach (var skill in provider.ListSkillsAsync())
+        {
+            names.Add(skill.Name);
+        }
+
+        // Assert：禁用条目照列（否则无法重新启用）
+        Assert.Contains("disabled-skill", names);
+    }
+
+    [Fact]
+    public async Task LoadSkillAsync_NoStateFilter_LoadsDisabledSkills()
+    {
+        // Arrange
+        var (skillsDir, stateStore) = CreateSkillsScope();
+        CreateSkillIn(skillsDir, "disabled-skill", """
+            ---
+            name: disabled-skill
+            description: 已禁用技能
+            ---
+            Instructions.
+            """);
+        await stateStore.SetDisabledAsync("disabled-skill", disabled: true);
+        var provider = new LocalSkillProvider(skillsDir, applySkillStateFilter: false);
+
+        // Act
+        var skill = await provider.LoadSkillAsync("disabled-skill");
+
+        // Assert
+        Assert.NotNull(skill);
+    }
+
+    /// <summary>
+    /// 创建独立 scope 布局：&lt;temp&gt;/.agents/skills + 同级 skill-state.json
+    /// </summary>
+    private (string SkillsDir, SkillStateStore StateStore) CreateSkillsScope()
+    {
+        var skillsDir = Path.Combine(_tempDir, ".agents", "skills");
+        Directory.CreateDirectory(skillsDir);
+        return (skillsDir, SkillStateStore.FromDirectory(skillsDir));
+    }
+
+    private static void CreateSkillIn(string skillsDir, string name, string skillMdContent)
+    {
+        var skillDir = Path.Combine(skillsDir, name);
+        Directory.CreateDirectory(skillDir);
+        File.WriteAllText(Path.Combine(skillDir, "SKILL.md"), skillMdContent);
+    }
+
     private void CreateSkill(string name, string skillMdContent)
     {
         var skillDir = Path.Combine(_tempDir, name);

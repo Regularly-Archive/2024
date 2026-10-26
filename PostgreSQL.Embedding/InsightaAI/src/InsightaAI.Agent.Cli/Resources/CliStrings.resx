@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <root>
   <!-- 
     Microsoft ResX Schema 
@@ -312,6 +312,9 @@
   <data name="SkillsListFieldDescription" xml:space="preserve">
     <value>Description</value>
   </data>
+  <data name="SkillsListFieldEnabled" xml:space="preserve">
+    <value>Enabled</value>
+  </data>
   <data name="SkillSourceDirectoryNotFoundFormat" xml:space="preserve">
     <value>Directory does not exist: {0}</value>
   </data>
@@ -332,6 +335,27 @@
   </data>
   <data name="SkillRemovedFormat" xml:space="preserve">
     <value>Skill removed from {0} scope: {1}</value>
+  </data>
+  <data name="SkillsEnableDescription" xml:space="preserve">
+    <value>Enable a Skill</value>
+  </data>
+  <data name="SkillsDisableDescription" xml:space="preserve">
+    <value>Disable a Skill</value>
+  </data>
+  <data name="SkillEnabledFormat" xml:space="preserve">
+    <value>Skill '{1}' enabled in {0} scope</value>
+  </data>
+  <data name="SkillDisabledFormat" xml:space="preserve">
+    <value>Skill '{1}' disabled in {0} scope</value>
+  </data>
+  <data name="SkillStateDisabled" xml:space="preserve">
+    <value>disabled</value>
+  </data>
+  <data name="SkillStateEnabled" xml:space="preserve">
+    <value>enabled</value>
+  </data>
+  <data name="SkillScopeInvalidFormat" xml:space="preserve">
+    <value>Invalid scope: {0}. Use 'global' or 'project'</value>
   </data>
   <data name="CommonBack" xml:space="preserve">
     <value>Back</value>

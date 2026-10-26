@@ -1,4 +1,4 @@
-﻿using System.CommandLine;
+using System.CommandLine;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using InsightaAI.Agent.Cli.Localization;
@@ -45,9 +45,26 @@ public class SkillsCommand
         uninstallCommand.AddOption(uninstallScopeOption);
         uninstallCommand.SetHandler((name, scope) => UninstallSkillAsync(name, scope), nameArgument, uninstallScopeOption);
 
+        // enable / disable 子命令（S2：skill-state.json 启用/禁用状态）
+        var enableCommand = new Command("enable", CliStrings.SkillsEnableDescription);
+        var enableNameArgument = new Argument<string>("name", CliStrings.SkillsNameArgumentDescription);
+        var enableScopeOption = new Option<string?>("--scope", CliStrings.ScopeOptionDescriptionWithDefault);
+        enableCommand.AddArgument(enableNameArgument);
+        enableCommand.AddOption(enableScopeOption);
+        enableCommand.SetHandler((name, scope) => SetSkillEnabledAsync(name, scope, enabled: true), enableNameArgument, enableScopeOption);
+
+        var disableCommand = new Command("disable", CliStrings.SkillsDisableDescription);
+        var disableNameArgument = new Argument<string>("name", CliStrings.SkillsNameArgumentDescription);
+        var disableScopeOption = new Option<string?>("--scope", CliStrings.ScopeOptionDescriptionWithDefault);
+        disableCommand.AddArgument(disableNameArgument);
+        disableCommand.AddOption(disableScopeOption);
+        disableCommand.SetHandler((name, scope) => SetSkillEnabledAsync(name, scope, enabled: false), disableNameArgument, disableScopeOption);
+
         command.AddCommand(listCommand);
         command.AddCommand(installCommand);
         command.AddCommand(uninstallCommand);
+        command.AddCommand(enableCommand);
+        command.AddCommand(disableCommand);
 
         return command;
     }
@@ -92,7 +109,9 @@ public class SkillsCommand
             return;
         }
 
-        var provider = new LocalSkillProvider(skillsDir);
+        // 全量列出（禁用条目照列并标注，与 skills list --json 的 enabled 字段契约一致）
+        var provider = new LocalSkillProvider(skillsDir, applySkillStateFilter: false);
+        var disabled = await SkillStateStore.FromDirectory(skillsDir).GetDisabledAsync();
         var skills = new List<SkillMetadata>();
 
         await foreach (var skill in provider.ListSkillsAsync())
@@ -108,12 +127,19 @@ public class SkillsCommand
 
         var table = new Table()
             .AddColumn(CliStrings.SkillsListFieldName)
+            .AddColumn(CliStrings.SkillsListFieldEnabled)
             .AddColumn(CliStrings.SkillsListFieldDescription)
             .Border(TableBorder.Rounded);
 
         foreach (var skill in skills)
         {
-            table.AddRow(new Text(skill.Name), new Text(skill.Description ?? string.Empty));
+            var stateText = disabled.Contains(skill.Name)
+                ? $"[yellow]{CliStrings.SkillStateDisabled}[/]"
+                : $"[green]{CliStrings.SkillStateEnabled}[/]";
+            table.AddRow(
+                new Markup(Markup.Escape(skill.Name)),
+                new Markup(stateText),
+                new Text(skill.Description ?? string.Empty));
         }
 
         AnsiConsole.Write(table);
@@ -278,6 +304,67 @@ public class SkillsCommand
     }
 
     /// <summary>
+    /// 启用/禁用 Skill（写 skill-state.json，幂等）。返回进程退出码：0 成功，1 失败。
+    /// scope 缺省 global（对齐 mcp add 先例）；同名双 scope 时须显式指定
+    /// （§6.1 已知行为：禁用单副本 = 回落另一 scope 副本，技能可能仍生效）。
+    /// </summary>
+    private static async Task<int> SetSkillEnabledAsync(string skillName, string? scope, bool enabled)
+    {
+        string skillsDir;
+        if (scope is null or "global")
+        {
+            skillsDir = CliConfig.GlobalSkillsDir;
+        }
+        else if (scope == "project")
+        {
+            skillsDir = CliConfig.ProjectSkillsDir;
+        }
+        else
+        {
+            AnsiConsole.MarkupLine($"[red]{CliStrings.ErrorPrefix}[/] {Markup.Escape(CliStrings.Format("SkillScopeInvalidFormat", scope))}");
+            return 1;
+        }
+
+        // 存在性校验：对齐 mcp update 的 not-found 语义（报错退出非 0）
+        if (!await SkillExistsAsync(skillsDir, skillName))
+        {
+            AnsiConsole.MarkupLine($"[red]{CliStrings.ErrorPrefix}[/] {Markup.Escape(CliStrings.Format("SkillNotFoundFormat", skillName))}");
+            return 1;
+        }
+
+        await SkillStateStore.FromDirectory(skillsDir).SetDisabledAsync(skillName, !enabled);
+
+        var scopeDisplay = GetScopeDisplayName(scope == "project" ? "project" : "global");
+        var message = enabled
+            ? CliStrings.Format("SkillEnabledFormat", scopeDisplay, Markup.Escape(skillName))
+            : CliStrings.Format("SkillDisabledFormat", scopeDisplay, Markup.Escape(skillName));
+        AnsiConsole.MarkupLine($"[green]✓[/] {message}");
+        return 0;
+    }
+
+    /// <summary>
+    /// 检查 Skill 是否存在于指定 scope（key = frontmatter name；全量扫描，不受启用状态影响）
+    /// </summary>
+    private static async Task<bool> SkillExistsAsync(string skillsDir, string skillName)
+    {
+        if (!Directory.Exists(skillsDir))
+        {
+            return false;
+        }
+
+        var provider = new LocalSkillProvider(skillsDir, applySkillStateFilter: false);
+        await foreach (var skill in provider.ListSkillsAsync())
+        {
+            if (skill.Name == skillName)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
     /// 以 JSON 输出 list 结果（scope sections 数组，供机器消费）
     /// </summary>
     private static async Task ListSkillsJsonAsync(bool showGlobal, bool showProject)
@@ -305,10 +392,12 @@ public class SkillsCommand
 
         if (Directory.Exists(skillsDir))
         {
-            var provider = new LocalSkillProvider(skillsDir);
+            // 全量输出（禁用条目照列）+ join 同 scope skill-state.json 的 enabled 字段（§6.1 契约）
+            var disabled = await SkillStateStore.FromDirectory(skillsDir).GetDisabledAsync();
+            var provider = new LocalSkillProvider(skillsDir, applySkillStateFilter: false);
             await foreach (var skill in provider.ListSkillsAsync())
             {
-                skills.Add(ToSkillJsonItem(skill));
+                skills.Add(ToSkillJsonItem(skill, enabled: !disabled.Contains(skill.Name)));
             }
         }
 
@@ -318,11 +407,12 @@ public class SkillsCommand
     /// <summary>
     /// SkillMetadata 到 JSON 投影的映射
     /// </summary>
-    public static SkillJsonItem ToSkillJsonItem(SkillMetadata skill) => new(
+    public static SkillJsonItem ToSkillJsonItem(SkillMetadata skill, bool enabled = true) => new(
         skill.Name,
         skill.Description,
         skill.AllowedTools,
-        skill.DirectoryPath ?? string.Empty);
+        skill.DirectoryPath ?? string.Empty,
+        enabled);
 }
 
 /// <summary>
@@ -333,4 +423,4 @@ public sealed record SkillScopeJson(string Scope, string Path, IReadOnlyList<Ski
 /// <summary>
 /// skills list --json 的单条输出契约
 /// </summary>
-public sealed record SkillJsonItem(string Name, string Description, string[]? AllowedTools, string Path);
+public sealed record SkillJsonItem(string Name, string Description, string[]? AllowedTools, string Path, bool Enabled = true);

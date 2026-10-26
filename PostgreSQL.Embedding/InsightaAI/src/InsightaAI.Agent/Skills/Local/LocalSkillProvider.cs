@@ -16,16 +16,23 @@ public class LocalSkillProvider : ISkillProvider
         .Build();
 
     private readonly string _skillsDirectory;
+    private readonly SkillStateStore? _stateStore;
 
     public string ProviderName => "local";
 
     /// <summary>
     /// 创建本地 Skill 提供者
     /// </summary>
-    /// <param name="skillsDirectory">Skills 目录路径，如 ~/.insighta/.skills</param>
-    public LocalSkillProvider(string skillsDirectory)
+    /// <param name="skillsDirectory">Skills 目录路径，如 ~/.agents/skills</param>
+    /// <param name="applySkillStateFilter">
+    /// 是否应用 skill-state.json 启用/禁用过滤（默认开启，内核语义）：
+    /// 禁用技能不出现在 ListSkillsAsync、LoadSkillAsync 直接拒绝。
+    /// CLI skills list 需全量输出（含禁用条目 + enabled 字段）时置 false 并自行 join 状态。
+    /// </param>
+    public LocalSkillProvider(string skillsDirectory, bool applySkillStateFilter = true)
     {
         _skillsDirectory = skillsDirectory;
+        _stateStore = applySkillStateFilter ? SkillStateStore.FromDirectory(skillsDirectory) : null;
     }
 
     /// <summary>
@@ -40,6 +47,9 @@ public class LocalSkillProvider : ISkillProvider
         {
             yield break;
         }
+
+        // skill-state.json 过滤：禁用技能不进列表（CLI skills list 用 applySkillStateFilter:false 自行 join 全量）
+        var disabled = _stateStore is null ? null : await _stateStore.GetDisabledAsync(cancellationToken);
 
         foreach (var skillDir in Directory.GetDirectories(_skillsDirectory))
         {
@@ -64,6 +74,11 @@ public class LocalSkillProvider : ISkillProvider
 
             if (metadata != null)
             {
+                if (disabled?.Contains(metadata.Name) == true)
+                {
+                    continue; // 已禁用（key = frontmatter name）
+                }
+
                 // 附带真实目录路径：frontmatter name 可能与目录名不一致，不能由 name 反推
                 yield return metadata with { DirectoryPath = skillDir };
             }
@@ -72,6 +87,12 @@ public class LocalSkillProvider : ISkillProvider
 
     public async Task<ISkill?> LoadSkillAsync(string skillName, CancellationToken cancellationToken = default)
     {
+        // skill-state.json 过滤：已禁用的 skill 直接拒绝（激活返回空）
+        if (_stateStore is not null && await _stateStore.IsDisabledAsync(skillName, cancellationToken))
+        {
+            return null;
+        }
+
         var skillDir = Path.Combine(_skillsDirectory, skillName);
         var skillMdPath = Path.Combine(skillDir, "SKILL.md");
 

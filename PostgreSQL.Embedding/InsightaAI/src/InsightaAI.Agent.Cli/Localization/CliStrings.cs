@@ -96,11 +96,16 @@ public static class CliStrings
     public static string SkillsListDescription => Get(nameof(SkillsListDescription));
     public static string SkillsInstallDescription => Get(nameof(SkillsInstallDescription));
     public static string SkillsUninstallDescription => Get(nameof(SkillsUninstallDescription));
+    public static string SkillsEnableDescription => Get(nameof(SkillsEnableDescription));
+    public static string SkillsDisableDescription => Get(nameof(SkillsDisableDescription));
+    public static string SkillStateDisabled => Get(nameof(SkillStateDisabled));
     public static string SkillsPathArgumentDescription => Get(nameof(SkillsPathArgumentDescription));
     public static string SkillsNameArgumentDescription => Get(nameof(SkillsNameArgumentDescription));
     public static string SkillsListEmpty => Get(nameof(SkillsListEmpty));
     public static string SkillsListFieldName => Get(nameof(SkillsListFieldName));
     public static string SkillsListFieldDescription => Get(nameof(SkillsListFieldDescription));
+    public static string SkillsListFieldEnabled => Get(nameof(SkillsListFieldEnabled));
+    public static string SkillStateEnabled => Get(nameof(SkillStateEnabled));
     public static string SkillManifestMissing => Get(nameof(SkillManifestMissing));
     public static string SkillManifestInvalid => Get(nameof(SkillManifestInvalid));
     public static string ConfigDescription => Get(nameof(ConfigDescription));
