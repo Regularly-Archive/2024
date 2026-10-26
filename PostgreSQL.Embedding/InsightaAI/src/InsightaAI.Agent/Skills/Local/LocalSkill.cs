@@ -17,20 +17,20 @@ internal class LocalSkill : ISkill
         _skillDirectory = skillDirectory;
     }
 
-    public Task<string?> ReadResourceAsync(string relativePath)
+    public async Task<string?> ReadResourceAsync(string relativePath)
     {
         // 安全检查：防止路径遍历攻击
         var normalizedPath = Path.GetFullPath(Path.Combine(_skillDirectory, relativePath));
         if (!normalizedPath.StartsWith(_skillDirectory))
         {
-            return Task.FromResult<string?>(null);
+            return null;
         }
 
         if (!File.Exists(normalizedPath))
         {
-            return Task.FromResult<string?>(null);
+            return null;
         }
 
-        return File.ReadAllTextAsync(normalizedPath);
+        return await File.ReadAllTextAsync(normalizedPath);
     }
 }

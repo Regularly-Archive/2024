@@ -95,7 +95,7 @@ public sealed class AgentFactory : IAgentFactory
                 userId,
                 options: new SessionMemoryOptions { EnableLlmSummary = true },
                 summaryService: options.SummaryService,
-                logger: _loggerFactory?.CreateLogger<SessionMemoryHook>());
+                logger: _loggerFactory.CreateLogger<SessionMemoryHook>());
         }
 
         // 会话级权限存储：AllowAlways 决策持久化到会话目录，
@@ -142,8 +142,8 @@ public sealed class AgentFactory : IAgentFactory
                         && CliConfig.DeclaresMultimodal(visionEntry) == false)
                     {
                         // 显式声明了能力且不含 multimodal：警告不阻断（未声明视为未知，不提示）
-                        var vlogger = _loggerFactory?.CreateLogger<AgentFactory>();
-                        vlogger?.LogWarning(
+                        var vlogger = _loggerFactory.CreateLogger<AgentFactory>();
+                        vlogger.LogWarning(
                             "Vision model {VisionModel} does not declare 'multimodal' capability; image input may fail. Declared capabilities: [{Capabilities}].",
                             visionModel, string.Join(", ", visionEntry.Capabilities ?? []));
                     }
