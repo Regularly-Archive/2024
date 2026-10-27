@@ -179,8 +179,9 @@ public class OpenAIAdapter : IProviderAdapter
                 }
             }
 
-            // 解析工具调用
-            if (message.TryGetProperty("tool_calls", out var toolCalls))
+            // 解析工具调用（部分兼容端点返回 "tool_calls": null，按无工具调用处理）
+            if (message.TryGetProperty("tool_calls", out var toolCalls) &&
+                toolCalls.ValueKind == JsonValueKind.Array)
             {
                 foreach (var toolCall in toolCalls.EnumerateArray())
                 {
