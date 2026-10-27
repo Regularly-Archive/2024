@@ -868,6 +868,11 @@
   <data name="CommonProviderEnabledOptionDescription" xml:space="preserve"><value>Enable or disable all models of this provider</value></data>
   <data name="ConfigModelCapabilityInvalidFormat" xml:space="preserve"><value>Unknown capability '{0}'. Known values: {1}.</value></data>
   <data name="ConfigModelDisabledWarningFormat" xml:space="preserve"><value>Warning: model '{0}' is disabled; run and chat will reject it at startup.</value></data>
+  <data name="ConfigModelTestOkFormat" xml:space="preserve"><value>Model '{0}' connected in {1} ms</value></data>
+  <data name="ConfigModelTestTimedOutFormat" xml:space="preserve"><value>Connection timed out after {0}s</value></data>
+  <data name="ConfigModelTestFailedFormat" xml:space="preserve"><value>Model '{0}' test failed ({1}): {2}</value></data>
+  <data name="ConfigModelTestDescription" xml:space="preserve"><value>Test model connectivity by sending a minimal real request</value></data>
+  <data name="ConfigModelTestTimeoutOptionDescription" xml:space="preserve"><value>Request timeout in seconds (1-600, default 30)</value></data>
   <data name="SessionsUpdateDescription" xml:space="preserve"><value>Update the session model selection (session-level overrides)</value></data>
   <data name="SessionsUpdateSessionIdOption" xml:space="preserve"><value>Session ID to update</value></data>
   <data name="SessionsUpdateModelOption" xml:space="preserve"><value>Primary model key (provider/model)</value></data>

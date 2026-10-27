@@ -169,7 +169,14 @@ public static class ConfigCommand
             new Command("remove", CliStrings.ConfigModelRemoveDescription), keyArgument);
         removeCommand.SetHandler((string key) => ExecAsync(scopeFactory, app => app.ModelRemoveAsync(key)), keyArgument);
 
-        return [listCommand, getCommand, addCommand, setCommand, removeCommand];
+        var testTimeoutOption = new Option<int?>("--timeout", CliStrings.ConfigModelTestTimeoutOptionDescription);
+        var testCommand = Bind(
+            new Command("test", CliStrings.ConfigModelTestDescription), keyArgument, testTimeoutOption, jsonOption);
+        testCommand.SetHandler(
+            (string key, int? timeout, bool json) => ExecAsync(scopeFactory, app => app.ModelTestAsync(key, timeout, json)),
+            keyArgument, testTimeoutOption, jsonOption);
+
+        return [listCommand, getCommand, addCommand, setCommand, testCommand, removeCommand];
     }
 
     private static Command CreateGetCommand(IServiceScopeFactory scopeFactory)

@@ -262,6 +262,11 @@ public static class CliStrings
     public static string CommonProviderEnabledOptionDescription => Get(nameof(CommonProviderEnabledOptionDescription));
     public static string ConfigModelCapabilityInvalidFormat => Get(nameof(ConfigModelCapabilityInvalidFormat));
     public static string ConfigModelDisabledWarningFormat => Get(nameof(ConfigModelDisabledWarningFormat));
+    public static string ConfigModelTestOkFormat => Get(nameof(ConfigModelTestOkFormat));
+    public static string ConfigModelTestTimedOutFormat => Get(nameof(ConfigModelTestTimedOutFormat));
+    public static string ConfigModelTestFailedFormat => Get(nameof(ConfigModelTestFailedFormat));
+    public static string ConfigModelTestDescription => Get(nameof(ConfigModelTestDescription));
+    public static string ConfigModelTestTimeoutOptionDescription => Get(nameof(ConfigModelTestTimeoutOptionDescription));
 
     public static string SessionsUpdateDescription => Get(nameof(SessionsUpdateDescription));
     public static string SessionsUpdateSessionIdOption => Get(nameof(SessionsUpdateSessionIdOption));

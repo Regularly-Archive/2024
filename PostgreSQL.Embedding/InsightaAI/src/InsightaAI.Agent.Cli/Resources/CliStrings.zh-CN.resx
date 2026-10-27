@@ -868,6 +868,11 @@
   <data name="CommonProviderEnabledOptionDescription" xml:space="preserve"><value>批量启用或禁用该供应商下的全部模型</value></data>
   <data name="ConfigModelCapabilityInvalidFormat" xml:space="preserve"><value>未知能力 '{0}'。已知值：{1}。</value></data>
   <data name="ConfigModelDisabledWarningFormat" xml:space="preserve"><value>警告：模型 '{0}' 已禁用，run 与 chat 启动时将拒绝使用。</value></data>
+  <data name="ConfigModelTestOkFormat" xml:space="preserve"><value>模型 '{0}' 连接成功（{1} ms）</value></data>
+  <data name="ConfigModelTestTimedOutFormat" xml:space="preserve"><value>连接超时（{0} 秒）</value></data>
+  <data name="ConfigModelTestFailedFormat" xml:space="preserve"><value>模型 '{0}' 测试失败（{1}）：{2}</value></data>
+  <data name="ConfigModelTestDescription" xml:space="preserve"><value>发送一条最小真实请求测试模型连通性</value></data>
+  <data name="ConfigModelTestTimeoutOptionDescription" xml:space="preserve"><value>请求超时秒数（1-600，默认 30）</value></data>
   <data name="SessionsUpdateDescription" xml:space="preserve"><value>更新会话的模型选择（会话级覆盖）</value></data>
   <data name="SessionsUpdateSessionIdOption" xml:space="preserve"><value>要更新的会话 ID</value></data>
   <data name="SessionsUpdateModelOption" xml:space="preserve"><value>主模型（provider/model）</value></data>
