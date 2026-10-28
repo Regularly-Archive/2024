@@ -7,6 +7,7 @@ using InsightaAI.Agent.Cli.Commands;
 using InsightaAI.Agent.Cli.Localization;
 using InsightaAI.Agent.Cli.Models;
 using InsightaAI.Agent.Models;
+using InsightaAI.LLM;
 using InsightaAI.LLM.Models;
 using Spectre.Console;
 
@@ -84,6 +85,11 @@ public sealed partial class ConfigApplication
         if (!TryParseCapabilities(capabilities, out var parsedCapabilities))
         {
             return Task.FromResult(1);
+        }
+
+        if (string.IsNullOrEmpty(modelId))
+        {
+            modelId = ModelRef.Parse(key).ModelId;
         }
 
         config.Models[key] = new ModelEntry
@@ -332,12 +338,12 @@ public sealed partial class ConfigApplication
         return true;
     }
     #region model test
-/// <summary>
-/// config model test —— 模型连通性测试（docs/insighta-model-test.md §4）。
-/// 对单个模型发一条最小真实请求，验证 apiKey / baseUrl / model id 完整链路。
-/// 契约：status 三态（ok/timeout/failed）零猜测，不做错误原因精细分类；
-/// message 为 sanitize 后错误原文；durationMs = 请求-响应墙钟毫秒（不含进程启动）。
-/// </summary>
+    /// <summary>
+    /// config model test —— 模型连通性测试（docs/insighta-model-test.md §4）。
+    /// 对单个模型发一条最小真实请求，验证 apiKey / baseUrl / model id 完整链路。
+    /// 契约：status 三态（ok/timeout/failed）零猜测，不做错误原因精细分类；
+    /// message 为 sanitize 后错误原文；durationMs = 请求-响应墙钟毫秒（不含进程启动）。
+    /// </summary>
     /// <summary>测试请求固定内容（拍板：真实发一条消息看能否正常返回，不做 /models 探测）。</summary>
     private const string TestPrompt = "ping";
 
