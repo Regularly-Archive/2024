@@ -49,6 +49,7 @@ public static class MessageConverters
         return new MessageRecord
         {
             SessionId = sessionId,
+            Id = message.Id,
             Role = message.Role switch
             {
                 MessageRole.User => RoleUser,
@@ -96,11 +97,12 @@ public static class MessageConverters
 
         return record.Role switch
         {
-            RoleUser => new Message { Role = MessageRole.User, Content = contentBlocks.ToArray(), Timestamp = record.CreatedAt },
-            RoleAssistant => new Message { Role = MessageRole.Assistant, Content = contentBlocks.ToArray(), Timestamp = record.CreatedAt },
-            "system" => new Message { Role = MessageRole.System, Content = contentBlocks.ToArray(), Timestamp = record.CreatedAt },
+            RoleUser => new Message { Id = record.Id, Role = MessageRole.User, Content = contentBlocks.ToArray(), Timestamp = record.CreatedAt },
+            RoleAssistant => new Message { Id = record.Id, Role = MessageRole.Assistant, Content = contentBlocks.ToArray(), Timestamp = record.CreatedAt },
+            "system" => new Message { Id = record.Id, Role = MessageRole.System, Content = contentBlocks.ToArray(), Timestamp = record.CreatedAt },
             "tool" => new Message
             {
+                Id = record.Id,
                 Role = MessageRole.ToolResult,
                 ToolCallId = record.ToolCallId,
                 ToolName = record.ToolName,
@@ -108,7 +110,7 @@ public static class MessageConverters
                 ToolResultState = record.ToolResultState,
                 Timestamp = record.CreatedAt
             },
-            _ => new Message { Role = MessageRole.User, Content = contentBlocks.ToArray(), Timestamp = record.CreatedAt }
+            _ => new Message { Id = record.Id, Role = MessageRole.User, Content = contentBlocks.ToArray(), Timestamp = record.CreatedAt }
         };
     }
 }

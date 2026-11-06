@@ -303,7 +303,10 @@ public class AgentTests
 
         // Assert
         Assert.NotEmpty(events);
-        Assert.IsType<AgentTurnStartEvent>(events[0]);
+        // 新契约：用户消息权威事件（agentUserPrompt）先于 turn 状态事件，且带 MessageId 供跨源判重
+        var userPrompt = Assert.IsType<AgentUserPromptEvent>(events[0]);
+        Assert.False(string.IsNullOrEmpty(userPrompt.MessageId));
+        Assert.IsType<AgentTurnStartEvent>(events[1]);
         Assert.IsType<AgentTurnEndEvent>(events.Last());
 
         // Should have: Start, RoundStart, LlmStream(s), RoundEnd, Complete

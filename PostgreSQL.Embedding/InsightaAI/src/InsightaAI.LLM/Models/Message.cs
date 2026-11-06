@@ -5,6 +5,9 @@ namespace InsightaAI.LLM.Models;
 /// </summary>
 public sealed record Message
 {
+    /// <summary>消息唯一标识（12 位，与 MessageRecord.Id 同格式）；事件/持久化/恢复共用，跨源判重依据。</summary>
+    public string Id { get; init; } = Guid.NewGuid().ToString("N")[..12];
+
     /// <summary>消息角色</summary>
     public required MessageRole Role { get; init; }
 
