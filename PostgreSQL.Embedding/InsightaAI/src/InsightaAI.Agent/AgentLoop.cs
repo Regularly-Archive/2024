@@ -63,6 +63,9 @@ public sealed class AgentLoop
     {
         var totalUsage = new TokenUsage();
         var stopwatch = Stopwatch.StartNew();
+        // 上一份已上报的上下文占用估算（token）。RunAsync 每次调用即一个新 turn，
+        // 局部变量天然实现「turnStart 重置为 0」的去抖语义。
+        var lastReportedContextUsage = 0;
 
         // 发送开始事件（Input 取刚追加的用户消息，供宿主渲染用户行）
         var lastMessage = context.Messages.Count > 0 ? context.Messages[^1] : null;
@@ -103,6 +106,22 @@ public sealed class AgentLoop
                 context.ReplaceMessage(0, Message.FromSystem(rebuilt));
             }
             var requestMessages = context.Messages.ToArray();
+
+            // 上下文占用估算（压缩与 system prompt 重建后的最终输入状态，与请求口径一致）。
+            // 差值 ≥ 50 token 才上报（对称去抖：压缩导致的骤降同样放行）；真实校准事件不去抖。
+            var estimatedUsage = context.EstimateTokens();
+            if (Math.Abs(estimatedUsage - lastReportedContextUsage) >= ContextUsageReportDeltaTokens)
+            {
+                lastReportedContextUsage = estimatedUsage;
+                yield return new AgentContextUsageEvent
+                {
+                    AgentId = _config.Id,
+                    ContextTokens = estimatedUsage,
+                    IsEstimated = true,
+                    AvailableInputTokens = context.AvailableInputTokens,
+                    MaxContextTokens = context.MaxContextTokens
+                };
+            }
 
             // 仅在最终 LLM 输入已确定后发送轮次开始事件。
             yield return new AgentRoundStartEvent
@@ -158,6 +177,13 @@ public sealed class AgentLoop
             // 累计 token 用量
             totalUsage = AccumulateUsage(totalUsage, response.Usage);
 
+            // LLM 响应完成后的真实占用校准
+            var usageEvent = CreateRealContextUsageEvent(context, response.Usage);
+            if (usageEvent != null)
+            {
+                yield return usageEvent;
+            }
+
             // 构造助手消息（截断续写终结后再入历史，保证历史中是一条完整消息）
             var assistantMessage = new Message
             {
@@ -195,6 +221,13 @@ public sealed class AgentLoop
 
                 totalUsage = AccumulateUsage(totalUsage, outcome.Usage);
                 response = outcome.FinalResponse!;
+
+                // 收尾管线（截断续写/空文本重试）最终响应后的真实占用校准
+                usageEvent = CreateRealContextUsageEvent(context, outcome.Usage);
+                if (usageEvent != null)
+                {
+                    yield return usageEvent;
+                }
                 wasTruncated = IsTruncatedDelivery(response);
                 if (wasTruncated)
                 {
@@ -364,6 +397,13 @@ public sealed class AgentLoop
                 OutputTokens = totalUsage.OutputTokens + finalResponse.Usage.OutputTokens,
                 CacheHitTokens = totalUsage.CacheHitTokens + finalResponse.Usage.CacheHitTokens
             };
+
+            // 超轮次强制收尾响应后的真实占用校准
+            var finalUsageEvent = CreateRealContextUsageEvent(context, finalResponse.Usage);
+            if (finalUsageEvent != null)
+            {
+                yield return finalUsageEvent;
+            }
         }
 
         var finalMessage = new Message
@@ -469,6 +509,31 @@ public sealed class AgentLoop
             InputTokens = total.InputTokens + increment.InputTokens,
             OutputTokens = total.OutputTokens + increment.OutputTokens,
             CacheHitTokens = total.CacheHitTokens + increment.CacheHitTokens
+        };
+    }
+
+    /// <summary>上下文占用估算事件的上报去抖阈值（token）。约一句话长度，环上不可见。</summary>
+    private const int ContextUsageReportDeltaTokens = 50;
+
+    /// <summary>
+    /// 构造 LLM 响应完成后的真实占用校准事件。口径取 usage.input + output：
+    /// 响应完成后消息列表已追加 output 部分，两者之和才是「响应后的当前占用」；
+    /// 只取 input 会系统性偏低一个 output 的量。usage 为 null（流式未上报）时返回 null，跳过校准。
+    /// </summary>
+    private AgentContextUsageEvent? CreateRealContextUsageEvent(ILoopContext context, TokenUsage? usage)
+    {
+        if (usage == null)
+        {
+            return null;
+        }
+
+        return new AgentContextUsageEvent
+        {
+            AgentId = _config.Id,
+            ContextTokens = usage.InputTokens + usage.OutputTokens,
+            IsEstimated = false,
+            AvailableInputTokens = context.AvailableInputTokens,
+            MaxContextTokens = context.MaxContextTokens
         };
     }
 

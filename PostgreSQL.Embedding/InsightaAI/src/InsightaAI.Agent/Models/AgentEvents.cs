@@ -40,7 +40,10 @@ public enum AgentEventType
     Error,
 
     /// <summary>上下文已压缩</summary>
-    ContextCompacted
+    ContextCompacted,
+
+    /// <summary>上下文占用快照（运行中为估算值，LLM 响应后为真实值）</summary>
+    ContextUsage
 }
 
 /// <summary>
@@ -58,6 +61,7 @@ public enum AgentEventType
 [JsonDerivedType(typeof(AgentTurnEndEvent), "agentTurnEnd")]
 [JsonDerivedType(typeof(AgentErrorEvent), "agentError")]
 [JsonDerivedType(typeof(AgentContextCompactedEvent), "agentContextCompacted")]
+[JsonDerivedType(typeof(AgentContextUsageEvent), "agentContextUsage")]
 public abstract record AgentEvent
 {
     public abstract AgentEventType Type { get; }
@@ -189,4 +193,32 @@ public sealed record AgentContextCompactedEvent : AgentEvent
 
     /// <summary>压缩后的消息列表（用于同步到 Session）</summary>
     public Message[]? CompactedMessages { get; init; }
+}
+
+/// <summary>
+/// 上下文占用快照。混合口径：运行中（每轮 LLM 请求前）为消息列表字符估算值；
+/// LLM 响应完成后为 API 真实值（usage.input + output，即响应后的当前占用）。
+/// 分母为预算口径（MaxContextTokens − ReservedForOutput），与 compaction 三级阈值同源。
+/// </summary>
+public sealed record AgentContextUsageEvent : AgentEvent
+{
+    public override AgentEventType Type => AgentEventType.ContextUsage;
+
+    /// <summary>当前上下文占用 token 数。
+    /// IsEstimated=true 时为消息列表字符估算值；false 时为 LLM API 返回的真实值（usage.input + usage.output）。</summary>
+    public int ContextTokens { get; init; }
+
+    /// <summary>来源标志：true = 运行中估算；false = 响应后真实校准</summary>
+    public bool IsEstimated { get; init; }
+
+    /// <summary>可用输入预算（MaxContextTokens − ReservedForOutput）</summary>
+    public int AvailableInputTokens { get; init; }
+
+    /// <summary>最大上下文窗口</summary>
+    public int MaxContextTokens { get; init; }
+
+    /// <summary>已用预算百分比（0-100）；预算 ≤ 0（配置错误场景）时兜底 0</summary>
+    public double UsageRatio => AvailableInputTokens > 0
+        ? Math.Round((double)ContextTokens / AvailableInputTokens * 100, 2)
+        : 0;
 }
