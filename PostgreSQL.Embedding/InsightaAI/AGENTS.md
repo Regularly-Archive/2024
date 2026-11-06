@@ -363,6 +363,14 @@ Percho fork 桌面工作台（`docs/architecture/percho-fork-design.md`，分支
 - chat thinking 接线（`de4cdb2`）：`ResolveChatThinking` 按 会话 model_overrides → 全局 model_defaults 解析，`run --thinking` / sessions update 落盘的档位在 chat 不再被静默无视；`config get/set primary_thinking`，空串=清除档位回模型默认（复用 `RunCommand.TryParseThinking`）。
 - 测试：Agent 412/412（+22：CaptureScreenToolTests 9 + ScreenCaptureServiceTests 13）、CLI 141/141。macOS/Linux 真机验证待做；`insighta chat` 实弹调用一次以验证装配双链（2026-09-20 装配缺口教训）。
 
+### 用户消息权威事件与领域 id（2026-11-06）
+
+- 背景与方案拍板：desktop 仓 `docs/insighta-user-message-event.md`（LAN 种子/回放双渲染根因 + 兼容性矩阵）。
+- `Message` 领域模型新增 `Id`（12 位，构造即生成，与 `MessageRecord.Id` 同格式）；`MessageConverters` 双向映射（写盘复用领域 id、JSONL 恢复保留原 id，旧记录无 id 时回落 `MessageRecord.Id` 默认值）。**注意：`Message` 是 record，值相等语义现含 id——两份内容相同的 Message 不再相等。**
+- `AgentUserPromptEvent` 正名：**进入公开事件流**（此前 Hook-only 注释是旧契约），新增可空 `MessageId`；`RunStreamAsync` 在 `TriggerUserPromptHooks` 之后 yield，事件序 `runStarted → agentUserPrompt → agentTurnStart`；`AgentTurnStartEvent.Input` 保留向后兼容（其他宿主/旧消费方兜底渲染）。
+- 实测：事件 `messageId` 与 `messages.jsonl` 落盘 `id` 同值（判重根基）；desktop 按 sourceId 幂等判重，种子/回放双渲染根治（desktop `5eaf6e3`）。
+- 测试：全量 807 过（更新 1 个过时断言：`Agent_Should_Emit_Events` 的 `events[0]` 现为 `AgentUserPromptEvent` 且带 MessageId）；glm-5.3-flash 不支持 `--thinking off`（能力未配 off 档，run 直接 failed，属预期行为）。
+
 ## 当前问题与改进方向
 
 ### 当前待办
