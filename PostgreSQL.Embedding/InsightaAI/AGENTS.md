@@ -339,7 +339,7 @@ Percho fork 桌面工作台（`docs/architecture/percho-fork-design.md`，分支
 - **P2.3 历史回放主体已完成**（2026-10-12/13）：session replay（desktop `c72e2de`，`messages.jsonl` → SessionMessage 投影 + EISDIR 容错）、resume via registerHandle（`6845671`）、标题链路（run.started.title 有界生成 + `session_info_changed` 回填，desktop `25b0a02` / 主仓库 `2c7757a`，CLI 版本 alpha.5）。验收正常路径已通。
 - **品牌重命名**：桌面 UI 文案 Percho → Insighta（`3a464d7`）；协议名不动（`@percho/*`、`window.PerchoUI`、`percho-lan-token`、`~/.percho/`）。
 - **数据源决策（元培 2026-10-13）**：`~/.percho/daily` 旧数据不迁移，desktop 完全以 Insighta 会话为数据源。
-- **遗留**：TODO #25 强杀后悬空 tool_call resume 400（分析定论、修复暂缓）；下一站 P2.5 设置域切换（`run --model` + `config get --json` 契约面），P2.4 LAN 靠后。
+- **遗留**：TODO #25 强杀后悬空 tool_call resume 400（分析定论、修复暂缓）。P2.5 设置域与 LAN 已完成，见「桌面工作台进展：模型选择、LAN 与用量环（2026-11-07）」。
 
 ### Bash 执行超时兜底（9a2e2dd，2026-10-13）
 
@@ -362,6 +362,20 @@ Percho fork 桌面工作台（`docs/architecture/percho-fork-design.md`，分支
 - 拍板记录（元培）：命名 `capture_screen`；落盘 vs 内存字节选**落盘**（analyze 因此可拆）；Windows 用外部 PowerShell 编排而非 System.Drawing.Common（零新依赖）。设计文档 `docs/tools/capture-screen-design.md` 已按实现重写（V1 曾评估的"内存字节+一体分析"方案废弃，结论保留在文档调研节）。
 - chat thinking 接线（`de4cdb2`）：`ResolveChatThinking` 按 会话 model_overrides → 全局 model_defaults 解析，`run --thinking` / sessions update 落盘的档位在 chat 不再被静默无视；`config get/set primary_thinking`，空串=清除档位回模型默认（复用 `RunCommand.TryParseThinking`）。
 - 测试：Agent 412/412（+22：CaptureScreenToolTests 9 + ScreenCaptureServiceTests 13）、CLI 141/141。macOS/Linux 真机验证待做；`insighta chat` 实弹调用一次以验证装配双链（2026-09-20 装配缺口教训）。
+
+### 桌面工作台进展：模型选择、LAN 与用量环（2026-11-07）
+
+- **P2.5 设置域（模型选择与思考档位）已完成**：CLI 契约 `run --model/--thinking`、`sessions update`、`sessions list --json` 投影先行（Phase A，主仓库），桌面按方案 1 重构选择链路（Phase B，desktop `67ed0b7` 传 `--model-id` 等）。设计经 subagent 评审（3B/9M/6m/3n），交接与实施依据见 `docs/insighta-model-selection-handoff.md`（评审记录在 `insighta-model-selection-review.md`）。
+- **LAN observer Phase 0-3 全部完成**（desktop 仓库 `c6181fe` → `2c59e7f`）：Phase 0 接线 Insighta 内核 → Phase 1 observer 完成 → Phase 2 移动端 E2E 验证通过（root cause A closed）→ Phase 3 ask_user 移植 LAN web。LAN 双渲染问题（种子/回放竞态）已根治：用户消息按源 id 判重（`5eaf6e3`），结案归档见 `e85c3f9`；文档在 desktop 仓库 `docs/insighta-lan-observer.md`。
+- **用量环（context usage ring）已接线**（desktop `9b5b957`）：数据源为 CLI `agentContextUsageChanged` 事件（见下节），desktop 侧 event-mapper → bridge（`lastContextUsage` 缓存 + `getContextUsage`，resume 继承上一轮最后校准）→ shared session `context_usage` variant → renderer 环。CLI chat 侧不接线（维持现状），desktop 独享。改名同步提交 `0fd1b65`。
+
+### AgentContextUsageChanged 事件：CLI 双来源占用推送（2fd8167 / 2762a0e，2026-11-07）
+
+- `AgentContextUsageChangedEvent`（wire tag `agentContextUsageChanged`，由 `agentContextUsage` 改名而来，`2762a0e`；字段未变）：双来源占用推送——**请求前估算**（消息列表估算值，`AgentLoop.ContextUsageReportDeltaTokens = 50` 增量去抖，`isEstimated: true`）与**响应后校准**（LLM 返回 usage.input+output 真实值，`isEstimated: false`）。
+- 字段：`contextTokens` / `isEstimated` / `availableInputTokens`（预算口径 = MaxContextTokens − ReservedForOutput，与 compaction 三级阈值同源）/ `maxContextTokens` / `usageRatio`（0-100）。JSON 里冗余的 `type: "contextUsage"` 属性来自 C# 事件属性，消费方不使用。
+- 窗口来源链：`models.json` 的 `context_window` → `ContextBudget.Defaults`（无 glm 条目）→ 默认 128,000；desktop 可经 `--context-window` 显式传入（`config-service.ts` 仅在模型配置了窗口时传）。
+- 验证：`insighta run` 实测双态帧（估算 12.11% → 校准 15.32%），desktop typecheck + 32 项目标测试通过。设计文档 `docs/architecture/context-usage-event-design.md`（v2 定稿 `7912842`）。
+- 已知边界：`--thinking off` 对 effort 策略模型（如 glm-5.3-flash）直接 run.failed（能力目录只有 default/fast/balance/deep）；桌面侧 thinking 选项需按模型能力置灰。
 
 ## 当前问题与改进方向
 
@@ -387,6 +401,7 @@ Agent 服务生命周期已明确：当前 Agent 私有 Provider 只支持 Singl
 - 2026-09-10：工具结果 Artifact 事件/日志透出实机验证：会话内读取大会话文件触发落盘，预览含 artifact 脚注；历史会话 25 条 artifact 引用与落盘文件一一对应。`AgentArtifactRoundTripTests` 等 29/29 通过。
 - 2026-09-20：read_image 视觉工具实机验证：本地路径 + sinaimg URL + 中文 prompt 透传 + 未配置错误分支全部通过；glm-5.3-flash 实测收图。完整测试 598 项通过（新增 30 项）。
 - 2026-10-03：输出收尾管线实机验证——researcher 子 Agent 空文本（thinking 截断）→ 指令重试 ×2 → 续写 ×2 → 收敛全链路；同日两个真实调研任务（孙燕姿/田馥甄横向对比）各触发 1 轮续写（output 11.6K/17.3K tokens）后 Completed，会话历史无空 assistant 消息、最终消息单条完整。全量测试 616/616。
+- 2026-11-07：`AgentContextUsageChanged` 改名后全链路验证——构建 0 警告 0 错误，`insighta run` 实测估算帧（12.11%）与校准帧（15.32%）均携带新 wire tag，旧名消失；desktop 侧 8 文件同步改名，typecheck 三 workspace 全过、目标测试 32/32。双侧分别提交（主仓库 `2762a0e` / desktop `0fd1b65`）。
 - 2026-10-08：IPC stdin 阻塞修复 roundtrip 实测通过（19.1s，7 项全 PASS）；会话级权限持久化实弹验证——run1 回 allowAlways 后 permissions.json 落盘，run2 resume 同会话 0 次 permission.request 且 bash 正常执行。全量测试 420/420（新增 8）。
 - 2026-10-13：bash 超时兜底定向测试 4 项（超时终止+保留部分输出、外部取消 OCE、正常完成、BashTool 渲染）；`InsightaAI.Agent.Tests` 390/390、`InsightaAI.Agent.Cli.Tests` 103/103。
 
@@ -422,6 +437,8 @@ Agent 服务生命周期已明确：当前 Agent 私有 Provider 只支持 Singl
 | Agent Loop 研究 | `docs/references/agent-loop-research.md` |
 | 可观测性设计 | `docs/observability/observability-design.md` |
 | LLM 思考控制交接 | `docs/architecture/llm-reasoning-control-handoff.md` |
+| 上下文用量事件设计 | `docs/architecture/context-usage-event-design.md` |
+| 模型选择交接 | `docs/insighta-model-selection-handoff.md` |
 | Core Instructions | `src/InsightaAI.Agent/Prompts/core-instructions.txt` |
 | CLI 国际化资源清单 | `docs/i18n/` |
 

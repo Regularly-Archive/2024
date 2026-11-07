@@ -17,6 +17,6 @@
 | [references/](references/) | 外部研究、竞品与参考资料 |
 | [archives/](archives/) | 已替代的历史设计 |
 
-当前 LLM 思考控制工作可从 [交接手册](architecture/llm-reasoning-control-handoff.md) 开始；它记录未提交实现、测试状态和接手顺序。
+当前上下文用量事件（桌面用量环数据源）可从 [设计文档](architecture/context-usage-event-design.md) 开始；桌面模型选择与思考档位从 [交接说明](insighta-model-selection-handoff.md) 开始。LLM 思考控制已实施完成，实施记录与设计依据见 [交接手册](architecture/llm-reasoning-control-handoff.md)。
 
 文档重组优先保留原文件名和 Git 历史。内容合并、命名精简与 TODO 瘦身作为后续独立工作，避免目录迁移与大规模内容重写混在同一变更中。

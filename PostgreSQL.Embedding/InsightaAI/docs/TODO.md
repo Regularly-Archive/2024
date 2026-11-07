@@ -615,7 +615,7 @@ CliConfig (config.json) ←最终配置链路─ AgentFactory 映射 → AgentCo
 
 **后续阶段：**
 
-- [ ] 提供用户级 `reasoning_preference` 配置，并将其映射到主 Agent 的 `AgentConfig.ReasoningPreference`；默认仍为 `default`。
+- [x] 提供用户级 `reasoning_preference` 配置，并将其映射到主 Agent 的 `AgentConfig.ReasoningPreference`；默认仍为 `default`。（2026-10-23 完成：`config get/set primary_thinking`，chat 按 会话 model_overrides → 全局 model_defaults 解析）
 - [ ] 提供 CLI `/thinking`，支持查看当前偏好并在会话内显式切换 `default` / `fast` / `off` / `balance` / `deep`；不支持时给出能力目录中的明确原因。
 - [ ] 研究自动按任务难度选择档位的策略与可解释性；在没有可观测性数据和用户可控覆盖前，不自动启用。
 - [ ] 按供应商文档和真实请求逐模型扩大能力目录，保持未知模型只允许 `default` 的安全默认值。
