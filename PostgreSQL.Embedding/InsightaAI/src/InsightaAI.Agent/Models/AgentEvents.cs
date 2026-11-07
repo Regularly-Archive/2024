@@ -61,7 +61,7 @@ public enum AgentEventType
 [JsonDerivedType(typeof(AgentTurnEndEvent), "agentTurnEnd")]
 [JsonDerivedType(typeof(AgentErrorEvent), "agentError")]
 [JsonDerivedType(typeof(AgentContextCompactedEvent), "agentContextCompacted")]
-[JsonDerivedType(typeof(AgentContextUsageEvent), "agentContextUsage")]
+[JsonDerivedType(typeof(AgentContextUsageChangedEvent), "agentContextUsageChanged")]
 public abstract record AgentEvent
 {
     public abstract AgentEventType Type { get; }
@@ -200,7 +200,7 @@ public sealed record AgentContextCompactedEvent : AgentEvent
 /// LLM 响应完成后为 API 真实值（usage.input + output，即响应后的当前占用）。
 /// 分母为预算口径（MaxContextTokens − ReservedForOutput），与 compaction 三级阈值同源。
 /// </summary>
-public sealed record AgentContextUsageEvent : AgentEvent
+public sealed record AgentContextUsageChangedEvent : AgentEvent
 {
     public override AgentEventType Type => AgentEventType.ContextUsage;
 

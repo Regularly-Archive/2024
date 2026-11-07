@@ -1,13 +1,14 @@
-﻿# AgentContextUsageEvent 设计
+# AgentContextUsageChangedEvent 设计
 
 > 状态：✅ **已定稿**（2026-11-05 元培确认；触发粒度按 round 级别执行——每个 `message_end` 后真实校准）
-> 日期：2026-11-03 初稿 / 2026-11-05 v2 修订
+> 日期：2026-11-03 初稿 / 2026-11-05 v2 修订 / 2026-11-07 v3 改名
+> v3 改名要点（元培拍板）：事件更名 **AgentContextUsageChangedEvent**（wire: `agentContextUsageChanged`），desktop 内部事件名同步 `context_usage_changed`——与 `session_info_changed` 命名风格一致；估算帧 50-token 去抖 + 校准帧天然必变，"changed" 语义成立。
 > v2 修订要点：
 > 1. **混合口径**（拍板）：运行中保留字符估算 + 每次 LLM 响应完成后以真实 `usage.input + output` 校准——估算做过程、真实做终点
 > 2. 事件增加 `IsEstimated` 来源标志
 > 3. 新增 §3 口径权威性论证（与 compaction 触发同源）
 > 4. 新增 §9 LAN/移动端消费设计（v1 缺口）
-> 5. 修正 wire 形状笔误（`agentContextUsage` camelCase）、补 desktop mapper/类型工作量
+> 5. 修正 wire 形状笔误（`agentContextUsage` camelCase——v3 已更名 `agentContextUsageChanged`）、补 desktop mapper/类型工作量
 > 6. 明确 percent 统一策略与 80% 触发上限的展示语义
 
 ## 1. 背景与问题
@@ -37,7 +38,7 @@ Turn 2 结束 → 占用率 68% → 环刷新为 68%
 
 ## 2. 目标
 
-新增 `AgentContextUsageEvent`，让 desktop 端**事件驱动**地实时更新环形组件：
+新增 `AgentContextUsageChangedEvent`，让 desktop 端**事件驱动**地实时更新环形组件：
 
 1. **运行中**（每轮 LLM 请求前）：推估算值，保证环随对话推进而动；
 2. **响应后**（每次 LLM 响应完成）：推真实值（API `usage`），保证环在停顿时显示准确值。
@@ -85,7 +86,7 @@ desktop 现有 `getContextUsage()`（pi-backend.ts:811）透传 Pi 的 `tokens /
 ```csharp
 namespace InsightaAI.Agent.Models;
 
-public sealed record AgentContextUsageEvent : AgentEvent
+public sealed record AgentContextUsageChangedEvent : AgentEvent
 {
     public override AgentEventType Type => AgentEventType.ContextUsage;
 
@@ -117,7 +118,7 @@ public sealed record AgentContextUsageEvent : AgentEvent
 |------|-------------|---------|------|
 | `AgentContextCompactedEvent` | `PreCompactTokens` / `PostCompactTokens` | Compaction 完成时 | 紧随其后的 ContextUsage 事件（压缩后估算）自动反映低值 |
 | `AgentTurnEndEvent` | `AgentResult.EstimatedContextTokens` | Turn 结束时 | turn 级汇总统计，与本事件的 UI 推送职责不同，不冲突 |
-| **`AgentContextUsageEvent`（新增）** | `ContextTokens`（双来源）+ 预算三字段 | 请求前（估算）/ 响应后（真实） | 见 §5 |
+| **`AgentContextUsageChangedEvent`（新增）** | `ContextTokens`（双来源）+ 预算三字段 | 请求前（估算）/ 响应后（真实） | 见 §5 |
 
 ## 5. 触发位置与策略（双来源）
 
@@ -130,7 +131,7 @@ public sealed record AgentContextUsageEvent : AgentEvent
 var current = context.EstimateTokens();
 if (ShouldReportContextUsage(current))
 {
-    yield return new AgentContextUsageEvent
+    yield return new AgentContextUsageChangedEvent
     {
         SessionId = context.SessionId,
         ContextTokens = current,
@@ -154,7 +155,7 @@ if (ShouldReportContextUsage(current))
 
 ```csharp
 // AgentLoop.cs, LLM 响应处理完成后（usage 可用处）
-yield return new AgentContextUsageEvent
+yield return new AgentContextUsageChangedEvent
 {
     SessionId = context.SessionId,
     ContextTokens = usage.InputTokens + usage.OutputTokens,
@@ -188,7 +189,7 @@ AgentTurnStartEvent
   ↓
 CompactIfNeededAsync
   ↓
-AgentContextUsageEvent (IsEstimated=true)   ← 🆕 触发点①（压缩后 / LLM 请求前）
+AgentContextUsageChangedEvent (IsEstimated=true)   ← 🆕 触发点①（压缩后 / LLM 请求前）
   ↓
 AgentRoundStartEvent
   ↓
@@ -196,7 +197,7 @@ AgentRoundStartEvent
   ↓
 message_end（usage 可用）
   ↓
-AgentContextUsageEvent (IsEstimated=false)  ← 🆕 触发点②（响应后真实校准）
+AgentContextUsageChangedEvent (IsEstimated=false)  ← 🆕 触发点②（响应后真实校准）
   ↓
 AgentRoundEndEvent
   ↓
@@ -209,16 +210,16 @@ AgentTurnEndEvent（含最终 EstimatedContextTokens，turn 级汇总，与本�
 
 ## 7. Run 协议序列化
 
-在 `RunJsonlWriter` 中无需特殊处理——`AgentContextUsageEvent` 继承自 `AgentEvent`，走现有 `RunApplication` 透传逻辑（原样写入 run JSONL）。需在序列化层注册 discriminator：
+在 `RunJsonlWriter` 中无需特殊处理——`AgentContextUsageChangedEvent` 继承自 `AgentEvent`，走现有 `RunApplication` 透传逻辑（原样写入 run JSONL）。序列化 discriminator 经 `AgentEvents.cs` 的 `JsonDerivedType` attribute 声明：
 
 ```csharp
-AgentEventType.ContextUsage => typeof(AgentContextUsageEvent)
+[JsonDerivedType(typeof(AgentContextUsageChangedEvent), "agentContextUsageChanged")]
 ```
 
 **wire 形状**（修正 v1 笔误）：wire 协议用 `$type` 判别 + camelCase，与 `agentTurnStart` / `agentContextCompacted` 一致：
 
 ```json
-{ "$type": "agentContextUsage", "sessionId": "...", "contextTokens": 52000,
+{ "$type": "agentContextUsageChanged", "sessionId": "...", "contextTokens": 52000,
   "isEstimated": false, "availableInputTokens": 111416, "maxContextTokens": 127800 }
 ```
 
@@ -232,9 +233,9 @@ Insighta wire 事件到 Pi 形状 SessionEvent 的转换在 `packages/backend/sr
 
 ```typescript
 // InsightaWireEvent 联合类型加成员；mapEvent 加 case：
-case "agentContextUsage": {
+case "agentContextUsageChanged": {
     return {
-        type: "context_usage",          // Pi SessionEvent 命名风格（snake_case）
+        type: "context_usage_changed",          // Pi SessionEvent 命名风格（snake_case）
         sessionId: event.sessionId,
         tokens: event.contextTokens,
         contextWindow: event.maxContextTokens,
@@ -245,14 +246,14 @@ case "agentContextUsage": {
 }
 ```
 
-`packages/shared/src/session.ts` 的 SessionEvent 联合类型同步加 `context_usage` 成员（payload 复用 `ContextUsageInfo` 字段 + `availableInputTokens` / `isEstimated` 扩展）。
+`packages/shared/src/session.ts` 的 SessionEvent 联合类型同步加 `context_usage_changed` 成员（payload 复用 `ContextUsageInfo` 字段 + `availableInputTokens` / `isEstimated` 扩展）。
 
 ### 8.2 Reducer 直接消费（Insighta 会话主路径）
 
 事件自带全部字段，reducer 直接更新状态，**无需回查 API**：
 
 ```typescript
-case "context_usage": {
+case "context_usage_changed": {
     const info: ContextUsageInfo & { isEstimated?: boolean } = {
         tokens: event.tokens,
         contextWindow: event.contextWindow,
@@ -265,7 +266,7 @@ case "context_usage": {
 
 ### 8.3 Hook 与 Pi 会话兼容
 
-- `use-context-usage.ts` 的 `REFRESH_EVENTS` 加 `"context_usage"`：**Pi 会话**（无此事件）维持现有轮询路径，零干扰；Insighta 会话 reducer 主导后，该路径退化为兜底（初始拉取、异常兜底）；
+- `use-context-usage.ts` 的 `REFRESH_EVENTS` 加 `"context_usage_changed"`：**Pi 会话**（无此事件）维持现有轮询路径，零干扰；Insighta 会话 reducer 主导后，该路径退化为兜底（初始拉取、异常兜底）；
 - `ContextRing` 组件无需修改（已消费 `ContextUsageInfo`）；可选增强：`isEstimated=true` 时环半透明渲染；
 - 新会话页（sessionId null）行为不变。
 
@@ -280,9 +281,9 @@ case "context_usage": {
 
 **决策：后置为第二步**（desktop ContextRing 落地验证后实施），接口路径如下（SessionEvent 流已通，预计 +0.5 人日）：
 
-1. `packages/backend/src/lan/server.ts` 的 `handleEvent` 加 case：`event.type === "context_usage"` → broadcast SSE 帧 `event: "context_usage"`；
+1. `packages/backend/src/lan/server.ts` 的 `handleEvent` 加 case：`event.type === "context_usage_changed"` → broadcast SSE 帧 `event: "context_usage_changed"`；
 2. `packages/shared/src/lan.ts` 的 `LanSseFrame` 联合类型加成员；
-3. lan-web `store-pure.ts` reducer 加 case（stats 区新增占用显示）+ `store.ts` SSE 监听列表加 `"context_usage"`（**教训**：EventSource 对未监听的命名事件静默丢弃——ask/ask_resolved 曾因此漏接，见 insighta-lan-observer.md §Phase 3）；
+3. lan-web `store-pure.ts` reducer 加 case（stats 区新增占用显示）+ `store.ts` SSE 监听列表加 `"context_usage_changed"`（**教训**：EventSource 对未监听的命名事件静默丢弃——ask/ask_resolved 曾因此漏接，见 insighta-lan-observer.md §Phase 3）；
 4. 快照兜底：连接建立/重连时拉一次初始值（`getStats` 扩展字段或独立快照方法，随实施定）。
 
 ## 10. 与 getContextUsage API 的关系
@@ -293,7 +294,7 @@ case "context_usage": {
 - Pi 会话的持续性数据源；
 - LAN Observer 等被动观察者的快照兜底（§9）。
 
-`AgentContextUsageEvent` 是增量推送，两者互补，不替代。
+`AgentContextUsageChangedEvent` 是增量推送，两者互补，不替代。
 
 ## 11. 工作量（v2 修订）
 

@@ -113,7 +113,7 @@ public sealed class AgentLoop
             if (Math.Abs(estimatedUsage - lastReportedContextUsage) >= ContextUsageReportDeltaTokens)
             {
                 lastReportedContextUsage = estimatedUsage;
-                yield return new AgentContextUsageEvent
+                yield return new AgentContextUsageChangedEvent
                 {
                     AgentId = _config.Id,
                     ContextTokens = estimatedUsage,
@@ -520,14 +520,14 @@ public sealed class AgentLoop
     /// 响应完成后消息列表已追加 output 部分，两者之和才是「响应后的当前占用」；
     /// 只取 input 会系统性偏低一个 output 的量。usage 为 null（流式未上报）时返回 null，跳过校准。
     /// </summary>
-    private AgentContextUsageEvent? CreateRealContextUsageEvent(ILoopContext context, TokenUsage? usage)
+    private AgentContextUsageChangedEvent? CreateRealContextUsageEvent(ILoopContext context, TokenUsage? usage)
     {
         if (usage == null)
         {
             return null;
         }
 
-        return new AgentContextUsageEvent
+        return new AgentContextUsageChangedEvent
         {
             AgentId = _config.Id,
             ContextTokens = usage.InputTokens + usage.OutputTokens,

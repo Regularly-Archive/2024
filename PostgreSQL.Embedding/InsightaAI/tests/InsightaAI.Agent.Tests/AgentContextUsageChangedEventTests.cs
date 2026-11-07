@@ -1,4 +1,4 @@
-﻿using System.Text.Json;
+using System.Text.Json;
 using InsightaAI.Agent;
 using InsightaAI.Agent.Abstractions;
 using InsightaAI.Agent.Context;
@@ -11,11 +11,11 @@ using Xunit;
 namespace InsightaAI.Agent.Tests;
 
 /// <summary>
-/// AgentContextUsageEvent 时序测试：每轮 LLM 请求前推估算事件（50 token 对称去抖），
+/// AgentContextUsageChangedEvent 时序测试：每轮 LLM 请求前推估算事件（50 token 对称去抖），
 /// 每次 LLM 响应完成后推真实校准事件（usage.input + output）。
 /// 口径为预算分母（MaxContextTokens − ReservedForOutput），与 compaction 阈值同源。
 /// </summary>
-public sealed class AgentContextUsageEventTests
+public sealed class AgentContextUsageChangedEventTests
 {
     private const int MaxContextTokens = 2000;
     private const int ReservedForOutput = 500;
@@ -28,7 +28,7 @@ public sealed class AgentContextUsageEventTests
 
         var events = await CollectEventsAsync(agent);
 
-        var usageEvents = events.OfType<AgentContextUsageEvent>().ToList();
+        var usageEvents = events.OfType<AgentContextUsageChangedEvent>().ToList();
         Assert.Equal(2, usageEvents.Count);
 
         var estimated = usageEvents[0];
@@ -71,8 +71,8 @@ public sealed class AgentContextUsageEventTests
 
         var events = await CollectEventsAsync(agent);
 
-        var estimatedEvents = events.OfType<AgentContextUsageEvent>().Where(e => e.IsEstimated).ToList();
-        var realEvents = events.OfType<AgentContextUsageEvent>().Where(e => !e.IsEstimated).ToList();
+        var estimatedEvents = events.OfType<AgentContextUsageChangedEvent>().Where(e => e.IsEstimated).ToList();
+        var realEvents = events.OfType<AgentContextUsageChangedEvent>().Where(e => !e.IsEstimated).ToList();
 
         // 每轮循环顶部 1 个估算，每次响应后 1 个真实
         Assert.Equal(2, estimatedEvents.Count);
@@ -97,7 +97,7 @@ public sealed class AgentContextUsageEventTests
 
         var events = await CollectEventsAsync(agent);
 
-        var usageEvents = events.OfType<AgentContextUsageEvent>().ToList();
+        var usageEvents = events.OfType<AgentContextUsageChangedEvent>().ToList();
         // usage 未上报：只发估算事件，不发真实校准
         Assert.Single(usageEvents);
         Assert.True(usageEvents[0].IsEstimated);
@@ -107,7 +107,7 @@ public sealed class AgentContextUsageEventTests
     public void WireSerialization_UsesCamelCaseDiscriminator_AndRoundTrips()
     {
         var options = new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
-        var agentEvent = new AgentContextUsageEvent
+        var agentEvent = new AgentContextUsageChangedEvent
         {
             AgentId = "wire-agent",
             ContextTokens = 52000,
@@ -118,14 +118,14 @@ public sealed class AgentContextUsageEventTests
 
         var json = JsonSerializer.Serialize<AgentEvent>(agentEvent, options);
 
-        Assert.Contains("\"$type\":\"agentContextUsage\"", json);
+        Assert.Contains("\"$type\":\"agentContextUsageChanged\"", json);
         Assert.Contains("\"contextTokens\":52000", json);
         Assert.Contains("\"isEstimated\":false", json);
         Assert.Contains("\"availableInputTokens\":111416", json);
         Assert.Contains("\"maxContextTokens\":127800", json);
         Assert.Contains("\"usageRatio\":", json);
 
-        var deserialized = Assert.IsType<AgentContextUsageEvent>(JsonSerializer.Deserialize<AgentEvent>(json, options));
+        var deserialized = Assert.IsType<AgentContextUsageChangedEvent>(JsonSerializer.Deserialize<AgentEvent>(json, options));
         Assert.Equal(agentEvent.ContextTokens, deserialized.ContextTokens);
         Assert.Equal(agentEvent.IsEstimated, deserialized.IsEstimated);
         Assert.Equal(agentEvent.AvailableInputTokens, deserialized.AvailableInputTokens);
