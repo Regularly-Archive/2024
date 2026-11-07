@@ -687,13 +687,17 @@ public class Agent : IDisposable
         var userMessage = Message.FromUser(input);
         await loopContext.AddMessageAsync(userMessage);
 
-        var userPromptEvent = new AgentUserPromptEvent() { AgentId = sessionId, Input = input };
+        var userPromptEvent = new AgentUserPromptEvent() { AgentId = sessionId, Input = input, MessageId = userMessage.Id };
         LogEvent(userPromptEvent, sessionId);
 
         TriggerUserPromptHooks(
             CreateHookContext(sessionId, userPromptEvent),
             userMessage,
             cancellationToken);
+
+        // 用户消息权威事件：写盘（AddMessageAsync）之后、turn 之前进入公开事件流，
+        // 消费者以 MessageId 与历史种子跨源判重，根治 LAN 双渲染。
+        yield return userPromptEvent;
 
         await foreach (var evt in agentLoop.RunAsync(loopContext, cancellationToken))
         {

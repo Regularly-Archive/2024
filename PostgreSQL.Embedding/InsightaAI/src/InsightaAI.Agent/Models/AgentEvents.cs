@@ -70,13 +70,16 @@ public abstract record AgentEvent
 }
 
 /// <summary>
-/// Agent 已接收用户输入。该事件用于 Hook 上下文，不会通过 Agent 的公开事件流转发。
-/// 用户消息内容作为 Hook 的瞬时参数传递，避免进入通用事件载荷。
+/// Agent 已接收用户输入。进入 Agent 的公开事件流，是用户消息的权威事件：
+/// 消费者应以本事件（而非 AgentTurnStartEvent.Input）渲染用户消息行。
 /// </summary>
 public sealed record AgentUserPromptEvent : AgentEvent
 {
     public override AgentEventType Type => AgentEventType.UserPrompt;
     public required string Input { get; init; }
+
+    /// <summary>用户消息唯一 id（与 Message.Id/MessageRecord.Id 同源），供跨源（事件流/历史种子）精确判重；旧版生产者为 null。</summary>
+    public string? MessageId { get; init; }
 }
 
 /// <summary>

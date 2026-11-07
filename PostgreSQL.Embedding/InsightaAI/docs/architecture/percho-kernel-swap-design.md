@@ -67,7 +67,7 @@ Percho 的 SessionEvent = `Exclude<AgentEvent, "agent_end">` + 扩展（`pi-codi
 
 | Insighta 事件 | 去向 |
 |---|---|
-| `AgentUserPromptEvent`（不进公开流） | Hook 专用，映射层不接触 |
+| `AgentUserPromptEvent {Input, MessageId?}` | **进公开事件流**（2026-11-06 正名，CLI `4665c7a`）：映射为 `message_start(user)` 且携带 `messageId`，是用户消息权威事件；旧版（Hook 专用不进流）的会话由 `AgentTurnStartEvent.Input` 兜底合成 |
 | `AgentErrorEvent {ErrorMessage, Recoverable}` | Percho LLM error 卡机制（§4-D）的补充信号源 |
 | `AgentToolProgressEvent.Heartbeat` | 终端心跳，桌面端可降级为"仍在执行"状态文本 |
 
