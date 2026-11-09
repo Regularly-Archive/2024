@@ -786,9 +786,9 @@ CliConfig (config.json) ←最终配置链路─ AgentFactory 映射 → AgentCo
 
 **S1 桌面可观察闭环（最高优先，约 2-3 天）：**
 
-- [ ] CLI：`CliInsightaSubagentAdapter` 委派结果填 `ToolResult.Metadata`（agent / model / tokens / childSessionId / artifactsDir）；Metadata 管道现成，经 `AgentToolEndEvent` → run 协议三层透传，零新机制
+- [~] CLI：`CliInsightaSubagentAdapter` 委派结果填 `ToolResult.Metadata`（agent / model / tokens / childSessionId / artifactsDir）——部分落地（2026-11-09）：`SubagentInvocationResult.SessionId`（裸 id）与 `SessionReference`（可打开绝对路径）字段已实现并经脚注透出，pi 外部子代理同享同一契约；剩余：组装 `ToolResult.Metadata` 字典（agent / model / tokens）与 desktop 侧消费
 - [ ] desktop：event-mapper 按 `extractSubagentRuns` 结构检测组装 details → `SubagentRunData` → SubagentRunCard 点亮
-- [ ] 子会话只读检视：以 childSessionId 走现成 session replay（替代上游 Percho 的 sessionFile 裸路径字段）
+- [~] 子会话只读检视：Insighta 子会话走 childSessionId + session replay；pi 子会话已有 SessionReference（会话 JSONL 绝对路径，主 Agent 可直接 read_file 回查），desktop 检视形态待定
 
 **S2 定义与权限补齐（约 2-3 天）：**
 
@@ -830,9 +830,34 @@ CliConfig (config.json) ←最终配置链路─ AgentFactory 映射 → AgentCo
 
 ---
 
+### 36. delegate_batch 并行委托（已完成，2026-11-09）
+
+- [x] `Tools/BatchDelegateTool.cs`：1-10 路原子委托一次调用，每路独立子会话与独立结果；单路失败（如上游限流）不传染成功路，失败路可单独 `delegate` 补跑
+- [x] `Tools/DelegationToolNames.cs`：委派族工具名的单一事实来源（Single/All），防子代理深度逃逸；reviewer 复核确认 `delegate` / `delegate_batch` 全覆盖、无散落硬编码
+- [x] `ToolArgumentReader` 批量解析支持；chat / run 双宿主接线
+- [x] 实测：3 路并行启动间隔 ~6ms，总耗时 ≈ 最慢单任务（2.9× 收益）；限流部分失败的容错语义验证（4 并发挂 3 → 3 并发挂 1 → 单跑全过 → 混合编组 4 并发全过，结论：上游是滚动速率窗口而非固定并发上限）
+- [x] `BatchDelegateToolTests`（stub 进程驱动，265 行）；已合入 `research/desktop-ui`（d57b0db）
+
+### 37. pi 外部子代理——派发形态（已完成，2026-11-09，范围拍板）
+
+**动机：** 指挥 codex / claude code 缺乏正经 CLI 协议；Pi（piagent.fyi）的 `--mode json` / `--mode rpc` 提供文档化的宿主驱动契约，以它练手外部子代理。**范围拍板（元培）：只做派发任务（json 模式单次委托）；RPC 长驻多回合 / steer / followUp 明确不做。**
+
+- [x] 单一 `delegate` 入口按 AdapterKey 路由：`PiSubagentDefinition` + `CliPiSubagentAdapter`（spawn `pi --mode json`，消费事件流至 `agent_settled`），`SubagentDispatcher` 零改动
+- [x] storage 路径接口：`IMessageStorage.GetSessionDirectory(sessionId)` 默认 null / `JsonlMessageStorage` 实现——两个 adapter 的会话路径全部从 storage 派生，磁盘布局成为 storage 私有细节（pi review 指出的硬编码重复就此解决）
+- [x] `SubagentInvocationResult.SessionId`（裸 UUID，按 pi 文件名 `{timestamp}_{id}.jsonl` 以 `Guid.TryParse` 解析）与 `SessionReference`（可打开的绝对路径）分离；脚注 `[subagent session: <path>]` 供主 Agent 回查 pi 原始历史
+- [x] 安全决策（已记录）：pi 会话 JSONL 绕过 `ToolResultProcessor` 脱敏管道，pi 读过的内容原样落盘；`invocationId` / `parentSessionId` 路径段白名单（ASCII 字母数字 + 连字符，拒绝 Windows 保留设备名 CON/PRN/AUX/NUL/COM#/LPT#）
+- [x] pi-coder 定义（`~/.insighta/subagents/pi-coder/`）：模型走智谱 Anthropic 兼容端点（`api: anthropic-messages`，与主代理同模型池）
+- [x] 混合编组实弹（2 Insighta + 2 pi 一次 delegate_batch）：4 路全过；两套引擎独立统计 .cs 文件数交叉吻合（240→244 差值恰为 pi 合并新增文件）；pi 的 git log 看到主仓库合并提交（工作目录继承宿主）；两个 pi 进程启动差 7ms
+- [x] pi 交叉 review：判定四个核心文件跨平台无 blocker（`UseShellExecute=false` + 显式 node 路径、`OperatingSystem.IsWindows()` guard、全程 `Path.Combine`）；采纳两条修复（`ExtractSessionId` GUID 守卫、保留设备名拒绝）
+- [ ] 遗留小项（低优先）：working directory 配置化（`PiSubagentDefinition` 决策留后续迭代）、`PiProcessResolver` 的 node 解析打磨
+- **教训：** 消费 pi 事件流必须读到自然结束，管道早闭（如 PowerShell `Select-Object -First 1` 掐死 stdout）会导致 pi 会话不落盘
+- 已合入 `research/desktop-ui`（merge ec16181）
+
+---
+
 ## 当前优先级
 
-已完成：Dashboard 拆分与 Anthropic 归一化（#17），以及 MCP Telemetry tag 命名分层与去重（#12）。后续可观测性工作保留 Agent Dashboard 的 Turn 指标、低基数行为指标评估和 Jaeger Trace Drilldown；见 `observability/observability-design.md` §8。
+已完成：Dashboard 拆分与 Anthropic 归一化（#17），MCP Telemetry tag 命名分层与去重（#12），delegate_batch 并行委托（#36），pi 外部子代理派发形态（#37，RPC 明确不做）。#34 S1 的 SessionId / SessionReference 契约已落地，desktop 接线（Metadata 组装 + SubagentRunCard）仍在待办。后续可观测性工作保留 Agent Dashboard 的 Turn 指标、低基数行为指标评估和 Jaeger Trace Drilldown；见 `observability/observability-design.md` §8。
 
 1. Subagent 可观察闭环（#34 S1）：delegate 结果 Metadata 透出 → desktop SubagentRunCard 点亮；子会话检视走 childSessionId + session replay。
 2. todo 工具（#35 T1 → T2）：核心内置 `todo` 整表替换 + 压缩挂点 → desktop TodoPanel 接线。

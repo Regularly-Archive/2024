@@ -396,11 +396,26 @@ Percho fork 桌面工作台（`docs/architecture/percho-fork-design.md`，分支
 - **todo 设计定案**：核心内置工具 `todo`，整表替换，`content + status(pending|in_progress|completed)` 三态，不做 id/priority/activeForm/依赖；**不建独立存储**——todo 进会话消息流，回放取最后一次工具结果即清单（resume 零恢复、desktop 回放/实时同源、经 `AgentToolEndEvent` 预览透出，无需新事件）；压缩对抗 = MicroCompact 层 todo 结果保持 Preview 级 + SessionMemoryCompact 强制保留清单原文；desktop `getTodos` 从回放投影取数点亮 TodoPanel，CLI 不加面板。
 - **不做清单**：message-board 协作、完整 activation 树、FleetView 编排面板、background 委派变体（`run --profile` 协议在，按需启用）、OS 沙箱（远期）。五方对比反证强制深度 1 正确（DSH 亦需 maxDepth 限深）。
 
+### delegate_batch 并行委托（2026-11-09，d57b0db 已合入）
+
+- `BatchDelegateTool`：1-10 路原子委托一次调用，每路独立子会话与结果，单路失败（如上游限流）不传染成功路，失败路单独 `delegate` 补跑即可；`DelegationToolNames` 是委派族工具名单一事实来源（防子代理深度逃逸）。
+- 实测：3 路并行启动间隔 ~6ms、总耗时 ≈ 最慢单任务（2.9× 收益）。限流结论修正：上游是滚动速率窗口而非固定并发上限（4 并发曾挂 3，同日混合编组 4 并发全过）。
+
+### pi 外部子代理——派发形态（2026-11-09，merge ec16181 已合入）
+
+- **动机与范围拍板（元培）**：指挥 codex / claude code 缺正经 CLI 协议，Pi（piagent.fyi）的 `--mode json` 提供文档化宿主契约，以它练手；**pi 侧只做派发任务，RPC 长驻多回合 / steer / followUp 明确不做**。
+- 单一 `delegate` 入口按 AdapterKey 路由（契约当初已预留）：`PiSubagentDefinition` + `CliPiSubagentAdapter`（spawn `pi --mode json`，事件流消费至 `agent_settled`），`SubagentDispatcher` 零改动。pi-coder 定义在 `~/.insighta/subagents/pi-coder/`，模型走智谱 Anthropic 兼容端点（与主代理同池），pi 配置 `~/.pi/agent/models.json`（`api: anthropic-messages`）。
+- storage 路径接口：`IMessageStorage.GetSessionDirectory(sessionId)` 默认 null / `JsonlMessageStorage` 实现——两个 adapter 的会话路径全部从 storage 派生，磁盘布局成为 storage 私有细节。
+- `SubagentInvocationResult.SessionId`（裸 UUID，按文件名 `Guid.TryParse` 解析）与 `SessionReference`（可打开绝对路径）分离；脚注 `[subagent session: <path>]` 供主 Agent 回查 pi 原始历史。pi 会话按委托持久化在 `{父会话目录}/pi/{invocationId}/`。
+- 安全决策（已记录）：pi 会话 JSONL 绕过 `ToolResultProcessor` 脱敏管道（原样落盘）；`invocationId` / `parentSessionId` 路径白名单拒绝 Windows 保留设备名。pi 交叉 review 判定跨平台无 blocker。
+- 混合编组实弹（2 Insighta + 2 pi 一次 delegate_batch 全过）：两套引擎独立统计仓库 .cs 文件数交叉吻合、pi 的 git log 看到主仓库合并提交（工作目录继承宿主）、两个 pi 进程启动差 7ms。
+- **教训：** 消费 pi 事件流必须读到自然结束，管道早闭（如 `Select-Object -First 1` 掐死 stdout）会导致 pi 会话不落盘。
+
 ## 当前问题与改进方向
 
 ### 当前待办
 
-1. **Subagent 可观察闭环（#34 S1）** — delegate 结果 Metadata 透出 → desktop SubagentRunCard 点亮；子会话检视走 childSessionId + session replay。
+1. **Subagent 可观察闭环（#34 S1）** — SessionId / SessionReference 契约已落地（两类 adapter 共享，脚注透出）；剩余：组装 `ToolResult.Metadata`（agent / model / tokens）→ desktop SubagentRunCard 点亮；子会话检视 Insighta 走 childSessionId + session replay，pi 走 SessionReference 文件回查。
 2. **todo 工具（#35）** — 核心内置 `todo` 整表替换 + 压缩挂点（T1）→ desktop TodoPanel 接线（T2）；不建独立存储。
 3. **Subagent 权限补齐（#34 S2）** — per-agent deny patterns、拒绝原因枚举化、`insighta subagents` 命令面查漏。
 4. **Memory 自动注入校准** — 用本地候选筛选日志和真实会话调整初始覆盖门槛。
@@ -414,6 +429,7 @@ Agent 服务生命周期已明确：当前 Agent 私有 Provider 只支持 Singl
 
 ## 最近验证
 
+- 2026-11-09：delegate_batch 与 pi 外部子代理双实验收官并合入 `research/desktop-ui`。delegate_batch 两轮测试（3 路 6ms 并行 / 限流部分失败隔离）；pi 派发实弹（json 事件流、会话落盘、SessionReference 回查，文件名 UUID == pi header id）；pi 交叉 review 跨平台无 blocker；混合编组（2 Insighta + 2 pi）4 路全过、.cs 文件计数交叉吻合。Subagents.Tests 69/69、Cli.Tests 144/144、Agent.Tests 446/446。
 - 2026-08-04：MemoryManager 与 SqliteMemoryProvider 定向测试 42 项通过，覆盖自动快照筛选、访问计数和 SQLite FTS 行为。
 - 2026-08-11：协议感知多行输入在 Windows Terminal 与 Warp 实机验证通过，包括 Shift/Ctrl+Enter、bracketed paste、Win32 Input Mode 与控制序列清理。
 - 2026-08-12：CLI 对话时间线、挂起缩进、交互选项对齐和后台标题生成完成实机验证；完整测试 401 项通过。
