@@ -2,6 +2,7 @@ using InsightaAI.Agent.Abstractions;
 using InsightaAI.Agent.Cli.Models;
 using InsightaAI.Agent.Models;
 using InsightaAI.Agent.Storage;
+using InsightaAI.Agent.Tools;
 using InsightaAI.Agents.Subagents.Definitions;
 using InsightaAI.Agents.Subagents.Invocation;
 using InsightaAI.LLM.Abstractions;
@@ -249,7 +250,7 @@ public sealed class CliInsightaSubagentAdapter : ISubagentAdapter
 
     private IReadOnlyList<string> CreateExcludedToolNames(InsightaSubagentCapabilities requested)
     {
-        var excluded = new List<string> { "delegate" };
+        var excluded = new List<string>(DelegationToolNames.All);
         AddGroupWhenUnavailable(excluded, requested.EnableSkills, SkillToolNames);
         AddGroupWhenUnavailable(excluded, requested.EnableMcp, McpToolNames);
         AddGroupWhenUnavailable(excluded, requested.EnableMemory, MemoryToolNames);

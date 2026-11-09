@@ -573,6 +573,7 @@ public sealed class ChatApplication : IChatApplication
         var catalog = new LocalSubagentDefinitionStore();
         var handler = new CliSubagentDelegationHandler(catalog, dispatcher, template.UserId!);
         toolRegistry.Register(new DelegateTool(handler));
+        toolRegistry.Register(new BatchDelegateTool(handler));
     }
 
     private static ISummaryService CreateSummaryService(

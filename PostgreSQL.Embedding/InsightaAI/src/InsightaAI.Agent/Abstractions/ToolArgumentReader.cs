@@ -110,6 +110,40 @@ internal sealed class ToolArgumentReader
         };
     }
 
+    /// <summary>
+    /// Reads an array parameter as raw JSON elements. The schema must declare the parameter as an
+    /// array, but item types are not enforced here so object-array schemas are supported.
+    /// </summary>
+    public JsonElement[] GetArray(string key)
+    {
+        EnsureType(key, "array");
+        if (!TryGetValue(key, out var argumentValue))
+        {
+            if (_required.Contains(key))
+                throw new ArgumentException($"Missing required parameter: {key}");
+
+            return Array.Empty<JsonElement>();
+        }
+
+        if (argumentValue is JsonElement { ValueKind: JsonValueKind.Array } jsonArray)
+            return jsonArray.EnumerateArray().ToArray();
+
+        // ToolRegistry converts JSON arrays to object[], while direct callers may pass collections.
+        if (argumentValue is IEnumerable enumerable && argumentValue is not string)
+        {
+            return enumerable.Cast<object?>()
+                .Select(item => item switch
+                {
+                    JsonElement element => element,
+                    null => throw TypeError(key, "an array"),
+                    _ => JsonSerializer.SerializeToElement(item)
+                })
+                .ToArray();
+        }
+
+        throw TypeError(key, "an array");
+    }
+
     public string[] GetStringArray(string key)
     {
         return TryGetStringArray(key, out var value) ? value! : Array.Empty<string>();

@@ -33,7 +33,7 @@ public sealed class RunApplication
         ["save_memory", "update_memory", "delete_memory", "search_memory", "get_user_profile"];
     private static readonly string[] NonInteractiveDefaultDeniedTools =
     [
-        "ask_user", "delegate", "bash", "write_file", "edit_file", "web_fetch", "web_search",
+        "ask_user", .. DelegationToolNames.All, "bash", "write_file", "edit_file", "web_fetch", "web_search",
         .. SkillToolNames,
         .. McpToolNames,
         .. MemoryToolNames
@@ -515,7 +515,7 @@ public sealed class RunApplication
         // ask_user is intentionally not excluded: it is not part of AddBuiltInTools, and IPC mode
         // registers it explicitly with an IPC-backed handler. Excluded names also reject later
         // Register() calls, so keeping it here would block the IPC registration.
-        return registry.Exclude(["delegate"]);
+        return registry.Exclude(DelegationToolNames.All);
     }
 
     private static ToolRegistry CreateProfileToolRegistry(
@@ -568,7 +568,7 @@ public sealed class RunApplication
 
     private static IReadOnlyList<string> CreateExcludedToolNames(InsightaSubagentCapabilities requested)
     {
-        var excluded = new List<string> { "delegate" };
+        var excluded = new List<string>(DelegationToolNames.All);
         AddGroupWhenUnavailable(excluded, requested.EnableSkills, SkillToolNames);
         AddGroupWhenUnavailable(excluded, requested.EnableMcp, McpToolNames);
         AddGroupWhenUnavailable(excluded, requested.EnableMemory, MemoryToolNames);

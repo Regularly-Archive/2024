@@ -34,7 +34,7 @@ public class DelegateTool : ITool, IToolResultProjector
         _delegateHandler = delegateHandler;
     }
 
-    public string Name => "delegate";
+    public string Name => DelegationToolNames.Delegate;
 
     /// <summary>
     /// A subagent's final response is a reusable work product. Persist it even when it is small,
@@ -49,7 +49,7 @@ public class DelegateTool : ITool, IToolResultProjector
 
     public ToolDefinition Definition => new()
     {
-        Name = "delegate",
+        Name = DelegationToolNames.Delegate,
         Description = "Delegate a task to another agent. Use this when you need help from a specialized agent.",
         Schema = JsonSerializer.Deserialize<JsonElement>(@"{
             ""type"": ""object"",
