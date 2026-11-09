@@ -712,13 +712,21 @@ CliConfig (config.json) ←最终配置链路─ AgentFactory 映射 → AgentCo
 
 ---
 
-### 29. Chat resume 不消费会话 thinking override（现状缺口，2026-10-19）
+### 29. Chat resume 不消费会话 thinking override（已完成，2026-11-08）
 
 **背景**：run 协议已有完整 thinking 解析链（`--thinking` 覆盖 > `session.ModelOverrides.Primary.Thinking` > 全局 `model_defaults` → `options.ThinkingPreference`），且 `run.started` 已暴露生效档位（`provider` + `thinking` 字段）供 desktop UI 同步。但 ChatApplication 创建 Agent 时从未设置 `ThinkingPreference`——desktop 用 run 建的会话（如 `thinking=deep`），在终端 chat resume 时静默回落模型默认，两种入口行为不对称。
 
-- [ ] `Apps/Chat/ChatApplication.cs` agentOptions 构造处补 `ThinkingPreference = session.ModelOverrides?.Primary.Thinking ?? config.ModelDefaults.Primary.Thinking`
-- [ ] 决策：chat 内 `/model` 切换重建 Agent（`HandleModelSwitch`）是否同样携带 thinking override
-- [ ] 行为变更需实弹验证：chat resume 生效落盘档位、`sessions update --thinking` 后 resume 一致性、与全局 `model_defaults` 的合并顺序与 run 侧解析链对齐
+**完成记录：**
+
+- [x] 启动/resume 路径（de4cdb2，2026-10-23）：`ExecuteAsync` 经 `ResolveChatThinking`（会话 override → 全局 `model_defaults`）填 `ThinkingPreference`
+- [x] `/model` 切换路径（2026-11-08）：`HandleModelSwitchAsync` 重建 Agent 时补同一表达式 `ThinkingPreference = ResolveChatThinking(session, config)`。决策依据：落盘侧切换只改 `Primary.Model`、保留 `Thinking`，即持久化语义上档位存活，重建不消费则静默丢失；非 default 档位必须随切换覆盖，否则新模型应用不到当前推理强度。新模型不支持当前档位时按既有设计显式报错（不静默降级）
+- [x] 验证（探针法，无需 TTY）：`sessions update --model deepseek/deepseek-v4-pro`（无能力目录条目，仅 default）+ 会话 `thinking=deep` → `run --session` resume 第一轮即报 `does not declare support for reasoning preference 'deep'`，证明切换落盘后档位被重建 Agent 消费；chat `/model` 与之共享同一解析表达式。CLI 测试 144/144
+
+**顺带发现的 chat thinking 相关缺口：**
+
+- [x] **welcome 显示 thinking 档位（已完成，2026-11-08）**：`ShowWelcome` 以 `Model: {model}/{thinking}` 格式展示合并后的最终生效档位（会话 override → 全局 `model_defaults`），default 也显式展示。实弹验证：无 override 会话显示 `glm-5.3/deep`（档位落全局层），会话 `--thinking fast` 显示 `glm-5.3-flash/fast`。
+- [ ] **chat 非交互 unhandled crash**：chat 无非交互入口（run 才是协议化入口，属设计现状），但管道 stdin 下 `MultiLineTextPrompt` 抛异常一路冒到顶层 unhandled crash（`RunChatLoopAsync` 的 `PromptUser`），应捕获后友好退出。修复量级：小。
+- [ ] **chat 内无 thinking 切换入口**：`/model` 只切模型，改档位需退出会话 `sessions update --thinking` 或走 desktop UI；run 有 `--thinking`、desktop 有档位选择器（P2.5），chat 是三入口中唯一洼地。候选形态：`/thinking <level>` 独立命令或 `/model <name> <level>` 扩展，涉及 slash 命令注册与本地化。修复量级：中。
 
 ### 30. `run` 非交互模式长 thinking 阶段静默中断（2026-10-23，复现 3/3）
 

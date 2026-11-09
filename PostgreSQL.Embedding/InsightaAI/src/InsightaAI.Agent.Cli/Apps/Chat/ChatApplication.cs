@@ -169,8 +169,8 @@ public sealed class ChatApplication : IChatApplication
         RegisterDelegationTool(toolRegistry, agentOptions);
         var agent = await _agentFactory.CreateAsync(agentOptions);
 
-        // 显示欢迎信息
-        _renderer.ShowWelcome(providerName, model.ModelId, session.SessionId, toolRegistry.GetDefinitions().Length, availableSkills.Count);
+        // 显示欢迎信息（thinking 归一化为小写档位，null = 模型默认 → default）
+        _renderer.ShowWelcome(providerName, model.ModelId, primaryThinking?.ToString().ToLowerInvariant() ?? "default", session.SessionId, toolRegistry.GetDefinitions().Length, availableSkills.Count);
         _renderer.ShowHistory(session.Messages);
 
         // 运行对话循环
@@ -397,7 +397,8 @@ public sealed class ChatApplication : IChatApplication
         // 释放旧 agent
         currentAgent.Dispose();
 
-        // 用新模型重建 Agent
+        // 用新模型重建 Agent（thinking 与启动/resume 同链：会话 override → 全局 model_defaults；
+        // 非 default 档位必须随切换覆盖，否则新模型应用不到当前推理强度）
         var agentOptions = new AgentCreationOptions
         {
             Config = config,
@@ -409,7 +410,8 @@ public sealed class ChatApplication : IChatApplication
             SummaryService = summaryService,
             McpRegistry = mcpRegistry,
             SessionId = session.SessionId,
-            UserId = userId
+            UserId = userId,
+            ThinkingPreference = ResolveChatThinking(session, config)
         };
         RegisterDelegationTool(toolRegistry, agentOptions);
         var newAgent = await _agentFactory.CreateAsync(agentOptions);

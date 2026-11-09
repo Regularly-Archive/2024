@@ -361,6 +361,7 @@ Percho fork 桌面工作台（`docs/architecture/percho-fork-design.md`，分支
 - 权限三条线：chat 审批名单（`AgentFactory` ToolPermissionHook）加入 `capture_screen`；run IPC 全工具审批自动覆盖（`IpcPermissionHook` 仅放行 ask_user）；run 默认模式无 hook（与 bash 同待遇）；子 Agent 白名单制天然排除。
 - 拍板记录（元培）：命名 `capture_screen`；落盘 vs 内存字节选**落盘**（analyze 因此可拆）；Windows 用外部 PowerShell 编排而非 System.Drawing.Common（零新依赖）。设计文档 `docs/tools/capture-screen-design.md` 已按实现重写（V1 曾评估的"内存字节+一体分析"方案废弃，结论保留在文档调研节）。
 - chat thinking 接线（`de4cdb2`）：`ResolveChatThinking` 按 会话 model_overrides → 全局 model_defaults 解析，`run --thinking` / sessions update 落盘的档位在 chat 不再被静默无视；`config get/set primary_thinking`，空串=清除档位回模型默认（复用 `RunCommand.TryParseThinking`）。
+- chat `/model` 切换携带 thinking 档位（2026-11-08，TODO #29 收口）：`HandleModelSwitchAsync` 重建 Agent 时补 `ThinkingPreference = ResolveChatThinking(session, config)`（与启动/resume 同链）。决策：非 default 档位必须随切换覆盖——落盘侧切换只改 `Primary.Model` 保留 `Thinking`，重建不消费则档位静默丢失；新模型不支持当前档位时按既有设计显式报错不降级。探针验证：会话切到无能力目录条目的模型 + `thinking=deep` → resume 首轮报 `does not declare support for reasoning preference 'deep'`。同日补 welcome 档位展示：`ShowWelcome` 以 `Model: {model}/{thinking}` 显示合并后生效档位（default 也显式，null → default）。遗留（TODO #29）：chat 非交互 unhandled crash（管道 stdin）、chat 内无 thinking 切换入口（`/model` 只切模型，候选 `/thinking` 命令）。
 - 测试：Agent 412/412（+22：CaptureScreenToolTests 9 + ScreenCaptureServiceTests 13）、CLI 141/141。macOS/Linux 真机验证待做；`insighta chat` 实弹调用一次以验证装配双链（2026-09-20 装配缺口教训）。
 
 ### 桌面工作台进展：模型选择、LAN 与用量环（2026-11-07）

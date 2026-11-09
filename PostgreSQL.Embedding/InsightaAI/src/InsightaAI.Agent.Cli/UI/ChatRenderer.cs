@@ -13,13 +13,14 @@ public class ChatRenderer
     private const string RoleAssistant = "assistant";
 
     /// <summary>
-    /// 显示欢迎信息
+    /// 显示欢迎信息。thinking 为归一化档位（default/fast/off/balance/deep），
+    /// 以 model/thinking 形式展示，让会话生效档位在 chat 内可观察。
     /// </summary>
-    public void ShowWelcome(string provider, string model, string sessionId, int toolCount, int skillCount = 0)
+    public void ShowWelcome(string provider, string model, string thinking, string sessionId, int toolCount, int skillCount = 0)
     {
         Terminal.Clear();
         AnsiConsole.Write(new FigletText("InsightaAI").Color(Color.Blue));
-        AnsiConsole.MarkupLine($"[white]{CliStrings.Format("ChatWelcomeProviderModelFormat", provider, model)}[/]");
+        AnsiConsole.MarkupLine($"[white]{CliStrings.Format("ChatWelcomeProviderModelFormat", provider, $"{model}/{thinking}")}[/]");
         AnsiConsole.MarkupLine($"[white]{CliStrings.Format("ChatWelcomeSessionIdFormat", sessionId)}[/]");
         AnsiConsole.MarkupLine($"[white]{CliStrings.Format("ChatWelcomeToolsSkillsFormat", toolCount, skillCount)}[/]");
         AnsiConsole.MarkupLine($"[white]{CliStrings.ChatWelcomeExitHint}[/]");
