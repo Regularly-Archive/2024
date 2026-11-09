@@ -529,6 +529,8 @@ CliConfig (config.json) ←最终配置链路─ AgentFactory 映射 → AgentCo
 
 **当前边界：** 第一阶段只实现 Insighta 内部 adapter。外部 Codex / Claude Code 暂缓接入，未来以新的 Definition 类型和 adapter 扩展，不将未确定的外部 CLI 协议写入公共契约。
 
+**后续：** 可观察闭环（delegate 结果 Metadata 透出 → desktop SubagentRunCard）与 per-agent 权限收紧已在 #34 定稿（2026-11-09），本条目不再重复展开。
+
 ---
 
 ### 19. 通用工具进度报告（优先级：中）
@@ -778,11 +780,64 @@ CliConfig (config.json) ←最终配置链路─ AgentFactory 映射 → AgentCo
 
 ---
 
+### 34. Subagent 可观察闭环与权限补齐（2026-11-09 路线定稿）
+
+**背景：** delegate 核心（静态预授权 + 独立子会话 + artifact 落盘 + 深度 1）已建成并实机验证，缺的是可观察性——数据全在，宿主看不见。调研依据见 `docs/references/percho-subagent-analysis.md`（Percho/Pi/pi-subagents/Codex/DSH 五方对照，15 节）；路线前身是 `percho-fork-design.md` §4 拍板（delegate 主路径 / run --profile 大门）。
+
+**S1 桌面可观察闭环（最高优先，约 2-3 天）：**
+
+- [ ] CLI：`CliInsightaSubagentAdapter` 委派结果填 `ToolResult.Metadata`（agent / model / tokens / childSessionId / artifactsDir）；Metadata 管道现成，经 `AgentToolEndEvent` → run 协议三层透传，零新机制
+- [ ] desktop：event-mapper 按 `extractSubagentRuns` 结构检测组装 details → `SubagentRunData` → SubagentRunCard 点亮
+- [ ] 子会话只读检视：以 childSessionId 走现成 session replay（替代上游 Percho 的 sessionFile 裸路径字段）
+
+**S2 定义与权限补齐（约 2-3 天）：**
+
+- [ ] per-agent deny patterns：`SubagentDefinition` 增加声明字段 → 映射子 Agent `DenyRules`（对齐 DSH"显式声明信任边界"哲学；Definition 只能收紧的既有原则不变）
+- [ ] 权限拒绝原因枚举化：超时 / 断连 / 宿主崩溃三种 fail-closed 原因可区分（Telemetry 归因顺带受益）
+- [ ] `insighta subagents` 命令面查漏补全（`ISubagentDefinitionStore` CRUD 契约已有）
+
+**不做（明确边界，勿反复评估）：**
+
+- message-board 式协作（Codex 在建方向，与深度 1 定位不符）
+- 完整 activation 树 / FleetView 编排面板（等 L3 Orchestrator）
+- background 委派变体（`run --profile` 协议在，真实场景出现再启用）
+- OS 沙箱（远期）
+- 五方对比反证：强制深度 1 正确——连 DSH 都需要 maxDepth 显式限深
+
+---
+
+### 35. todo 工具与桌面任务面板（2026-11-09 规划定稿）
+
+**设计定案（对照 Percho todo、DSH todo/write、Claude Code TodoWrite 三家）：**
+
+- 核心内置工具 `todo`，整表替换协议，`content + status(pending|in_progress|completed)` 三态；**不做 id / priority / activeForm / 依赖**——last-write-wins 不需要稳定身份，字段越少模型写错越难
+- **不建独立存储**：todo 结果就是普通工具调用，进会话消息流；回放取最后一次工具结果即当前清单——resume 零恢复逻辑、desktop 回放/实时同源、经 `AgentToolEndEvent` 预览透出（无需新事件类型）。Percho 的 PiBackend 内存态 + reminder 重注入是因为 Pi 会话不落 todo；Insighta 消息流本身就是持久层，用架构消掉该问题
+- 压缩对抗：MicroCompact 层 todo 结果保持 Preview 级不降 Placeholder（几百字节，降级得不偿失）；SessionMemoryCompact 摘要强制保留当前清单原文
+
+**T1 核心工具（约 1.5 天）：**
+
+- [ ] `Tools/BuiltIn/TodoTool.cs`：`todos` 数组参数，整表校验后整表替换
+- [ ] MicroCompact / SessionMemoryCompact 压缩挂点
+- [ ] 单测覆盖协议校验与压缩行为
+
+**T2 桌面接线（约 1 天，依赖 T1）：**
+
+- [ ] desktop `aware-backend.ts` 的 getTodos 从会话回放投影取数（删除 stub）
+- [ ] TodoPanel / LAN 卡片点亮
+- [ ] CLI 不加面板：终端渲染成本高，模型自见清单即够
+
+**排期：** S1 与 T1 无依赖可交错 → T2 → S2。落地后桌面任务面板 + subagent 基础设施全部对 Insighta 会话生效，PiBackend 遗产只剩回收。
+
+---
+
 ## 当前优先级
 
 已完成：Dashboard 拆分与 Anthropic 归一化（#17），以及 MCP Telemetry tag 命名分层与去重（#12）。后续可观测性工作保留 Agent Dashboard 的 Turn 指标、低基数行为指标评估和 Jaeger Trace Drilldown；见 `observability/observability-design.md` §8。
 
-1. Agent 安全增强（#14）：优先完成 Phase 2 L1 敏感路径保护——按 `SecurityConfig.SensitivePaths` 拦截 `read_file` / `grep` / `write_file` 等结构化工具；L3 结果脱敏已完成。
+1. Subagent 可观察闭环（#34 S1）：delegate 结果 Metadata 透出 → desktop SubagentRunCard 点亮；子会话检视走 childSessionId + session replay。
+2. todo 工具（#35 T1 → T2）：核心内置 `todo` 整表替换 + 压缩挂点 → desktop TodoPanel 接线。
+3. Subagent 权限补齐（#34 S2）：per-agent deny patterns + 拒绝原因枚举化 + `insighta subagents` 命令面查漏。
+4. Agent 安全增强（#14）：优先完成 Phase 2 L1 敏感路径保护——按 `SecurityConfig.SensitivePaths` 拦截 `read_file` / `grep` / `write_file` 等结构化工具；L3 结果脱敏已完成。
 2. 运行时用量：区分流式模型未返回 token usage 与真实的 0，并继续推进 #16 的用户、会话与模型用量审计设计。
 3. 可观测性：补充 Agent Dashboard 的 Turn 指标与 Jaeger Trace Drilldown；context compaction、每 Turn 工具链长度、AskUser 频率仅在确认语义后新增低基数指标。
 4. Memory 自动注入校准：基于已记录的候选与入选/淘汰原因，根据真实会话调整门槛与身份查询兜底策略。

@@ -386,16 +386,29 @@ Percho fork 桌面工作台（`docs/architecture/percho-fork-design.md`，分支
 - 实测：事件 `messageId` 与 `messages.jsonl` 落盘 `id` 同值（判重根基）；desktop 按 sourceId 幂等判重，种子/回放双渲染根治（desktop `5eaf6e3`）。
 - 测试：全量 807 过（更新 1 个过时断言：`Agent_Should_Emit_Events` 的 `events[0]` 现为 `AgentUserPromptEvent` 且带 MessageId）；glm-5.3-flash 不支持 `--thinking off`（能力未配 off 档，run 直接 failed，属预期行为）。
 
+### Subagent 可观察与 todo 路线定稿（2026-11-09，规划中未实施）
+
+基于 `docs/references/percho-subagent-analysis.md` 五方调研（Percho/Pi/pi-subagents/Codex/DSH）定稿两条路线，条目见 `docs/TODO.md` #34 / #35：
+
+- **总原则**：delegate 核心（静态预授权 + 独立子会话 + artifact + 深度 1）已建成，缺可观察性，全是接线（S1，2-3 天）；todo 零起步但协议简单（T1/T2，约 2.5 天）。排期 S1 与 T1 可交错 → T2 → S2。
+- **S1**：`CliInsightaSubagentAdapter` 委派结果填 `ToolResult.Metadata`（agent/model/tokens/childSessionId/artifactsDir）→ desktop event-mapper 按 `extractSubagentRuns` 结构检测点亮 SubagentRunCard；子会话只读检视以 childSessionId 走现成 session replay（替代上游 sessionFile 裸路径）。
+- **S2**：per-agent deny patterns（`SubagentDefinition` 声明字段 → 子 Agent `DenyRules`）+ 权限拒绝原因枚举化（超时/断连/宿主崩溃三态 fail-closed）。
+- **todo 设计定案**：核心内置工具 `todo`，整表替换，`content + status(pending|in_progress|completed)` 三态，不做 id/priority/activeForm/依赖；**不建独立存储**——todo 进会话消息流，回放取最后一次工具结果即清单（resume 零恢复、desktop 回放/实时同源、经 `AgentToolEndEvent` 预览透出，无需新事件）；压缩对抗 = MicroCompact 层 todo 结果保持 Preview 级 + SessionMemoryCompact 强制保留清单原文；desktop `getTodos` 从回放投影取数点亮 TodoPanel，CLI 不加面板。
+- **不做清单**：message-board 协作、完整 activation 树、FleetView 编排面板、background 委派变体（`run --profile` 协议在，按需启用）、OS 沙箱（远期）。五方对比反证强制深度 1 正确（DSH 亦需 maxDepth 限深）。
+
 ## 当前问题与改进方向
 
 ### 当前待办
 
-1. **Memory 自动注入校准** — 用本地候选筛选日志和真实会话调整初始覆盖门槛。
-2. **Hook 事件契约** — 细化取消/中止场景（`DoneReason.Aborted`、`OperationCanceledException`）。
-3. **Telemetry** — 继续补充 Agent 行为指标（每 Turn 工具链长度、AskUser 频率、context compaction）；MCP tag 命名清理已完成。Dashboard 拆分（Agent/LLM）与 Anthropic 归一化已完成，遗留：Agent Dashboard 补 Turn 指标、Jaeger Trace Drilldown。
-4. **运行时用量** — 区分流式模型未返回 token usage 与真实的 0。
-5. **L3 Orchestrator** — 继续开发编排能力。
-6. **WasTruncated 消费者** — `AgentResult.WasTruncated` 已生产未消费（`docs/TODO.md` #24）：候选 EventRenderer 截断提示、telemetry `insighta.turn.truncated` 指标。
+1. **Subagent 可观察闭环（#34 S1）** — delegate 结果 Metadata 透出 → desktop SubagentRunCard 点亮；子会话检视走 childSessionId + session replay。
+2. **todo 工具（#35）** — 核心内置 `todo` 整表替换 + 压缩挂点（T1）→ desktop TodoPanel 接线（T2）；不建独立存储。
+3. **Subagent 权限补齐（#34 S2）** — per-agent deny patterns、拒绝原因枚举化、`insighta subagents` 命令面查漏。
+4. **Memory 自动注入校准** — 用本地候选筛选日志和真实会话调整初始覆盖门槛。
+5. **Hook 事件契约** — 细化取消/中止场景（`DoneReason.Aborted`、`OperationCanceledException`）。
+6. **Telemetry** — 继续补充 Agent 行为指标（每 Turn 工具链长度、AskUser 频率、context compaction）；MCP tag 命名清理已完成。Dashboard 拆分（Agent/LLM）与 Anthropic 归一化已完成，遗留：Agent Dashboard 补 Turn 指标、Jaeger Trace Drilldown。
+7. **运行时用量** — 区分流式模型未返回 token usage 与真实的 0。
+8. **L3 Orchestrator** — 继续开发编排能力。
+9. **WasTruncated 消费者** — `AgentResult.WasTruncated` 已生产未消费（`docs/TODO.md` #24）：候选 EventRenderer 截断提示、telemetry `insighta.turn.truncated` 指标。
 
 Agent 服务生命周期已明确：当前 Agent 私有 Provider 只支持 Singleton 和 Transient，不支持 Scoped；约定见 `docs/architecture/agent-service-lifetime.md`。
 
