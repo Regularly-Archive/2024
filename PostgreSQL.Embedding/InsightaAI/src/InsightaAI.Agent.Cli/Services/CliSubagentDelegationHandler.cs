@@ -48,11 +48,11 @@ public sealed class CliSubagentDelegationHandler : IAgentDelegationHandler
             return ToolResult.FromError(result.Error ?? $"Subagent '{definition.Id}' ended with status '{result.Status}'.");
 
         var output = result.Output ?? string.Empty;
-        if (!string.IsNullOrEmpty(result.SessionId))
+        if (!string.IsNullOrEmpty(result.SessionReference))
         {
-            // Adapters that persist a child-side session (Insighta child sessions, pi session
-            // JSONL) surface the reference so the calling agent can re-read the full run.
-            output += $"\n\n[subagent session: {result.SessionId}]";
+            // Adapters surface an LLM-actionable reference to the persisted child run (absolute
+            // path to the session file), so the calling agent can re-read the full run.
+            output += $"\n\n[subagent session: {result.SessionReference}]";
         }
 
         return ToolResult.FromText(output);

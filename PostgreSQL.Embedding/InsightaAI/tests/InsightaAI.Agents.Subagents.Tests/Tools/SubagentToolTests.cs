@@ -59,6 +59,38 @@ public sealed class DelegateToolTests
         Assert.Equal(output, Assert.IsType<TextBlock>(result.Content.Single()).Text);
     }
 
+    [Fact]
+    public async Task ExecuteAsync_AdapterWithoutSessionReference_AppendsNoFooter()
+    {
+        var definition = new InsightaSubagentDefinition { Id = "reviewer", Name = "Reviewer" };
+        var registry = new ToolRegistry();
+        registry.Register(new DelegateTool(new CliSubagentDelegationHandler(
+            new FixedCatalog(definition), new SubagentDispatcher([new RecordingAdapter()]), "host-user")));
+
+        var result = await ExecuteAsync(registry, """{ "agent_id": "reviewer", "task": "Review this change" }""");
+
+        var text = Assert.IsType<TextBlock>(result.Content.Single()).Text;
+        Assert.Equal("reviewed", text);
+        Assert.DoesNotContain("[subagent session:", text, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("ec1bd60a9d54")]   // Insighta child session id style
+    [InlineData(@"C:\Users\x\.insighta\sessions\parent\pi\inv\run.jsonl")] // pi session file style
+    public async Task ExecuteAsync_AdapterSurfacesSessionReference_AppendsActionableFooter(string sessionReference)
+    {
+        var definition = new InsightaSubagentDefinition { Id = "reviewer", Name = "Reviewer" };
+        var registry = new ToolRegistry();
+        registry.Register(new DelegateTool(new CliSubagentDelegationHandler(
+            new FixedCatalog(definition),
+            new SubagentDispatcher([new RecordingAdapter("reviewed", sessionReference)]), "host-user")));
+
+        var result = await ExecuteAsync(registry, """{ "agent_id": "reviewer", "task": "Review this change" }""");
+
+        var text = Assert.IsType<TextBlock>(result.Content.Single()).Text;
+        Assert.EndsWith($"\n\n[subagent session: {sessionReference}]", text, StringComparison.Ordinal);
+    }
+
     private static Task<ToolResult> ExecuteAsync(ToolRegistry registry, string arguments)
     {
         using var document = JsonDocument.Parse(arguments);
@@ -88,7 +120,7 @@ public sealed class DelegateToolTests
         }
     }
 
-    private sealed class RecordingAdapter(string output = "reviewed") : ISubagentAdapter
+    private sealed class RecordingAdapter(string output = "reviewed", string? sessionReference = null) : ISubagentAdapter
     {
         public SubagentInvocationRequest? Request { get; private set; }
         public bool CanInvoke(SubagentDefinition definition) => definition is InsightaSubagentDefinition;
@@ -100,7 +132,8 @@ public sealed class DelegateToolTests
             {
                 InvocationId = "child-call",
                 Status = SubagentInvocationStatus.Completed,
-                Output = output
+                Output = output,
+                SessionReference = sessionReference
             });
         }
     }

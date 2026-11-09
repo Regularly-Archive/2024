@@ -39,4 +39,12 @@ public interface IMessageStorage
 
     /// <summary>清空会话消息</summary>
     Task ClearMessagesAsync(string sessionId);
+
+    /// <summary>
+    /// Returns the directory that holds all files of the given session, or null when the
+    /// implementation has no file-system layout. Consumers (e.g. subagent adapters surfacing
+    /// session references) use this instead of hardcoding the storage root, so the on-disk
+    /// layout stays a private detail of the storage implementation.
+    /// </summary>
+    string? GetSessionDirectory(string sessionId) => null;
 }

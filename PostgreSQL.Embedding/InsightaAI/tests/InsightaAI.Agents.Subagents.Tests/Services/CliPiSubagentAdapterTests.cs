@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using InsightaAI.Agent.Cli.Services;
+using InsightaAI.Agent.Storage;
 using InsightaAI.Agents.Subagents.Definitions;
 using InsightaAI.Agents.Subagents.Invocation;
 
@@ -99,20 +100,117 @@ public sealed class CliPiSubagentAdapterTests : IDisposable
     [Fact]
     public async Task InvokeAsync_PersistsSessionFile_AndSurfacesPathInResult()
     {
-        // The stub writes the session JSONL pi itself would write into --session-dir.
+        // The stub writes the session JSONL pi itself would write into --session-dir, using
+        // pi's real file-name convention {timestamp}_{sessionId}.jsonl.
         var adapter = new CliPiSubagentAdapter(CreateOptions(
             """
             const dir = process.argv[process.argv.indexOf("--session-dir") + 1];
-            require("fs").writeFileSync(require("path").join(dir, "session.jsonl"), '{"type":"session"}');
+            require("fs").writeFileSync(require("path").join(dir, "2026-11-09T07-41-53-941Z_01a1bf41-a994-747c-b8c9-eb11b4ad5a28.jsonl"), '{"type":"session"}');
             console.log(JSON.stringify({type: "message_end", message: {role: "assistant", content: [{type: "text", text: "done"}]}}));
             """));
 
         var result = await adapter.InvokeAsync(CreateRequest());
 
         Assert.Equal(SubagentInvocationStatus.Completed, result.Status);
-        Assert.False(string.IsNullOrEmpty(result.SessionId));
-        Assert.True(File.Exists(result.SessionId), $"expected session file at {result.SessionId}");
-        Assert.EndsWith("session.jsonl", result.SessionId, StringComparison.Ordinal);
+        Assert.Equal("01a1bf41-a994-747c-b8c9-eb11b4ad5a28", result.SessionId);
+        Assert.False(string.IsNullOrEmpty(result.SessionReference));
+        Assert.True(File.Exists(result.SessionReference), $"expected session file at {result.SessionReference}");
+        Assert.EndsWith("01a1bf41-a994-747c-b8c9-eb11b4ad5a28.jsonl", result.SessionReference, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task InvokeAsync_NonGuidSessionFileName_FallsBackToWholeStem()
+    {
+        // A trailing underscore yields an empty candidate; Guid.TryParse rejects it, so the id
+        // falls back to the whole stem instead of returning "" (pi review, 2026-11-09).
+        var adapter = new CliPiSubagentAdapter(CreateOptions(
+            """
+            const dir = process.argv[process.argv.indexOf("--session-dir") + 1];
+            require("fs").writeFileSync(require("path").join(dir, "2026-11-09T07-41-53-941Z_.jsonl"), '{"type":"session"}');
+            console.log(JSON.stringify({type: "message_end", message: {role: "assistant", content: [{type: "text", text: "done"}]}}));
+            """));
+
+        var result = await adapter.InvokeAsync(CreateRequest());
+
+        Assert.Equal(SubagentInvocationStatus.Completed, result.Status);
+        Assert.Equal("2026-11-09T07-41-53-941Z_", result.SessionId);
+        Assert.True(File.Exists(result.SessionReference), $"expected session file at {result.SessionReference}");
+    }
+
+    [Fact]
+    public async Task InvokeAsync_ParentSessionDirectoryFromStorage_PlacesPiSessionUnderParent()
+    {
+        // The storage exposes the parent session's directory; the adapter must derive
+        // {parentDir}/pi/{invocationId} from it instead of assuming the sessions root.
+        Directory.CreateDirectory(_stubDirectory);
+        var storage = new JsonlMessageStorage(_stubDirectory);
+        var stubPath = Path.Combine(_stubDirectory, $"stub-{Guid.NewGuid():N}.js");
+        await File.WriteAllTextAsync(stubPath, """
+            const dir = process.argv[process.argv.indexOf("--session-dir") + 1];
+            require("fs").writeFileSync(require("path").join(dir, "2026-11-09T07-41-53-941Z_01a1bf41-a994-747c-b8c9-eb11b4ad5a28.jsonl"), '{"type":"session"}');
+            console.log(JSON.stringify({type: "message_end", message: {role: "assistant", content: [{type: "text", text: "done"}]}}));
+            """);
+        var adapter = new CliPiSubagentAdapter(new PiProcessOptions
+        {
+            NodeExecutablePath = FindNodeExecutable(),
+            PiCliScriptPath = stubPath,
+            Timeout = TimeSpan.FromSeconds(15)
+        }, storage);
+
+        var result = await adapter.InvokeAsync(CreateRequest(parentSessionId: "parent-1"));
+
+        Assert.Equal(SubagentInvocationStatus.Completed, result.Status);
+        var expectedDirectory = Path.Combine(_stubDirectory, "parent-1", "pi", "inv-1");
+        Assert.True(
+            result.SessionReference?.StartsWith(expectedDirectory + Path.DirectorySeparatorChar, StringComparison.Ordinal),
+            $"expected the pi session under {expectedDirectory}, got {result.SessionReference}");
+        Assert.True(File.Exists(result.SessionReference), $"expected session file at {result.SessionReference}");
+    }
+
+    [Fact]
+    public async Task InvokeAsync_UnsafePathSegmentInContext_FailsInsteadOfEscaping()
+    {
+        // SubagentInvocationContext is host-neutral: a future host feeding crafted ids must not
+        // escape the sessions root. The whitelist only guards the default path strategy, so this
+        // test must NOT pin an explicit SessionDirectory (that bypasses context-based paths).
+        Directory.CreateDirectory(_stubDirectory);
+        var dummyScript = Path.Combine(_stubDirectory, $"dummy-{Guid.NewGuid():N}.js");
+        await File.WriteAllTextAsync(dummyScript, "// never executed: the path check fires first");
+        var adapter = new CliPiSubagentAdapter(new PiProcessOptions
+        {
+            NodeExecutablePath = FindNodeExecutable(),
+            PiCliScriptPath = dummyScript,
+            Timeout = TimeSpan.FromSeconds(15)
+        });
+
+        var result = await adapter.InvokeAsync(CreateRequest(parentSessionId: @"..\\..\\evil"));
+
+        Assert.Equal(SubagentInvocationStatus.Failed, result.Status);
+        Assert.Contains("not a safe path segment", result.Error, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("CON")]
+    [InlineData("aux")]
+    [InlineData("com1")]
+    public async Task InvokeAsync_ReservedWindowsDeviceName_FailsInsteadOfEscaping(string parentSessionId)
+    {
+        // Reserved device names pass the character whitelist but cannot be directory names on
+        // Windows; Directory.CreateDirectory would fail with a confusing IO error (pi review, 2026-11-09).
+        Directory.CreateDirectory(_stubDirectory);
+        var dummyScript = Path.Combine(_stubDirectory, $"dummy-{Guid.NewGuid():N}.js");
+        await File.WriteAllTextAsync(dummyScript, "// never executed: the path check fires first");
+        var adapter = new CliPiSubagentAdapter(new PiProcessOptions
+        {
+            NodeExecutablePath = FindNodeExecutable(),
+            PiCliScriptPath = dummyScript,
+            Timeout = TimeSpan.FromSeconds(15)
+        });
+
+        var result = await adapter.InvokeAsync(CreateRequest(parentSessionId: parentSessionId));
+
+        Assert.Equal(SubagentInvocationStatus.Failed, result.Status);
+        Assert.Contains("not a safe path segment", result.Error, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -213,7 +311,7 @@ public sealed class CliPiSubagentAdapterTests : IDisposable
         return string.Empty;
     }
 
-    private static SubagentInvocationRequest CreateRequest(ISubagentProgressReporter? progress = null, string? input = null) => new()
+    private static SubagentInvocationRequest CreateRequest(ISubagentProgressReporter? progress = null, string? input = null, string? parentSessionId = null) => new()
     {
         Definition = new PiSubagentDefinition
         {
@@ -222,7 +320,7 @@ public sealed class CliPiSubagentAdapterTests : IDisposable
             Model = "stub/model"
         },
         Input = input ?? "Reply with exactly: OK",
-        Context = new SubagentInvocationContext { InvocationId = "inv-1", UserId = "user-1" },
+        Context = new SubagentInvocationContext { InvocationId = "inv-1", UserId = "user-1", ParentSessionId = parentSessionId },
         Progress = progress
     };
 

@@ -1,5 +1,6 @@
 ﻿using System.Diagnostics;
 using System.Text;
+using InsightaAI.Agent.Storage;
 using InsightaAI.Agents.Subagents.Definitions;
 using InsightaAI.Agents.Subagents.Invocation;
 
@@ -12,14 +13,18 @@ namespace InsightaAI.Agent.Cli.Services;
 /// assistant text as the invocation output. Each run persists pi's own session JSONL into an
 /// invocation-scoped directory under the parent Insighta session; the delegation result carries
 /// the file path so the full run stays re-readable after the ephemeral process exits.
+/// Known data surface (accepted by decision, 2026-11-09): pi's session JSONL bypasses the
+/// ToolResultProcessor redaction pipeline — file contents pi read are stored verbatim at rest.
 /// </summary>
 public sealed class CliPiSubagentAdapter : ISubagentAdapter
 {
     private readonly PiProcessOptions _options;
+    private readonly IMessageStorage? _storage;
 
-    public CliPiSubagentAdapter(PiProcessOptions? options = null)
+    public CliPiSubagentAdapter(PiProcessOptions? options = null, IMessageStorage? storage = null)
     {
         _options = options ?? new PiProcessOptions();
+        _storage = storage;
     }
 
     public bool CanInvoke(SubagentDefinition definition) => definition is PiSubagentDefinition;
@@ -67,7 +72,6 @@ public sealed class CliPiSubagentAdapter : ISubagentAdapter
         var invocationId = request.Context.InvocationId!;
         var sessionDirectory = _options.SessionDirectory
             ?? ResolveSessionDirectory(invocationId, request.Context.ParentSessionId);
-        Directory.CreateDirectory(sessionDirectory);
         var startInfo = CreateStartInfo(nodeExecutable, cliScript, definition, request.Input, sessionDirectory);
 
         // Windows CreateProcess has a hard 32,767-character command-line limit. Delegated tasks
@@ -88,6 +92,9 @@ public sealed class CliPiSubagentAdapter : ISubagentAdapter
                 };
             }
         }
+
+        // Created only after the pre-checks, so rejected invocations leave no empty directories.
+        Directory.CreateDirectory(sessionDirectory);
 
         using var process = new Process { StartInfo = startInfo };
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -137,13 +144,15 @@ public sealed class CliPiSubagentAdapter : ISubagentAdapter
 
         await stderrTask;
 
+        var sessionFile = FindSessionFile(sessionDirectory);
         return process.ExitCode == 0
             ? new SubagentInvocationResult
             {
                 InvocationId = invocationId,
                 Status = SubagentInvocationStatus.Completed,
                 Output = lastAssistantText.ToString(),
-                SessionId = FindSessionFile(sessionDirectory)
+                SessionId = ExtractSessionId(sessionFile),
+                SessionReference = sessionFile
             }
             : await FinishFailedAsync(process, stderrTail, stderrTask,
                 $"pi exited with code {process.ExitCode}.", invocationId);
@@ -151,19 +160,47 @@ public sealed class CliPiSubagentAdapter : ISubagentAdapter
 
     /// <summary>
     /// Delegation session files live under the parent Insighta session (falling back to a global
-    /// pi-sessions root when the parent session id is unknown), one directory per invocation.
+    /// pi-sessions root when no parent session is known or the storage exposes no file-system
+    /// layout), one directory per invocation. The parent directory comes from the storage, so the
+    /// sessions-root layout stays a private detail of <c>JsonlMessageStorage</c>.
     /// </summary>
-    private static string ResolveSessionDirectory(string invocationId, string? parentSessionId)
+    private string ResolveSessionDirectory(string invocationId, string? parentSessionId)
     {
-        var root = string.IsNullOrWhiteSpace(parentSessionId)
-            ? Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".insighta", "pi-sessions")
+        // Context values flow into file paths. The built-in hosts generate them from GUIDs, but
+        // SubagentInvocationContext is a host-neutral contract — future hosts must not be able
+        // to escape the sessions root with crafted values.
+        if (!IsSafePathSegment(invocationId))
+            throw new InvalidOperationException(
+                $"Subagent invocation id '{invocationId}' is not a safe path segment.");
+
+        var parentDirectory = string.IsNullOrWhiteSpace(parentSessionId)
+            ? null
+            : IsSafePathSegment(parentSessionId)
+                ? _storage?.GetSessionDirectory(parentSessionId)
+                : throw new InvalidOperationException(
+                    $"Parent session id '{parentSessionId}' is not a safe path segment.");
+
+        var root = parentDirectory is not null
+            ? Path.Combine(parentDirectory, "pi")
             : Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
-                ".insighta", "sessions", parentSessionId, "pi");
+                Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".insighta", "pi-sessions");
 
         return Path.Combine(root, invocationId);
     }
+
+    // Windows reserves these device names for directories on every file system; creating
+    // "~/.insighta/sessions/con" would fail with a confusing IO error. Host-neutral context
+    // values could carry them, so the whitelist rejects them explicitly (review finding, 2026-11-09).
+    private static readonly HashSet<string> ReservedWindowsDeviceNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "CON", "PRN", "AUX", "NUL",
+        "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+        "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9"
+    };
+
+    private static bool IsSafePathSegment(string value) =>
+        value.All(static character => char.IsAsciiLetterOrDigit(character) || character == '-')
+        && !ReservedWindowsDeviceNames.Contains(value);
 
     /// <summary>pi writes one <c>{timestamp}_{sessionId}.jsonl</c> per run; return it if present.</summary>
     private static string? FindSessionFile(string sessionDirectory)
@@ -174,6 +211,23 @@ public sealed class CliPiSubagentAdapter : ISubagentAdapter
         return Directory.EnumerateFiles(sessionDirectory, "*.jsonl")
             .OrderByDescending(File.GetLastWriteTimeUtc)
             .FirstOrDefault();
+    }
+
+    /// <summary>
+    /// Pi names session files <c>{timestamp}_{sessionId}.jsonl</c>; the id is the trailing segment
+    /// after the last underscore. Unlike <c>SessionReference</c> (the openable file path) this stays
+    /// a bare identifier. The candidate is accepted only when it parses as a GUID — anything else
+    /// (missing segment, trailing underscore, deviating convention) falls back to the whole stem.
+    /// </summary>
+    private static string? ExtractSessionId(string? sessionFile)
+    {
+        if (sessionFile is null)
+            return null;
+
+        var stem = Path.GetFileNameWithoutExtension(sessionFile);
+        var separatorIndex = stem.LastIndexOf('_');
+        var candidate = separatorIndex < 0 ? stem : stem[(separatorIndex + 1)..];
+        return Guid.TryParse(candidate, out _) ? candidate : stem;
     }
 
     private static ProcessStartInfo CreateStartInfo(

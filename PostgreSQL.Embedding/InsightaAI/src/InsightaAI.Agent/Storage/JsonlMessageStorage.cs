@@ -237,6 +237,9 @@ public class JsonlMessageStorage : IMessageStorage
 
     private string GetSessionDir(string sessionId) => Path.Combine(_basePath, sessionId);
 
+    /// <inheritdoc />
+    string? IMessageStorage.GetSessionDirectory(string sessionId) => GetSessionDir(sessionId);
+
     private string GetMessagesFilePath(string sessionId) => Path.Combine(GetSessionDir(sessionId), "messages.jsonl");
 
     private Task<List<SessionRecord>> ReadAllSessionsAsync() => Task.Run(ReadAllSessions);
