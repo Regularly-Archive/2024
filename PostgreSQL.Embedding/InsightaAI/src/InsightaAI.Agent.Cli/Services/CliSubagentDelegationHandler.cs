@@ -47,7 +47,15 @@ public sealed class CliSubagentDelegationHandler : IAgentDelegationHandler
         if (result.Status != SubagentInvocationStatus.Completed)
             return ToolResult.FromError(result.Error ?? $"Subagent '{definition.Id}' ended with status '{result.Status}'.");
 
-        return ToolResult.FromText(result.Output ?? string.Empty);
+        var output = result.Output ?? string.Empty;
+        if (!string.IsNullOrEmpty(result.SessionReference))
+        {
+            // Adapters surface an LLM-actionable reference to the persisted child run (absolute
+            // path to the session file), so the calling agent can re-read the full run.
+            output += $"\n\n[subagent session: {result.SessionReference}]";
+        }
+
+        return ToolResult.FromText(output);
     }
 
     private sealed class ParentToolProgressReporter(IToolProgressReporter parentProgress) : ISubagentProgressReporter

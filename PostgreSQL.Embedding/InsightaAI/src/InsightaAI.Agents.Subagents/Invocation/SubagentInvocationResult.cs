@@ -13,6 +13,13 @@ public sealed record SubagentInvocationResult
     public required string InvocationId { get; init; }
     public required SubagentInvocationStatus Status { get; init; }
     public string? SessionId { get; init; }
+
+    /// <summary>
+    /// LLM-actionable reference to the persisted child run (absolute path to the session file).
+    /// Unlike <see cref="SessionId"/> this is always something the calling agent can open and
+    /// re-read; adapters without a persisted run leave it null.
+    /// </summary>
+    public string? SessionReference { get; init; }
     public string? Output { get; init; }
     public string? Error { get; init; }
 }

@@ -153,6 +153,7 @@ public sealed class CliInsightaSubagentAdapter : ISubagentAdapter
         {
             InvocationId = request.Context.InvocationId,
             SessionId = session.Id,
+            SessionReference = BuildSessionFilePath(session.Id),
             Status = result.Status switch
             {
                 AgentStatus.Completed => SubagentInvocationStatus.Completed,
@@ -161,6 +162,18 @@ public sealed class CliInsightaSubagentAdapter : ISubagentAdapter
             Output = output,
             Error = result.Error
         };
+    }
+
+    /// <summary>
+    /// Absolute path of the child session's message log. The session directory comes from the
+    /// storage (so the on-disk layout stays its private detail); only the file name is an
+    /// adapter-side convention. This is what makes the delegation footer actionable for the
+    /// calling agent — a bare session id is not. Returns null for storages without a layout.
+    /// </summary>
+    private string? BuildSessionFilePath(string childSessionId)
+    {
+        var sessionDirectory = _storage.GetSessionDirectory(childSessionId);
+        return sessionDirectory is null ? null : Path.Combine(sessionDirectory, "messages.jsonl");
     }
 
     private static async ValueTask ReportProgressAsync(

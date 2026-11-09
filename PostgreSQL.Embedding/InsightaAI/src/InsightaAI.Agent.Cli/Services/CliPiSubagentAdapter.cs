@@ -1,0 +1,403 @@
+﻿using System.Diagnostics;
+using System.Text;
+using InsightaAI.Agent.Storage;
+using InsightaAI.Agents.Subagents.Definitions;
+using InsightaAI.Agents.Subagents.Invocation;
+
+namespace InsightaAI.Agent.Cli.Services;
+
+/// <summary>
+/// CLI host adapter that drives pi as an external child process in JSON event-stream mode
+/// (<c>pi --mode json</c>). pi owns its tools and approvals; this adapter only observes the
+/// event stream, surfaces tool activity as parent-facing progress, and returns the final
+/// assistant text as the invocation output. Each run persists pi's own session JSONL into an
+/// invocation-scoped directory under the parent Insighta session; the delegation result carries
+/// the file path so the full run stays re-readable after the ephemeral process exits.
+/// Known data surface (accepted by decision, 2026-11-09): pi's session JSONL bypasses the
+/// ToolResultProcessor redaction pipeline — file contents pi read are stored verbatim at rest.
+/// </summary>
+public sealed class CliPiSubagentAdapter : ISubagentAdapter
+{
+    private readonly PiProcessOptions _options;
+    private readonly IMessageStorage? _storage;
+
+    public CliPiSubagentAdapter(PiProcessOptions? options = null, IMessageStorage? storage = null)
+    {
+        _options = options ?? new PiProcessOptions();
+        _storage = storage;
+    }
+
+    public bool CanInvoke(SubagentDefinition definition) => definition is PiSubagentDefinition;
+
+    public async Task<SubagentInvocationResult> InvokeAsync(
+        SubagentInvocationRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        if (request.Definition is not PiSubagentDefinition definition)
+            throw new InvalidOperationException("The CLI pi adapter requires a pi subagent definition.");
+        if (string.IsNullOrWhiteSpace(request.Context.InvocationId))
+            throw new InvalidOperationException("CLI subagent invocations require a host-generated invocation ID.");
+
+        SubagentInvocationResult result;
+        try
+        {
+            var (nodeExecutable, cliScript) = PiProcessResolver.Resolve(_options);
+            result = await RunPiAsync(nodeExecutable, cliScript, definition, request, cancellationToken);
+        }
+        catch (Exception exception) when (exception is InvalidOperationException or System.ComponentModel.Win32Exception)
+        {
+            // Configuration/launch problems (missing node, missing pi package, OS command-line
+            // limits) surface as a delegation error the calling agent can read, not as an
+            // orchestrator crash.
+            return new SubagentInvocationResult
+            {
+                InvocationId = request.Context.InvocationId,
+                Status = SubagentInvocationStatus.Failed,
+                Error = exception.Message
+            };
+        }
+
+        return result;
+    }
+
+    private async Task<SubagentInvocationResult> RunPiAsync(
+        string nodeExecutable,
+        string cliScript,
+        PiSubagentDefinition definition,
+        SubagentInvocationRequest request,
+        CancellationToken cancellationToken)
+    {
+        // Null-state from the guard in InvokeAsync does not flow across method boundaries.
+        var invocationId = request.Context.InvocationId!;
+        var sessionDirectory = _options.SessionDirectory
+            ?? ResolveSessionDirectory(invocationId, request.Context.ParentSessionId);
+        var startInfo = CreateStartInfo(nodeExecutable, cliScript, definition, request.Input, sessionDirectory);
+
+        // Windows CreateProcess has a hard 32,767-character command-line limit. Delegated tasks
+        // routinely carry assembled context, so fail here with an actionable message instead of
+        // a Win32Exception from inside Process.Start. The long-term fix is RPC mode with stdin
+        // input; this guard only keeps the failure mode readable.
+        if (OperatingSystem.IsWindows())
+        {
+            var estimatedLength = startInfo.ArgumentList.Sum(static argument => argument.Length + 3);
+            if (estimatedLength > 32_000)
+            {
+                return new SubagentInvocationResult
+                {
+                    InvocationId = invocationId,
+                    Status = SubagentInvocationStatus.Failed,
+                    Error = $"[too-long] Delegated task exceeds the Windows command-line limit " +
+                            $"(~{estimatedLength} chars). Shorten the task or run pi in RPC mode."
+                };
+            }
+        }
+
+        // Created only after the pre-checks, so rejected invocations leave no empty directories.
+        Directory.CreateDirectory(sessionDirectory);
+
+        using var process = new Process { StartInfo = startInfo };
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeoutCts.CancelAfter(_options.Timeout);
+
+        process.Start();
+
+        var stderrTail = new StringBuilder();
+        var stderrTask = DrainStderrAsync(process.StandardError, stderrTail, timeoutCts.Token);
+        var lastAssistantText = new StringBuilder();
+        try
+        {
+            await ReportProgressAsync(request.Progress, new SubagentProgressUpdate
+            {
+                Kind = SubagentProgressKind.Started,
+                Message = $"{definition.Name} started."
+            }, cancellationToken);
+
+            var aborted = await ReadEventStreamAsync(process, request, definition, lastAssistantText, timeoutCts.Token);
+            await process.WaitForExitAsync(timeoutCts.Token);
+
+            if (aborted)
+            {
+                // pi can settle with exit code 0 after an abort; reporting that as Completed
+                // would silently present an unfinished run as a finished deliverable.
+                return new SubagentInvocationResult
+                {
+                    InvocationId = invocationId,
+                    Status = SubagentInvocationStatus.Failed,
+                    Error = "pi aborted the run before completing the task."
+                };
+            }
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            // Linked-token expiry: the invocation exceeded its wall-clock budget.
+            await KillAsync(process);
+            return await FinishFailedAsync(process, stderrTail, stderrTask,
+                $"[timeout] pi did not finish within {_options.Timeout.TotalSeconds:F0}s. " +
+                "The process tree was terminated.", invocationId);
+        }
+        finally
+        {
+            if (!process.HasExited)
+                await KillAsync(process);
+        }
+
+        await stderrTask;
+
+        var sessionFile = FindSessionFile(sessionDirectory);
+        return process.ExitCode == 0
+            ? new SubagentInvocationResult
+            {
+                InvocationId = invocationId,
+                Status = SubagentInvocationStatus.Completed,
+                Output = lastAssistantText.ToString(),
+                SessionId = ExtractSessionId(sessionFile),
+                SessionReference = sessionFile
+            }
+            : await FinishFailedAsync(process, stderrTail, stderrTask,
+                $"pi exited with code {process.ExitCode}.", invocationId);
+    }
+
+    /// <summary>
+    /// Delegation session files live under the parent Insighta session (falling back to a global
+    /// pi-sessions root when no parent session is known or the storage exposes no file-system
+    /// layout), one directory per invocation. The parent directory comes from the storage, so the
+    /// sessions-root layout stays a private detail of <c>JsonlMessageStorage</c>.
+    /// </summary>
+    private string ResolveSessionDirectory(string invocationId, string? parentSessionId)
+    {
+        // Context values flow into file paths. The built-in hosts generate them from GUIDs, but
+        // SubagentInvocationContext is a host-neutral contract — future hosts must not be able
+        // to escape the sessions root with crafted values.
+        if (!IsSafePathSegment(invocationId))
+            throw new InvalidOperationException(
+                $"Subagent invocation id '{invocationId}' is not a safe path segment.");
+
+        var parentDirectory = string.IsNullOrWhiteSpace(parentSessionId)
+            ? null
+            : IsSafePathSegment(parentSessionId)
+                ? _storage?.GetSessionDirectory(parentSessionId)
+                : throw new InvalidOperationException(
+                    $"Parent session id '{parentSessionId}' is not a safe path segment.");
+
+        var root = parentDirectory is not null
+            ? Path.Combine(parentDirectory, "pi")
+            : Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".insighta", "pi-sessions");
+
+        return Path.Combine(root, invocationId);
+    }
+
+    // Windows reserves these device names for directories on every file system; creating
+    // "~/.insighta/sessions/con" would fail with a confusing IO error. Host-neutral context
+    // values could carry them, so the whitelist rejects them explicitly (review finding, 2026-11-09).
+    private static readonly HashSet<string> ReservedWindowsDeviceNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "CON", "PRN", "AUX", "NUL",
+        "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+        "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9"
+    };
+
+    private static bool IsSafePathSegment(string value) =>
+        value.All(static character => char.IsAsciiLetterOrDigit(character) || character == '-')
+        && !ReservedWindowsDeviceNames.Contains(value);
+
+    /// <summary>pi writes one <c>{timestamp}_{sessionId}.jsonl</c> per run; return it if present.</summary>
+    private static string? FindSessionFile(string sessionDirectory)
+    {
+        if (!Directory.Exists(sessionDirectory))
+            return null;
+
+        return Directory.EnumerateFiles(sessionDirectory, "*.jsonl")
+            .OrderByDescending(File.GetLastWriteTimeUtc)
+            .FirstOrDefault();
+    }
+
+    /// <summary>
+    /// Pi names session files <c>{timestamp}_{sessionId}.jsonl</c>; the id is the trailing segment
+    /// after the last underscore. Unlike <c>SessionReference</c> (the openable file path) this stays
+    /// a bare identifier. The candidate is accepted only when it parses as a GUID — anything else
+    /// (missing segment, trailing underscore, deviating convention) falls back to the whole stem.
+    /// </summary>
+    private static string? ExtractSessionId(string? sessionFile)
+    {
+        if (sessionFile is null)
+            return null;
+
+        var stem = Path.GetFileNameWithoutExtension(sessionFile);
+        var separatorIndex = stem.LastIndexOf('_');
+        var candidate = separatorIndex < 0 ? stem : stem[(separatorIndex + 1)..];
+        return Guid.TryParse(candidate, out _) ? candidate : stem;
+    }
+
+    private static ProcessStartInfo CreateStartInfo(
+        string nodeExecutable, string cliScript, PiSubagentDefinition definition, string prompt, string sessionDirectory)
+    {
+        var startInfo = new ProcessStartInfo
+        {
+            FileName = nodeExecutable,
+            // WorkingDirectory is deliberately inherited from the host process: pi works in the
+            // same workspace the parent agent runs in. Making it configurable is a
+            // PiSubagentDefinition decision for a later iteration.
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            CreateNoWindow = true,
+            StandardOutputEncoding = Encoding.UTF8,
+            StandardErrorEncoding = Encoding.UTF8
+        };
+
+        startInfo.ArgumentList.Add(cliScript);
+        startInfo.ArgumentList.Add("--mode");
+        startInfo.ArgumentList.Add("json");
+        // Persist the pi session JSONL into an invocation-scoped directory: the delegation result
+        // carries the file path, so the run stays re-readable after the process exits (instead of
+        // pi's default global per-cwd session layout or a throwaway --no-session run).
+        startInfo.ArgumentList.Add("--session-dir");
+        startInfo.ArgumentList.Add(sessionDirectory);
+        if (!string.IsNullOrWhiteSpace(definition.Model))
+        {
+            startInfo.ArgumentList.Add("--model");
+            startInfo.ArgumentList.Add(definition.Model);
+        }
+        if (!string.IsNullOrWhiteSpace(definition.ThinkingLevel))
+        {
+            startInfo.ArgumentList.Add("--thinking");
+            startInfo.ArgumentList.Add(definition.ThinkingLevel);
+        }
+        if (!string.IsNullOrWhiteSpace(definition.Instructions))
+        {
+            startInfo.ArgumentList.Add("--append-system-prompt");
+            startInfo.ArgumentList.Add(definition.Instructions);
+        }
+        startInfo.ArgumentList.Add(definition.ApproveProjectTrust ? "--approve" : "--no-approve");
+        // End option parsing before the prompt: tasks starting with "-" would otherwise parse as
+        // flags, and "@"-prefixed tasks would be treated as file attachments by pi.
+        startInfo.ArgumentList.Add("--");
+        startInfo.ArgumentList.Add(prompt);
+        return startInfo;
+    }
+
+    /// <summary>
+    /// Consumes pi's JSONL event stream line by line; malformed lines are skipped. Returns
+    /// whether pi settled because the run was aborted (as opposed to completing it).
+    /// </summary>
+    private static async Task<bool> ReadEventStreamAsync(
+        Process process,
+        SubagentInvocationRequest request,
+        PiSubagentDefinition definition,
+        StringBuilder lastAssistantText,
+        CancellationToken cancellationToken)
+    {
+        var aborted = false;
+        while (true)
+        {
+            var line = await process.StandardOutput.ReadLineAsync(cancellationToken);
+            if (line is null)
+                return aborted;
+
+            var evt = PiJsonEventReader.TryParse(line);
+            if (evt is null)
+                continue;
+
+            switch (evt.Type)
+            {
+                case "message_end" when evt.MessageRole == "assistant":
+                    lastAssistantText.Clear();
+                    lastAssistantText.Append(evt.Text);
+                    break;
+
+                case "agent_settled":
+                    aborted = evt.AgentSettledAborted == true;
+                    break;
+
+                case "tool_execution_start":
+                    await ReportProgressAsync(request.Progress, new SubagentProgressUpdate
+                    {
+                        Kind = SubagentProgressKind.Status,
+                        Message = $"{definition.Name} is using {evt.ToolName}.",
+                        ToolName = evt.ToolName
+                    }, cancellationToken);
+                    break;
+
+                case "tool_execution_end" when evt.ToolIsError == true:
+                    await ReportProgressAsync(request.Progress, new SubagentProgressUpdate
+                    {
+                        Kind = SubagentProgressKind.Status,
+                        Message = $"{definition.Name}'s tool {evt.ToolName} ended with an error.",
+                        ToolName = evt.ToolName
+                    }, cancellationToken);
+                    break;
+            }
+        }
+    }
+
+    private static async Task DrainStderrAsync(
+        StreamReader stderr,
+        StringBuilder tail,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            while (true)
+            {
+                var line = await stderr.ReadLineAsync(cancellationToken);
+                if (line is null)
+                    return;
+                tail.AppendLine(line);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Timeout/cancellation path: a detached grandchild may still hold the stderr pipe
+            // open, so EOF may never arrive. Proceed with whatever tail was collected.
+        }
+    }
+
+    private static async Task<SubagentInvocationResult> FinishFailedAsync(
+        Process process,
+        StringBuilder stderrTail,
+        Task stderrTask,
+        string reason,
+        string invocationId)
+    {
+        await stderrTask;
+        var stderr = stderrTail.ToString().Trim();
+        var detail = stderr.Length > 2000 ? stderr[^2000..] : stderr;
+        return new SubagentInvocationResult
+        {
+            InvocationId = invocationId,
+            Status = SubagentInvocationStatus.Failed,
+            Error = detail.Length > 0 ? $"{reason} {detail}" : reason
+        };
+    }
+
+    private static async Task KillAsync(Process process)
+    {
+        try
+        {
+            process.Kill(entireProcessTree: true);
+            using var graceCts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            await process.WaitForExitAsync(graceCts.Token);
+        }
+        catch (InvalidOperationException)
+        {
+            // The process already exited between the check and the kill.
+        }
+        catch (OperationCanceledException)
+        {
+            // The grace period expired while the tree was still dying (e.g. an unkillable
+            // descendant). Nothing further can be done here; the caller's failure result must
+            // survive, so this never propagates.
+        }
+    }
+
+    private static async ValueTask ReportProgressAsync(
+        ISubagentProgressReporter? progress,
+        SubagentProgressUpdate update,
+        CancellationToken cancellationToken)
+    {
+        if (progress is not null)
+            await progress.ReportAsync(update, cancellationToken);
+    }
+}

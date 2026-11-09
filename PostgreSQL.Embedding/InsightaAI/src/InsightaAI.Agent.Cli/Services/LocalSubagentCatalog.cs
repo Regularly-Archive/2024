@@ -41,22 +41,22 @@ public sealed class LocalSubagentDefinitionStore : ISubagentDefinitionStore
 
     public async Task CreateAsync(SubagentDefinition definition, CancellationToken cancellationToken = default)
     {
-        var insightaDefinition = ValidateDefinition(definition);
-        var descriptorPath = GetDescriptorPath(insightaDefinition.Id);
+        ValidateDefinition(definition);
+        var descriptorPath = GetDescriptorPath(definition.Id);
         if (File.Exists(descriptorPath))
-            throw new InvalidOperationException($"Subagent '{insightaDefinition.Id}' already exists.");
+            throw new InvalidOperationException($"Subagent '{definition.Id}' already exists.");
 
-        await WriteAsync(insightaDefinition, descriptorPath, overwrite: false, cancellationToken);
+        await WriteAsync(definition, descriptorPath, overwrite: false, cancellationToken);
     }
 
     public async Task UpdateAsync(SubagentDefinition definition, CancellationToken cancellationToken = default)
     {
-        var insightaDefinition = ValidateDefinition(definition);
-        var descriptorPath = GetDescriptorPath(insightaDefinition.Id);
+        ValidateDefinition(definition);
+        var descriptorPath = GetDescriptorPath(definition.Id);
         if (!File.Exists(descriptorPath))
-            throw new InvalidOperationException($"Subagent '{insightaDefinition.Id}' was not found.");
+            throw new InvalidOperationException($"Subagent '{definition.Id}' was not found.");
 
-        await WriteAsync(insightaDefinition, descriptorPath, overwrite: true, cancellationToken);
+        await WriteAsync(definition, descriptorPath, overwrite: true, cancellationToken);
     }
 
     public Task<bool> DeleteAsync(string id, CancellationToken cancellationToken = default)
@@ -98,7 +98,7 @@ public sealed class LocalSubagentDefinitionStore : ISubagentDefinitionStore
         }
     }
 
-    private static async Task<InsightaSubagentDefinition?> TryLoadForListAsync(
+    private static async Task<SubagentDefinition?> TryLoadForListAsync(
         string path,
         string directoryId,
         CancellationToken cancellationToken)
@@ -124,14 +124,13 @@ public sealed class LocalSubagentDefinitionStore : ISubagentDefinitionStore
         }
     }
 
-    private static async Task<InsightaSubagentDefinition> LoadAsync(
+    private static async Task<SubagentDefinition> LoadAsync(
         string path,
         string directoryId,
         CancellationToken cancellationToken)
     {
         var json = await File.ReadAllTextAsync(path, cancellationToken);
-        var definition = JsonSerializer.Deserialize<InsightaSubagentDefinition>(json, JsonOptions)
-            ?? throw new InvalidOperationException($"Subagent descriptor '{path}' is empty or invalid.");
+        var definition = DeserializeDefinition(json, path);
 
         ValidateId(definition.Id);
         if (!string.Equals(definition.Id, directoryId, StringComparison.Ordinal))
@@ -142,20 +141,55 @@ public sealed class LocalSubagentDefinitionStore : ISubagentDefinitionStore
         return definition;
     }
 
-    private static InsightaSubagentDefinition ValidateDefinition(SubagentDefinition definition)
+    /// <summary>
+    /// Deserializes a descriptor into its concrete definition by the declared <c>adapterKey</c>.
+    /// Legacy descriptors without the field fall back to the Insighta runtime adapter.
+    /// </summary>
+    private static SubagentDefinition DeserializeDefinition(string json, string path)
+    {
+        string adapterKey;
+        try
+        {
+            using var document = JsonDocument.Parse(json);
+            adapterKey = document.RootElement.ValueKind == JsonValueKind.Object &&
+                         document.RootElement.TryGetProperty("adapterKey", out var adapterProperty) &&
+                         adapterProperty.ValueKind == JsonValueKind.String
+                ? adapterProperty.GetString() ?? string.Empty
+                : InsightaSubagentDefinition.Adapter;
+        }
+        catch (JsonException exception)
+        {
+            throw new InvalidOperationException($"Subagent descriptor '{path}' contains invalid JSON.", exception);
+        }
+
+        return adapterKey switch
+        {
+            InsightaSubagentDefinition.Adapter =>
+                JsonSerializer.Deserialize<InsightaSubagentDefinition>(json, JsonOptions)
+                ?? throw new InvalidOperationException($"Subagent descriptor '{path}' is empty or invalid."),
+            PiSubagentDefinition.Adapter =>
+                JsonSerializer.Deserialize<PiSubagentDefinition>(json, JsonOptions)
+                ?? throw new InvalidOperationException($"Subagent descriptor '{path}' is empty or invalid."),
+            _ => throw new InvalidOperationException(
+                $"Subagent descriptor '{path}' declares unsupported adapter '{adapterKey}'.")
+        };
+    }
+
+    private static SubagentDefinition ValidateDefinition(SubagentDefinition definition)
     {
         ArgumentNullException.ThrowIfNull(definition);
-        if (definition is not InsightaSubagentDefinition insightaDefinition)
-            throw new InvalidOperationException("The local subagent store only supports Insighta subagent definitions.");
+        if (definition is not (InsightaSubagentDefinition or PiSubagentDefinition))
+            throw new InvalidOperationException(
+                "The local subagent store only supports Insighta and pi subagent definitions.");
 
-        ValidateId(insightaDefinition.Id);
-        if (string.IsNullOrWhiteSpace(insightaDefinition.Name))
+        ValidateId(definition.Id);
+        if (string.IsNullOrWhiteSpace(definition.Name))
             throw new InvalidOperationException("Subagent definitions require a non-empty name.");
-        return insightaDefinition;
+        return definition;
     }
 
     private async Task WriteAsync(
-        InsightaSubagentDefinition definition,
+        SubagentDefinition definition,
         string descriptorPath,
         bool overwrite,
         CancellationToken cancellationToken)
@@ -166,10 +200,11 @@ public sealed class LocalSubagentDefinitionStore : ISubagentDefinitionStore
 
         try
         {
-            var json = JsonSerializer.Serialize(definition, new JsonSerializerOptions(JsonSerializerDefaults.Web)
-            {
-                WriteIndented = true
-            });
+            // The runtime type must be passed explicitly: the generic Serialize<T> overload would
+            // serialize only the base SubagentDefinition shape and silently drop pi fields.
+            var json = JsonSerializer.Serialize(
+                definition, definition.GetType(),
+                new JsonSerializerOptions(JsonSerializerDefaults.Web) { WriteIndented = true });
             await File.WriteAllTextAsync(temporaryPath, json, cancellationToken);
             File.Move(temporaryPath, descriptorPath, overwrite);
         }
