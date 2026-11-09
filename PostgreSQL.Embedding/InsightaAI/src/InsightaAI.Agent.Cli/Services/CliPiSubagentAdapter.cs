@@ -1,0 +1,314 @@
+﻿using System.Diagnostics;
+using System.Text;
+using InsightaAI.Agents.Subagents.Definitions;
+using InsightaAI.Agents.Subagents.Invocation;
+
+namespace InsightaAI.Agent.Cli.Services;
+
+/// <summary>
+/// CLI host adapter that drives pi as an external child process in JSON event-stream mode
+/// (<c>pi --mode json</c>). pi owns its tools and approvals; this adapter only observes the
+/// event stream, surfaces tool activity as parent-facing progress, and returns the final
+/// assistant text as the invocation output. Statelessness is deliberate: <c>--no-session</c>
+/// keeps the child ephemeral, so the delegation result artifact in the parent session is the
+/// only audit trail of the run.
+/// </summary>
+public sealed class CliPiSubagentAdapter : ISubagentAdapter
+{
+    private readonly PiProcessOptions _options;
+
+    public CliPiSubagentAdapter(PiProcessOptions? options = null)
+    {
+        _options = options ?? new PiProcessOptions();
+    }
+
+    public bool CanInvoke(SubagentDefinition definition) => definition is PiSubagentDefinition;
+
+    public async Task<SubagentInvocationResult> InvokeAsync(
+        SubagentInvocationRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        if (request.Definition is not PiSubagentDefinition definition)
+            throw new InvalidOperationException("The CLI pi adapter requires a pi subagent definition.");
+        if (string.IsNullOrWhiteSpace(request.Context.InvocationId))
+            throw new InvalidOperationException("CLI subagent invocations require a host-generated invocation ID.");
+
+        SubagentInvocationResult result;
+        try
+        {
+            var (nodeExecutable, cliScript) = PiProcessResolver.Resolve(_options);
+            result = await RunPiAsync(nodeExecutable, cliScript, definition, request, cancellationToken);
+        }
+        catch (Exception exception) when (exception is InvalidOperationException or System.ComponentModel.Win32Exception)
+        {
+            // Configuration/launch problems (missing node, missing pi package, OS command-line
+            // limits) surface as a delegation error the calling agent can read, not as an
+            // orchestrator crash.
+            return new SubagentInvocationResult
+            {
+                InvocationId = request.Context.InvocationId,
+                Status = SubagentInvocationStatus.Failed,
+                Error = exception.Message
+            };
+        }
+
+        return result;
+    }
+
+    private async Task<SubagentInvocationResult> RunPiAsync(
+        string nodeExecutable,
+        string cliScript,
+        PiSubagentDefinition definition,
+        SubagentInvocationRequest request,
+        CancellationToken cancellationToken)
+    {
+        // Null-state from the guard in InvokeAsync does not flow across method boundaries.
+        var invocationId = request.Context.InvocationId!;
+        var startInfo = CreateStartInfo(nodeExecutable, cliScript, definition, request.Input);
+
+        // Windows CreateProcess has a hard 32,767-character command-line limit. Delegated tasks
+        // routinely carry assembled context, so fail here with an actionable message instead of
+        // a Win32Exception from inside Process.Start. The long-term fix is RPC mode with stdin
+        // input; this guard only keeps the failure mode readable.
+        if (OperatingSystem.IsWindows())
+        {
+            var estimatedLength = startInfo.ArgumentList.Sum(static argument => argument.Length + 3);
+            if (estimatedLength > 32_000)
+            {
+                return new SubagentInvocationResult
+                {
+                    InvocationId = invocationId,
+                    Status = SubagentInvocationStatus.Failed,
+                    Error = $"[too-long] Delegated task exceeds the Windows command-line limit " +
+                            $"(~{estimatedLength} chars). Shorten the task or run pi in RPC mode."
+                };
+            }
+        }
+
+        using var process = new Process { StartInfo = startInfo };
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeoutCts.CancelAfter(_options.Timeout);
+
+        process.Start();
+
+        var stderrTail = new StringBuilder();
+        var stderrTask = DrainStderrAsync(process.StandardError, stderrTail, timeoutCts.Token);
+        var lastAssistantText = new StringBuilder();
+        try
+        {
+            await ReportProgressAsync(request.Progress, new SubagentProgressUpdate
+            {
+                Kind = SubagentProgressKind.Started,
+                Message = $"{definition.Name} started."
+            }, cancellationToken);
+
+            var aborted = await ReadEventStreamAsync(process, request, definition, lastAssistantText, timeoutCts.Token);
+            await process.WaitForExitAsync(timeoutCts.Token);
+
+            if (aborted)
+            {
+                // pi can settle with exit code 0 after an abort; reporting that as Completed
+                // would silently present an unfinished run as a finished deliverable.
+                return new SubagentInvocationResult
+                {
+                    InvocationId = invocationId,
+                    Status = SubagentInvocationStatus.Failed,
+                    Error = "pi aborted the run before completing the task."
+                };
+            }
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            // Linked-token expiry: the invocation exceeded its wall-clock budget.
+            await KillAsync(process);
+            return await FinishFailedAsync(process, stderrTail, stderrTask,
+                $"[timeout] pi did not finish within {_options.Timeout.TotalSeconds:F0}s. " +
+                "The process tree was terminated.", invocationId);
+        }
+        finally
+        {
+            if (!process.HasExited)
+                await KillAsync(process);
+        }
+
+        await stderrTask;
+
+        return process.ExitCode == 0
+            ? new SubagentInvocationResult
+            {
+                InvocationId = invocationId,
+                Status = SubagentInvocationStatus.Completed,
+                Output = lastAssistantText.ToString()
+            }
+            : await FinishFailedAsync(process, stderrTail, stderrTask,
+                $"pi exited with code {process.ExitCode}.", invocationId);
+    }
+
+    private static ProcessStartInfo CreateStartInfo(
+        string nodeExecutable, string cliScript, PiSubagentDefinition definition, string prompt)
+    {
+        var startInfo = new ProcessStartInfo
+        {
+            FileName = nodeExecutable,
+            // WorkingDirectory is deliberately inherited from the host process: pi works in the
+            // same workspace the parent agent runs in. Making it configurable is a
+            // PiSubagentDefinition decision for a later iteration.
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            CreateNoWindow = true,
+            StandardOutputEncoding = Encoding.UTF8,
+            StandardErrorEncoding = Encoding.UTF8
+        };
+
+        startInfo.ArgumentList.Add(cliScript);
+        startInfo.ArgumentList.Add("--mode");
+        startInfo.ArgumentList.Add("json");
+        startInfo.ArgumentList.Add("--no-session");
+        if (!string.IsNullOrWhiteSpace(definition.Model))
+        {
+            startInfo.ArgumentList.Add("--model");
+            startInfo.ArgumentList.Add(definition.Model);
+        }
+        if (!string.IsNullOrWhiteSpace(definition.ThinkingLevel))
+        {
+            startInfo.ArgumentList.Add("--thinking");
+            startInfo.ArgumentList.Add(definition.ThinkingLevel);
+        }
+        if (!string.IsNullOrWhiteSpace(definition.Instructions))
+        {
+            startInfo.ArgumentList.Add("--append-system-prompt");
+            startInfo.ArgumentList.Add(definition.Instructions);
+        }
+        startInfo.ArgumentList.Add(definition.ApproveProjectTrust ? "--approve" : "--no-approve");
+        // End option parsing before the prompt: tasks starting with "-" would otherwise parse as
+        // flags, and "@"-prefixed tasks would be treated as file attachments by pi.
+        startInfo.ArgumentList.Add("--");
+        startInfo.ArgumentList.Add(prompt);
+        return startInfo;
+    }
+
+    /// <summary>
+    /// Consumes pi's JSONL event stream line by line; malformed lines are skipped. Returns
+    /// whether pi settled because the run was aborted (as opposed to completing it).
+    /// </summary>
+    private static async Task<bool> ReadEventStreamAsync(
+        Process process,
+        SubagentInvocationRequest request,
+        PiSubagentDefinition definition,
+        StringBuilder lastAssistantText,
+        CancellationToken cancellationToken)
+    {
+        var aborted = false;
+        while (true)
+        {
+            var line = await process.StandardOutput.ReadLineAsync(cancellationToken);
+            if (line is null)
+                return aborted;
+
+            var evt = PiJsonEventReader.TryParse(line);
+            if (evt is null)
+                continue;
+
+            switch (evt.Type)
+            {
+                case "message_end" when evt.MessageRole == "assistant":
+                    lastAssistantText.Clear();
+                    lastAssistantText.Append(evt.Text);
+                    break;
+
+                case "agent_settled":
+                    aborted = evt.AgentSettledAborted == true;
+                    break;
+
+                case "tool_execution_start":
+                    await ReportProgressAsync(request.Progress, new SubagentProgressUpdate
+                    {
+                        Kind = SubagentProgressKind.Status,
+                        Message = $"{definition.Name} is using {evt.ToolName}.",
+                        ToolName = evt.ToolName
+                    }, cancellationToken);
+                    break;
+
+                case "tool_execution_end" when evt.ToolIsError == true:
+                    await ReportProgressAsync(request.Progress, new SubagentProgressUpdate
+                    {
+                        Kind = SubagentProgressKind.Status,
+                        Message = $"{definition.Name}'s tool {evt.ToolName} ended with an error.",
+                        ToolName = evt.ToolName
+                    }, cancellationToken);
+                    break;
+            }
+        }
+    }
+
+    private static async Task DrainStderrAsync(
+        StreamReader stderr,
+        StringBuilder tail,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            while (true)
+            {
+                var line = await stderr.ReadLineAsync(cancellationToken);
+                if (line is null)
+                    return;
+                tail.AppendLine(line);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Timeout/cancellation path: a detached grandchild may still hold the stderr pipe
+            // open, so EOF may never arrive. Proceed with whatever tail was collected.
+        }
+    }
+
+    private static async Task<SubagentInvocationResult> FinishFailedAsync(
+        Process process,
+        StringBuilder stderrTail,
+        Task stderrTask,
+        string reason,
+        string invocationId)
+    {
+        await stderrTask;
+        var stderr = stderrTail.ToString().Trim();
+        var detail = stderr.Length > 2000 ? stderr[^2000..] : stderr;
+        return new SubagentInvocationResult
+        {
+            InvocationId = invocationId,
+            Status = SubagentInvocationStatus.Failed,
+            Error = detail.Length > 0 ? $"{reason} {detail}" : reason
+        };
+    }
+
+    private static async Task KillAsync(Process process)
+    {
+        try
+        {
+            process.Kill(entireProcessTree: true);
+            using var graceCts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            await process.WaitForExitAsync(graceCts.Token);
+        }
+        catch (InvalidOperationException)
+        {
+            // The process already exited between the check and the kill.
+        }
+        catch (OperationCanceledException)
+        {
+            // The grace period expired while the tree was still dying (e.g. an unkillable
+            // descendant). Nothing further can be done here; the caller's failure result must
+            // survive, so this never propagates.
+        }
+    }
+
+    private static async ValueTask ReportProgressAsync(
+        ISubagentProgressReporter? progress,
+        SubagentProgressUpdate update,
+        CancellationToken cancellationToken)
+    {
+        if (progress is not null)
+            await progress.ReportAsync(update, cancellationToken);
+    }
+}

@@ -148,6 +148,93 @@ public sealed class LocalSubagentDefinitionStoreTests : IDisposable
         Assert.Null(await store.FindAsync("reviewer"));
     }
 
+    [Fact]
+    public async Task FindAsync_PiDescriptor_ReturnsPiDefinition()
+    {
+        await WriteRawDescriptorAsync("pi-coder", """
+        {
+          "id": "pi-coder",
+          "name": "Pi Coder",
+          "description": "External coding agent driven through pi.",
+          "adapterKey": "pi",
+          "model": "zhipu/glm-5.3-flash",
+          "instructions": "You are an external coding agent.",
+          "thinkingLevel": "medium",
+          "approveProjectTrust": false
+        }
+        """);
+        var catalog = new LocalSubagentDefinitionStore(_rootDirectory);
+
+        var definition = await catalog.FindAsync("pi-coder");
+
+        var pi = Assert.IsType<PiSubagentDefinition>(definition);
+        Assert.Equal("Pi Coder", pi.Name);
+        Assert.Equal("pi", pi.AdapterKey);
+        Assert.Equal("zhipu/glm-5.3-flash", pi.Model);
+        Assert.Equal("medium", pi.ThinkingLevel);
+        Assert.False(pi.ApproveProjectTrust);
+    }
+
+    [Fact]
+    public async Task FindAsync_LegacyDescriptorWithoutAdapterKey_FallsBackToInsighta()
+    {
+        await WriteRawDescriptorAsync("legacy", """
+        {
+          "id": "legacy",
+          "name": "Legacy",
+          "instructions": "Written before adapter routing existed."
+        }
+        """);
+        var catalog = new LocalSubagentDefinitionStore(_rootDirectory);
+
+        var definition = await catalog.FindAsync("legacy");
+
+        var insighta = Assert.IsType<InsightaSubagentDefinition>(definition);
+        Assert.Equal("Legacy", insighta.Name);
+        Assert.Equal("insighta", insighta.AdapterKey);
+    }
+
+    [Fact]
+    public async Task FindAsync_UnknownAdapterKey_ThrowsClearError()
+    {
+        await WriteRawDescriptorAsync("codex", """
+        {
+          "id": "codex",
+          "name": "Codex",
+          "adapterKey": "codex"
+        }
+        """);
+        var catalog = new LocalSubagentDefinitionStore(_rootDirectory);
+
+        var exception = await Assert.ThrowsAsync<InvalidOperationException>(
+            async () => await catalog.FindAsync("codex"));
+
+        Assert.Contains("unsupported adapter 'codex'", exception.Message);
+    }
+
+    [Fact]
+    public async Task CreateUpdateDeleteAsync_ManagesPiDefinitionsThroughTheStoreContract()
+    {
+        var store = new LocalSubagentDefinitionStore(_rootDirectory);
+        var created = new PiSubagentDefinition
+        {
+            Id = "pi-coder",
+            Name = "Pi Coder",
+            Model = "zhipu/glm-5.3-flash"
+        };
+
+        await store.CreateAsync(created);
+        var loaded = Assert.IsType<PiSubagentDefinition>(await store.FindAsync("pi-coder"));
+        Assert.True(loaded.Model == "zhipu/glm-5.3-flash", File.ReadAllText(Path.Combine(_rootDirectory, "pi-coder", "subagent.json")));
+
+        await store.UpdateAsync(created with { Model = "zhipu/glm-5.3" });
+        loaded = Assert.IsType<PiSubagentDefinition>(await store.FindAsync("pi-coder"));
+        Assert.Equal("zhipu/glm-5.3", loaded.Model);
+
+        Assert.True(await store.DeleteAsync("pi-coder"));
+        Assert.Null(await store.FindAsync("pi-coder"));
+    }
+
     private async Task WriteDescriptorAsync(string id, InsightaSubagentDefinition definition)
     {
         var directory = Path.Combine(_rootDirectory, id);

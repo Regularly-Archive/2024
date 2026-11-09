@@ -569,7 +569,8 @@ public sealed class ChatApplication : IChatApplication
     private void RegisterDelegationTool(ToolRegistry toolRegistry, AgentCreationOptions template)
     {
         var adapter = new CliInsightaSubagentAdapter(_agentFactory, _storage, _llmClientFactory, template);
-        var dispatcher = new SubagentDispatcher([adapter]);
+        var piAdapter = new CliPiSubagentAdapter();
+        var dispatcher = new SubagentDispatcher([adapter, piAdapter]);
         var catalog = new LocalSubagentDefinitionStore();
         var handler = new CliSubagentDelegationHandler(catalog, dispatcher, template.UserId!);
         toolRegistry.Register(new DelegateTool(handler));
