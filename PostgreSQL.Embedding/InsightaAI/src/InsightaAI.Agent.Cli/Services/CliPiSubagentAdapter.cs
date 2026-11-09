@@ -9,9 +9,9 @@ namespace InsightaAI.Agent.Cli.Services;
 /// CLI host adapter that drives pi as an external child process in JSON event-stream mode
 /// (<c>pi --mode json</c>). pi owns its tools and approvals; this adapter only observes the
 /// event stream, surfaces tool activity as parent-facing progress, and returns the final
-/// assistant text as the invocation output. Statelessness is deliberate: <c>--no-session</c>
-/// keeps the child ephemeral, so the delegation result artifact in the parent session is the
-/// only audit trail of the run.
+/// assistant text as the invocation output. Each run persists pi's own session JSONL into an
+/// invocation-scoped directory under the parent Insighta session; the delegation result carries
+/// the file path so the full run stays re-readable after the ephemeral process exits.
 /// </summary>
 public sealed class CliPiSubagentAdapter : ISubagentAdapter
 {
@@ -65,7 +65,10 @@ public sealed class CliPiSubagentAdapter : ISubagentAdapter
     {
         // Null-state from the guard in InvokeAsync does not flow across method boundaries.
         var invocationId = request.Context.InvocationId!;
-        var startInfo = CreateStartInfo(nodeExecutable, cliScript, definition, request.Input);
+        var sessionDirectory = _options.SessionDirectory
+            ?? ResolveSessionDirectory(invocationId, request.Context.ParentSessionId);
+        Directory.CreateDirectory(sessionDirectory);
+        var startInfo = CreateStartInfo(nodeExecutable, cliScript, definition, request.Input, sessionDirectory);
 
         // Windows CreateProcess has a hard 32,767-character command-line limit. Delegated tasks
         // routinely carry assembled context, so fail here with an actionable message instead of
@@ -139,14 +142,42 @@ public sealed class CliPiSubagentAdapter : ISubagentAdapter
             {
                 InvocationId = invocationId,
                 Status = SubagentInvocationStatus.Completed,
-                Output = lastAssistantText.ToString()
+                Output = lastAssistantText.ToString(),
+                SessionId = FindSessionFile(sessionDirectory)
             }
             : await FinishFailedAsync(process, stderrTail, stderrTask,
                 $"pi exited with code {process.ExitCode}.", invocationId);
     }
 
+    /// <summary>
+    /// Delegation session files live under the parent Insighta session (falling back to a global
+    /// pi-sessions root when the parent session id is unknown), one directory per invocation.
+    /// </summary>
+    private static string ResolveSessionDirectory(string invocationId, string? parentSessionId)
+    {
+        var root = string.IsNullOrWhiteSpace(parentSessionId)
+            ? Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".insighta", "pi-sessions")
+            : Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+                ".insighta", "sessions", parentSessionId, "pi");
+
+        return Path.Combine(root, invocationId);
+    }
+
+    /// <summary>pi writes one <c>{timestamp}_{sessionId}.jsonl</c> per run; return it if present.</summary>
+    private static string? FindSessionFile(string sessionDirectory)
+    {
+        if (!Directory.Exists(sessionDirectory))
+            return null;
+
+        return Directory.EnumerateFiles(sessionDirectory, "*.jsonl")
+            .OrderByDescending(File.GetLastWriteTimeUtc)
+            .FirstOrDefault();
+    }
+
     private static ProcessStartInfo CreateStartInfo(
-        string nodeExecutable, string cliScript, PiSubagentDefinition definition, string prompt)
+        string nodeExecutable, string cliScript, PiSubagentDefinition definition, string prompt, string sessionDirectory)
     {
         var startInfo = new ProcessStartInfo
         {
@@ -165,7 +196,11 @@ public sealed class CliPiSubagentAdapter : ISubagentAdapter
         startInfo.ArgumentList.Add(cliScript);
         startInfo.ArgumentList.Add("--mode");
         startInfo.ArgumentList.Add("json");
-        startInfo.ArgumentList.Add("--no-session");
+        // Persist the pi session JSONL into an invocation-scoped directory: the delegation result
+        // carries the file path, so the run stays re-readable after the process exits (instead of
+        // pi's default global per-cwd session layout or a throwaway --no-session run).
+        startInfo.ArgumentList.Add("--session-dir");
+        startInfo.ArgumentList.Add(sessionDirectory);
         if (!string.IsNullOrWhiteSpace(definition.Model))
         {
             startInfo.ArgumentList.Add("--model");

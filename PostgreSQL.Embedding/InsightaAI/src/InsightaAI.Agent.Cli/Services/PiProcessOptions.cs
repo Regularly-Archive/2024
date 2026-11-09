@@ -20,6 +20,14 @@ public sealed record PiProcessOptions
 
     /// <summary>Wall-clock limit for one pi invocation. The process tree is killed on expiry.</summary>
     public TimeSpan Timeout { get; init; } = TimeSpan.FromMinutes(10);
+
+    /// <summary>
+    /// Directory pi writes its session JSONL into for this invocation. Null (default) uses an
+    /// invocation-scoped directory under the parent Insighta session, so every delegation leaves
+    /// a re-readable audit trail instead of relying on pi's global per-cwd session layout. Tests
+    /// pin an explicit directory here.
+    /// </summary>
+    public string? SessionDirectory { get; init; }
 }
 
 /// <summary>Resolves the (node, cli.js) launch pair from options or the local environment.</summary>

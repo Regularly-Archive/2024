@@ -97,6 +97,25 @@ public sealed class CliPiSubagentAdapterTests : IDisposable
     }
 
     [Fact]
+    public async Task InvokeAsync_PersistsSessionFile_AndSurfacesPathInResult()
+    {
+        // The stub writes the session JSONL pi itself would write into --session-dir.
+        var adapter = new CliPiSubagentAdapter(CreateOptions(
+            """
+            const dir = process.argv[process.argv.indexOf("--session-dir") + 1];
+            require("fs").writeFileSync(require("path").join(dir, "session.jsonl"), '{"type":"session"}');
+            console.log(JSON.stringify({type: "message_end", message: {role: "assistant", content: [{type: "text", text: "done"}]}}));
+            """));
+
+        var result = await adapter.InvokeAsync(CreateRequest());
+
+        Assert.Equal(SubagentInvocationStatus.Completed, result.Status);
+        Assert.False(string.IsNullOrEmpty(result.SessionId));
+        Assert.True(File.Exists(result.SessionId), $"expected session file at {result.SessionId}");
+        Assert.EndsWith("session.jsonl", result.SessionId, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task InvokeAsync_LaunchFailure_SurfacesResolverError()
     {
         var adapter = new CliPiSubagentAdapter(new PiProcessOptions
@@ -171,7 +190,8 @@ public sealed class CliPiSubagentAdapterTests : IDisposable
         {
             NodeExecutablePath = FindNodeExecutable(),
             PiCliScriptPath = stubPath,
-            Timeout = timeout ?? TimeSpan.FromSeconds(15)
+            Timeout = timeout ?? TimeSpan.FromSeconds(15),
+            SessionDirectory = Path.Combine(_stubDirectory, "session")
         };
     }
 
