@@ -806,27 +806,36 @@ CliConfig (config.json) ←最终配置链路─ AgentFactory 映射 → AgentCo
 
 ---
 
-### 35. todo 工具与桌面任务面板（2026-11-09 规划定稿）
+### 35. todo 工具与桌面任务面板（2026-11-11 设计定稿 v2.6，路线 D+）
 
-**设计定案（对照 Percho todo、DSH todo/write、Claude Code TodoWrite 三家）：**
+**设计依据：** `docs/architecture/todo-tool-design-review.md` v2.6（DSH 分层模型、五方源码对照、代码实证），本条为其 §5 T1 路线 D+ 版实施摘要。
 
-- 核心内置工具 `todo`，整表替换协议，`content + status(pending|in_progress|completed)` 三态；**不做 id / priority / activeForm / 依赖**——last-write-wins 不需要稳定身份，字段越少模型写错越难
-- **不建独立存储**：todo 结果就是普通工具调用，进会话消息流；回放取最后一次工具结果即当前清单——resume 零恢复逻辑、desktop 回放/实时同源、经 `AgentToolEndEvent` 预览透出（无需新事件类型）。Percho 的 PiBackend 内存态 + reminder 重注入是因为 Pi 会话不落 todo；Insighta 消息流本身就是持久层，用架构消掉该问题
-- 压缩对抗：MicroCompact 层 todo 结果保持 Preview 级不降 Placeholder（几百字节，降级得不偿失）；SessionMemoryCompact 摘要强制保留当前清单原文
+**设计定案（推翻 2026-11-09 旧案"工具结果即态"，五路线对比与否决理由见评审文档 §3）：**
 
-**T1 核心工具（约 1.5 天）：**
+- 核心内置工具 `todo_write(todos)`，整表替换协议，`content + status(pending|in_progress|completed)` 三态；**不做 id / priority / activeForm / 依赖**；写入侧宽松条目上限（如 100 条拒绝）——activeForm 教训（Claude Code 模型产出两份同义文案）反向印证不加 UI 字段
+- **权威存储 = `sessions/{id}/todos.json` 状态文件**：与 permissions.json / MEMORY.md 同族（原子替换、损坏/缺失回落"无清单"、无锁 last-writer-wins 与整表替换语义一致）；**不进 messages.jsonl**（语义纯净；回放不含清单是已接受的代价，审计靠 logs + messageId 锚点）
+- **模型视图 = Layer 4 每轮注入**（D+）：`SystemPromptBuilder` 组装 `## Current Todo List` 节——空清单不注入；超过 `MaxItemsFullList=20` 条只列未完成 + 全量统计。Turn 内快照冻结、Turn 边界可能变化：压缩对抗彻底消失（MicroCompact 特判与 Anchored Summary 追加均不需要），cache 代价与 Memory 注入同构、可接受
+- **实时 = 进程内 `TodoUpdatedEvent`**（不落盘，wire tag `todoUpdated` 供 run 协议透传）；**不提供 get_todo 读取工具**（注入已覆盖；实弹若现查询需求再补）
+- 工具 description 三约束（五方对照 §6.2）：恰好一个 in_progress（按 `ParallelToolExecution` 动态措辞）/ 调用后不在正文复述清单 / 仅用于 ≥3 步多步任务
+- 子代理 Profile 默认排除工具并关闭注入
 
-- [ ] `Tools/BuiltIn/TodoTool.cs`：`todos` 数组参数，整表校验后整表替换
-- [ ] MicroCompact / SessionMemoryCompact 压缩挂点
-- [ ] 单测覆盖协议校验与压缩行为
+**T1 核心工具（约 2-2.5 天）：**
+
+- [ ] `Agent/Models/TodoUpdatedEvent.cs`：进程内事件（**不落盘**），含 `Todos` + `MessageId`；`AgentEvents.cs` 注册 wire tag `todoUpdated`
+- [ ] `Tools/BuiltIn/TodoTool.cs`：整表校验（trim/去重/未知字段拒绝/条目上限）→ yield 事件 → 等待 tool message 落盘 → 写 `todos.json` → 返回 `{todos, counts}`
+- [ ] `Agent/Storage/ITodoStore.cs` + `SessionTodoStore`：原子写（临时文件 + `File.Move`），损坏/缺失回落"无清单"，参考 `SessionToolPermissionStore`；落地时抽"会话状态文件基座"（评审文档 §7.3，为 goal 铺路）
+- [ ] 注入管线：`TodoContextInjectionOptions`（Enabled / MaxItemsFullList / IncludeCompleted）+ `SystemPromptBuilder` 组装（纯函数，单测锁定）；子代理默认关闭
+- [ ] 单测：协议校验、事件顺序（message 落盘先于状态文件）、原子写、损坏回落、注入格式（全列表/截断/空清单）
 
 **T2 桌面接线（约 1 天，依赖 T1）：**
 
-- [ ] desktop `aware-backend.ts` 的 getTodos 从会话回放投影取数（删除 stub）
-- [ ] TodoPanel / LAN 卡片点亮
-- [ ] CLI 不加面板：终端渲染成本高，模型自见清单即够
+- [ ] desktop `aware-backend.ts` getTodos：读 `todos.json`（回放/实时同源）——删 stub
+- [ ] TodoPanel / LAN 卡片点亮；"从未写过"（占位符）与"显式空"（空面板）区分呈现
+- [ ] CLI 不加面板：ToolEnd 预览显示统计行即可
 
-**排期：** S1 与 T1 无依赖可交错 → T2 → S2。落地后桌面任务面板 + subagent 基础设施全部对 Insighta 会话生效，PiBackend 遗产只剩回收。
+**验收：** 集成——写入 → 持久化 → resume → 清单一致（`AgentArtifactRoundTripTests` 同款模式）；实弹 `insighta run` 落盘恢复 + `insighta chat` 实调一次 todo_write（Vision 装配缺口教训：注册链与容器链两条线，单测测不出）；D+ 专项——多轮清单变化后 System Prompt 实际内容核对 + prefix cache 命中率对照（评审文档 §3.4.5）
+
+**排期：** S1（先补 Metadata 双出口——`AgentToolEndEvent` 事件字段 + `MessageRecord` 落盘字段，见评审文档 §7.1.3）与 T1 无依赖可交错 → T2 → S2。落地后桌面任务面板 + subagent 基础设施全部对 Insighta 会话生效。
 
 ---
 
