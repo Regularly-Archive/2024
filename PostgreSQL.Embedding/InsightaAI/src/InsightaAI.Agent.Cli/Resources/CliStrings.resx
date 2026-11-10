@@ -566,7 +566,7 @@
     <value>Context cleared</value>
   </data>
   <data name="ChatModelUsageHint" xml:space="preserve">
-    <value>Usage: /model provider/model_key</value>
+    <value>Usage: /model provider/model_key thinking (thinking: default, fast, off, balance, deep; omitted = default)</value>
   </data>
   <data name="ChatSlashCommandModelDescription" xml:space="preserve">
     <value>Switch the model for this session</value>
@@ -747,7 +747,13 @@
   </data>
   <data name="ChatModelDisabledFormat" xml:space="preserve">
     <value>Model '{0}' is disabled. Enable it in models.json before switching</value>
-  </data>  <data name="ChatModelSwitchedFormat" xml:space="preserve">
+  </data>  <data name="ChatThinkingInvalidFormat" xml:space="preserve">
+    <value>Unknown thinking preference '{0}'. Expected: {1}.</value>
+  </data>
+  <data name="ChatThinkingUnsupportedFormat" xml:space="preserve">
+    <value>Model '{0}' does not support thinking preference '{1}'. Switch was rejected; the current model is unchanged.</value>
+  </data>
+  <data name="ChatModelSwitchedFormat" xml:space="preserve">
     <value>Switched to {0}/{1}</value>
   </data>
   <data name="ChatCompactingFormat" xml:space="preserve">

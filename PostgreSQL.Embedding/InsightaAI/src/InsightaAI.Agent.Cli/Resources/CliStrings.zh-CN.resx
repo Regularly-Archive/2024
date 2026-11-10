@@ -566,7 +566,7 @@
     <value>上下文已清空</value>
   </data>
   <data name="ChatModelUsageHint" xml:space="preserve">
-    <value>用法: /model provider/model_key</value>
+    <value>用法: /model provider/model_key thinking (档位: default, fast, off, balance, deep；省略等同 default)</value>
   </data>
   <data name="ChatSlashCommandModelDescription" xml:space="preserve">
     <value>切换当前会话使用的模型</value>
@@ -747,7 +747,13 @@
   </data>
   <data name="ChatModelDisabledFormat" xml:space="preserve">
     <value>模型 '{0}' 已禁用，请在 models.json 中启用后再切换</value>
-  </data>  <data name="ChatModelSwitchedFormat" xml:space="preserve">
+  </data>  <data name="ChatThinkingInvalidFormat" xml:space="preserve">
+    <value>未知的 thinking 档位 '{0}'。可用档位：{1}。</value>
+  </data>
+  <data name="ChatThinkingUnsupportedFormat" xml:space="preserve">
+    <value>模型 '{0}' 不支持 thinking 档位 '{1}'，切换已被拒绝，当前模型保持不变。</value>
+  </data>
+  <data name="ChatModelSwitchedFormat" xml:space="preserve">
     <value>已切换到 {0}/{1}</value>
   </data>
   <data name="ChatCompactingFormat" xml:space="preserve">
