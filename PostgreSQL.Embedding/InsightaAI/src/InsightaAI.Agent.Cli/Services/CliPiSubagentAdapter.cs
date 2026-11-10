@@ -1,4 +1,4 @@
-ï»¿using System.Diagnostics;
+using System.Diagnostics;
 using System.Text;
 using InsightaAI.Agent.Storage;
 using InsightaAI.Agents.Subagents.Definitions;
@@ -15,7 +15,7 @@ namespace InsightaAI.Agent.Cli.Services;
 /// invocation-scoped directory under the parent Insighta session; the delegation result carries
 /// the file path so the full run stays re-readable after the ephemeral process exits.
 /// Known data surface (accepted by decision, 2026-11-09): pi's session JSONL bypasses the
-/// ToolResultProcessor redaction pipeline â€” file contents pi read are stored verbatim at rest.
+/// ToolResultProcessor redaction pipeline ¡ª file contents pi read are stored verbatim at rest.
 /// </summary>
 public sealed class CliPiSubagentAdapter : ISubagentAdapter
 {
@@ -101,7 +101,7 @@ public sealed class CliPiSubagentAdapter : ISubagentAdapter
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeoutCts.CancelAfter(_options.Timeout);
 
-        TokenUsage? usage = null;
+        var usageAccumulator = new UsageAccumulator();
         process.Start();
 
         var stderrTail = new StringBuilder();
@@ -115,19 +115,20 @@ public sealed class CliPiSubagentAdapter : ISubagentAdapter
                 Message = $"{definition.Name} started."
             }, cancellationToken);
 
-            bool aborted;
-            (aborted, usage) = await ReadEventStreamAsync(process, request, definition, lastAssistantText, timeoutCts.Token);
+            var aborted = await ReadEventStreamAsync(process, request, definition, lastAssistantText, usageAccumulator, timeoutCts.Token);
             await process.WaitForExitAsync(timeoutCts.Token);
 
             if (aborted)
             {
                 // pi can settle with exit code 0 after an abort; reporting that as Completed
-                // would silently present an unfinished run as a finished deliverable.
+                // would silently present an unfinished run as a finished deliverable. Usage is
+                // still reported: aborted runs burned real tokens.
                 return new SubagentInvocationResult
                 {
                     InvocationId = invocationId,
                     Status = SubagentInvocationStatus.Failed,
-                    Error = "pi aborted the run before completing the task."
+                    Error = "pi aborted the run before completing the task.",
+                    Usage = usageAccumulator.ToTokenUsage()
                 };
             }
         }
@@ -137,7 +138,7 @@ public sealed class CliPiSubagentAdapter : ISubagentAdapter
             await KillAsync(process);
             return await FinishFailedAsync(process, stderrTail, stderrTask,
                 $"[timeout] pi did not finish within {_options.Timeout.TotalSeconds:F0}s. " +
-                "The process tree was terminated.", invocationId);
+                "The process tree was terminated.", invocationId, usageAccumulator.ToTokenUsage());
         }
         finally
         {
@@ -156,10 +157,10 @@ public sealed class CliPiSubagentAdapter : ISubagentAdapter
                 Output = lastAssistantText.ToString(),
                 SessionId = ExtractSessionId(sessionFile),
                 SessionReference = sessionFile,
-                Usage = usage
+                Usage = usageAccumulator.ToTokenUsage()
             }
             : await FinishFailedAsync(process, stderrTail, stderrTask,
-                $"pi exited with code {process.ExitCode}.", invocationId);
+                $"pi exited with code {process.ExitCode}.", invocationId, usageAccumulator.ToTokenUsage());
     }
 
     /// <summary>
@@ -171,7 +172,7 @@ public sealed class CliPiSubagentAdapter : ISubagentAdapter
     private string ResolveSessionDirectory(string invocationId, string? parentSessionId)
     {
         // Context values flow into file paths. The built-in hosts generate them from GUIDs, but
-        // SubagentInvocationContext is a host-neutral contract â€” future hosts must not be able
+        // SubagentInvocationContext is a host-neutral contract ¡ª future hosts must not be able
         // to escape the sessions root with crafted values.
         if (!IsSafePathSegment(invocationId))
             throw new InvalidOperationException(
@@ -220,7 +221,7 @@ public sealed class CliPiSubagentAdapter : ISubagentAdapter
     /// <summary>
     /// Pi names session files <c>{timestamp}_{sessionId}.jsonl</c>; the id is the trailing segment
     /// after the last underscore. Unlike <c>SessionReference</c> (the openable file path) this stays
-    /// a bare identifier. The candidate is accepted only when it parses as a GUID â€” anything else
+    /// a bare identifier. The candidate is accepted only when it parses as a GUID ¡ª anything else
     /// (missing segment, trailing underscore, deviating convention) falls back to the whole stem.
     /// </summary>
     private static string? ExtractSessionId(string? sessionFile)
@@ -286,23 +287,20 @@ public sealed class CliPiSubagentAdapter : ISubagentAdapter
     /// Consumes pi's JSONL event stream line by line; malformed lines are skipped. Returns
     /// whether pi settled because the run was aborted (as opposed to completing it).
     /// </summary>
-    private static async Task<(bool Aborted, TokenUsage? Usage)> ReadEventStreamAsync(
+    private static async Task<bool> ReadEventStreamAsync(
         Process process,
         SubagentInvocationRequest request,
         PiSubagentDefinition definition,
         StringBuilder lastAssistantText,
+        UsageAccumulator usageAccumulator,
         CancellationToken cancellationToken)
     {
         var aborted = false;
-        var usageInput = 0;
-        var usageOutput = 0;
-        var usageCacheHit = 0;
-        var sawUsage = false;
         while (true)
         {
             var line = await process.StandardOutput.ReadLineAsync(cancellationToken);
             if (line is null)
-                break;
+                return aborted;
 
             var evt = PiJsonEventReader.TryParse(line);
             if (evt is null)
@@ -315,10 +313,7 @@ public sealed class CliPiSubagentAdapter : ISubagentAdapter
                     lastAssistantText.Append(evt.Text);
                     if (evt.Usage is { } captured)
                     {
-                        sawUsage = true;
-                        usageInput += captured.InputTokens;
-                        usageOutput += captured.OutputTokens;
-                        usageCacheHit += captured.CacheHitTokens;
+                        usageAccumulator.Add(captured);
                     }
                     break;
 
@@ -345,12 +340,42 @@ public sealed class CliPiSubagentAdapter : ISubagentAdapter
                     break;
             }
         }
+    }
 
-        // Null keeps "pi never reported usage" distinguishable from a real zero.
-        var usage = sawUsage
-            ? new TokenUsage { InputTokens = usageInput, OutputTokens = usageOutput, CacheHitTokens = usageCacheHit }
-            : null;
-        return (aborted, usage);
+    /// <summary>
+    /// Accumulates usage across assistant rounds so failed/aborted/timed-out runs still report
+    /// the tokens they actually burned before dying ¡ª failed delegations are exactly the runs
+    /// cost accounting must not lose. <see cref="HasUsage"/> preserves the null-vs-zero contract:
+    /// never-reported stays null, a genuinely zero-usage run reads as zero.
+    /// </summary>
+    private sealed class UsageAccumulator
+    {
+        private long _input;
+        private long _output;
+        private long _cacheHit;
+
+        public bool HasUsage { get; private set; }
+
+        public void Add(TokenUsage usage)
+        {
+            HasUsage = true;
+            _input += usage.InputTokens;
+            _output += usage.OutputTokens;
+            _cacheHit += usage.CacheHitTokens;
+        }
+
+        public TokenUsage? ToTokenUsage() =>
+            HasUsage
+                ? new TokenUsage
+                {
+                    // Saturates at int.MaxValue instead of wrapping to a negative
+                    // value that would corrupt cost accounting. checked is defensive
+                    // only ¡ª after Clamp the conversion input is always in range.
+                    InputTokens = checked((int)Math.Clamp(_input, 0, int.MaxValue)),
+                    OutputTokens = checked((int)Math.Clamp(_output, 0, int.MaxValue)),
+                    CacheHitTokens = checked((int)Math.Clamp(_cacheHit, 0, int.MaxValue))
+                }
+                : null;
     }
 
     private static async Task DrainStderrAsync(
@@ -380,7 +405,8 @@ public sealed class CliPiSubagentAdapter : ISubagentAdapter
         StringBuilder stderrTail,
         Task stderrTask,
         string reason,
-        string invocationId)
+        string invocationId,
+        TokenUsage? usage)
     {
         await stderrTask;
         var stderr = stderrTail.ToString().Trim();
@@ -389,7 +415,8 @@ public sealed class CliPiSubagentAdapter : ISubagentAdapter
         {
             InvocationId = invocationId,
             Status = SubagentInvocationStatus.Failed,
-            Error = detail.Length > 0 ? $"{reason} {detail}" : reason
+            Error = detail.Length > 0 ? $"{reason} {detail}" : reason,
+            Usage = usage
         };
     }
 
