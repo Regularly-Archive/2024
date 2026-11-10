@@ -1,4 +1,4 @@
-# Todo 工具设计：DSH 参照、存储边界与 InsightaAI 方案（v2.6）
+# Todo 工具设计：DSH 参照、存储边界与 InsightaAI 方案（v2.7）
 
 > 状态：**已定稿 v2.6**（2026-11-11）。路线 D+ 为 #35 实施依据；待办同步见 [TODO.md #35](../TODO.md)。
 > 现有定稿见 [TODO.md #35](../TODO.md)。
@@ -9,6 +9,7 @@
 > v2.4 修订（评审收口）：修复章节编号冲突（两个 §3.4）；重写 §3.4.5 prefix cache 机制（System Prompt 变化打穿其后全部前缀，天然缓解是 Turn 内快照冻结，与 Memory 注入同构）；合并 §4 两条时序纪律为一条完整顺序链；修正对比表 A 行模型可见性；路线 D 裸版补 Anchored Summary；明确 messageId 来源与无锁 last-writer-wins 语义；写入侧加宽松条目上限。四项拍板落定：回放无中间态（选 D+）、cache 同 Memory 量级可接受、Index 加、getTodo 不做。
 > v2.5 加入**五方外部对照（§6）**：Claude Code / Codex / Gemini CLI / pi / Amp / Cursor 调研（四路子代理直读官方源码与文档），印证 D+ 主推、补充三条工具描述约束与一条演进警示。
 > v2.6 加入**后续特性架构适配（§7）**：subagent / goal 在现架构上的适配评估（均为"状态文件 + 注入"模式的第二/三个应用）、状态文件基座抽象建议、"用 tool event 承载 todo"的形态分析存档、L3 Orchestrator 为"事件即权威层"演进的触发点。
+> v2.7 §6.4 补充**Agno 调研（第六方）**：session_state 插值是 D+ 的 Python 版生产先例；Team 协调成本为 delegate 优先背书；性能宣传争议与 API 残留为反面教材。
 > DSH 参照材料来自 https://github.com/deepseek-ai/deepseek-harness/tree/master/packages/todo （源码解码副本曾存于工作区 `.tmp-dsh-todo/`）。
 
 ## 1. DSH 的分层模型：Session / Message / Trace
@@ -447,7 +448,7 @@ prompt cache 是字节级前缀匹配，System Prompt 是整个请求的第一�
 - 实机装配验证：`insighta chat` 实调一次 todo_write（Vision 装配缺口教训：注册链与容器链两条线，单测测不出）
 - **D+ 专项**：多轮会话中清单变化后 System Prompt 实际内容核对（日志/调试输出）、prefix cache 命中率对照
 
-## 6. 外部方案对照（2026-11-10 五方调研）
+## 6. 外部方案对照（2026-11-10 五方调研 + Agno 补充）
 
 > 调研材料来自四路子代理，均直接 fetch 官方源码/文档（web_search 后端 402 不可用，无搜索摘要介入）。目的：用业界实践反观 A/B/D/D+ 决策。
 
@@ -494,6 +495,27 @@ prompt cache 是字节级前缀匹配，System Prompt 是整个请求的第一�
 | **通道隔离（根本不进压缩管辖区）** | DSH（投影 fold 排除） | **D+（System Prompt 注入，每轮重建）** |
 
 D+ 是把 Claude Code 的"必须特殊处理"变成"结构性不需要"——这让它成为五方实践之上的一致性最优解。
+
+### 6.4 补充调研：Agno（第六方，2026-11-11）
+
+Agno（agno-agi/agno，原 phidata，Python）走 **SDK + AgentOS 控制面**的全栈平台路线：声明式 Agent（model + tools + knowledge + db + memory + session_state 一体组装）+ 托管运行时（REST/MCP/认证/durable execution/Tracing）。与 Insighta 的"本地优先"是不同产品路线，无对错。
+
+**与本文最相关的设计——`session_state` 插值 = D+ 的 Python 版先例：**
+
+- 应用状态是普通 dict，工具经 `RunContext.session_state` 读写、run 结束落库、**`{key}` 直接插值进 instructions**（如 `{shopping_list}`）、`add_session_state_to_context` 注入 system message
+- 结构与 D+ 一一对应：状态存 DB/文件（权威层）✓ 工具经上下文对象读写 ✓（`ITodoStore`）声明式注入提示词 ✓（Layer 4）原子落库 ✓（时序纪律）
+- **结论：D+ 不是激进设计，有被生产验证过的血统**。Agno 的教训也直接可用：其 MemoryTools 不校验 user 归属（官方自标越权风险）——`SessionTodoStore` 必须绑定 sessionId 隔离
+
+**其他可借鉴点：**
+- **存储与注入彻底解耦**：db 持久化一切但默认不注入，`add_history_to_context` + `num_history_runs` 显式控制——Insighta 的 `ToLlmMessage` 投影规则目前是隐式的，参数化思路值得上下文管线演进时参考
+- **事件完备度**：RunEvent 覆盖 ModelRequestStarted/Completed（带 token metrics）、Compression 事件——Insighta 砍掉的 auto-retry 事件、TODO"区分流式 usage 与真实 0"，Agno 在事件层给了位置
+- **Workflow vs Team 分界清晰**（固定控制流 vs 动态委派）——与 §7.4 的判断一致：编排溯源才需要事件流，动态协作 delegate 就够
+
+**反面教材：**
+- **性能宣传争议**："10,000x faster than LangChain"被 HN 用 pyinstrument 拆穿（量的只是 SSL 初始化时点差异），README 后来撤下性能宣传。教训：框架 benchmark 要量真实负载热路径，不量初始化
+- **Team 模式协调成本**：leader 是独立 LLM 节点（拆解→委派→综合），成员共享 session_state 且并行更新**非原子**（浅拷贝/深拷贝再 merge）——官方自己建议"省 token 用单 Agent"。**为 Insighta 的 delegate 优先决策背书**：常驻多角色会话的 token/延迟成本结构性高于单次任务委托
+- **API 表面多套写法**（legacy flags + phidata 迁移残留）导致"找不到 API"批评——印证 `DelegationToolNames` 式单一事实来源的价值
+- **无 todo 机制**（think/analyze 只是草稿纸，无状态无持久化）——第六家印证"todo 不是框架标配"，Insighta 是主动补差异化能力
 
 ## 7. 后续特性的架构适配：Subagent 与 Goal（2026-11-11）
 
