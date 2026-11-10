@@ -82,6 +82,42 @@ Subagent 契约、dispatcher 与本地 catalog 的单元测试位于独立项目
 
 目前不为 Codex 非交互式调用设计命令行参数、进程模型或会话恢复协议。先以内部 Subagent 验证会话隔离、受控能力和编排调用，避免把未确认的外部约束固化到公共契约中。
 
+## 子会话格式不兼容与消费规则
+
+不同 adapter 持久化的子会话文件**格式互不兼容**，这不是待修复的缺陷，而是各引擎自有协议的外在事实。调用方与宿主必须按来源区分消费方式，不要试图统一成单一「会话引用」抽象。
+
+### 实证对比（2026-11-10）
+
+`InsightaJsonlAdapter` 的 `messages.jsonl` 与 `CliPiSubagentAdapter` 的 pi 会话文件结构完全不同：
+
+| 维度 | Insighta `messages.jsonl` | pi `*.jsonl` |
+|------|--------------------------|--------------|
+| 行语义 | 线性对话记录 | 事件流，按 `type` 判别（`session`、`model_change`、`thinking_level_change`、`message`…） |
+| 消息位置 | 顶层平铺 `{id, role, content, tool_call_id, tool_name, created_at}` | 嵌套于 `{"type":"message","message":{...}}` |
+| 结构信息 | 无 | 每行 `id` + `parentId` 构成可分支树，附 `cwd`、`provider`、`modelId`、`thinkingLevel` |
+
+把 pi 文件交给 Insighta 的 `JsonlMessageStorage` 解析会失败：首行 `{"type":"session",...}` 不含 `role`/`content`，无法投影为消息。反之亦然。
+
+### 消费规则
+
+`SubagentInvocationResult` 用两个独立字段表达两种来源，二者可同时为 null（无持久化会话的 adapter）：
+
+- **`SessionId`** — Insighta 子会话的裸 UUID。宿主可据此走自身的会话回放管道（`messages.jsonl` → 宿主投影），是唯一支持完整回放的路径。
+- **`SessionReference`** — 可打开的绝对路径，语义是「调用方 Agent 能回读的原始历史」，通过结果脚注 `[subagent session: <path>]` 暴露给 LLM。它**不承诺**目标文件能被宿主解析成结构化消息。
+
+宿主据此分流：存在 `SessionId` 时可提供会话检视；只有 `SessionReference` 时，最多提供「打开原始文件」入口，不得送入结构化回放管道。统一抽象会掩盖格式差异，导致空卡片或解析异常。
+
+### Metadata 投影要求
+
+事件与元数据契约必须同时携带两种来源身份（各自可为 null），由消费端自行判断可用能力：
+
+```
+subagent.childSessionId    // 对应 SessionId，可回放
+subagent.sessionReference  // 对应 SessionReference，仅可打开
+```
+
+核心层只负责如实传递键值，不解释其语义；键名常量的归属见 `SubagentResultMetadataKeys`（契约层，待实现）。
+
 ## 后续顺序
 
 1. 再根据真实的外部 Agent 协议评估 adapter。
