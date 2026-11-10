@@ -20,8 +20,8 @@ public class ChatRenderer
     {
         Terminal.Clear();
         AnsiConsole.Write(new FigletText("InsightaAI").Color(Color.Blue));
-        AnsiConsole.MarkupLine($"[white]{CliStrings.Format("ChatWelcomeProviderModelFormat", provider, $"{model}/{thinking}")}[/]");
-        AnsiConsole.MarkupLine($"[white]{CliStrings.Format("ChatWelcomeSessionIdFormat", sessionId)}[/]");
+        AnsiConsole.MarkupLine($"[white]{Markup.Escape(CliStrings.Format("ChatWelcomeProviderModelFormat", provider, $"{model}/{thinking}"))}[/]");
+        AnsiConsole.MarkupLine($"[white]{Markup.Escape(CliStrings.Format("ChatWelcomeSessionIdFormat", sessionId))}[/]");
         AnsiConsole.MarkupLine($"[white]{CliStrings.Format("ChatWelcomeToolsSkillsFormat", toolCount, skillCount)}[/]");
         AnsiConsole.MarkupLine($"[white]{CliStrings.ChatWelcomeExitHint}[/]");
         AnsiConsole.MarkupLine($"[white]{CliStrings.ChatWelcomeClearHint}[/]");
@@ -86,35 +86,45 @@ public class ChatRenderer
     }
 
     /// <summary>
-    /// 显示错误信息
+    /// 显示错误信息。message 按纯文本渲染（自动转义 Spectre markup），
+    /// 因此异常消息、用户输入等任意内容都不会触发 markup tokenizer 异常。
     /// </summary>
     public void ShowError(string message)
     {
-        AnsiConsole.MarkupLine($"[red]{CliStrings.ErrorPrefix}: {message}[/]");
+        AnsiConsole.MarkupLine($"[red]{CliStrings.ErrorPrefix}: {Markup.Escape(message)}[/]");
     }
 
     /// <summary>
-    /// 显示提示信息
+    /// 显示提示信息（纯文本，自动转义 markup）
     /// </summary>
     public void ShowInfo(string message)
     {
-        AnsiConsole.MarkupLine($"[white]{message}[/]");
+        AnsiConsole.MarkupLine($"[white]{Markup.Escape(message)}[/]");
     }
 
     /// <summary>
-    /// 显示警告信息
+    /// 显示警告信息（纯文本，自动转义 markup）
     /// </summary>
     public void ShowWarning(string message)
     {
-        AnsiConsole.MarkupLine($"[yellow]{message}[/]");
+        AnsiConsole.MarkupLine($"[yellow]{Markup.Escape(message)}[/]");
     }
 
     /// <summary>
-    /// 显示成功信息
+    /// 显示成功信息（纯文本，自动转义 markup）
     /// </summary>
     public void ShowSuccess(string message)
     {
-        AnsiConsole.MarkupLine($"[green]{message}[/]");
+        AnsiConsole.MarkupLine($"[green]{Markup.Escape(message)}[/]");
+    }
+
+    /// <summary>
+    /// 显示已构造好的 Spectre markup（调用方自行负责转义动态内容）。
+    /// 仅用于需要局部着色等 ShowInfo 等纯文本方法无法表达的场合。
+    /// </summary>
+    public void ShowMarkup(string markup)
+    {
+        AnsiConsole.MarkupLine(markup);
     }
 
     /// <summary>

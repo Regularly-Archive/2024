@@ -1,6 +1,7 @@
 using InsightaAI.Agent;
 using InsightaAI.Agent.Abstractions;
 using InsightaAI.Agent.Cli.Hooks;
+using InsightaAI.Agent.Cli.Commands;
 using InsightaAI.Agent.Cli.Localization;
 using InsightaAI.Agent.Cli.Models;
 using InsightaAI.Agent.Cli.UI;
@@ -316,8 +317,9 @@ public sealed class ChatApplication : IChatApplication
     /// </summary>
     private async Task<Agent> HandleModelSwitchAsync(string input, Agent currentAgent, CliConfig config, AuthConfig auth, ChatSession session, ISummaryService summaryService, ToolRegistry toolRegistry, SkillRegistry skillRegistry, McpRegistry? mcpRegistry, string userId)
     {
+        // /model provider/modelId [thinking] — thinking 档位可选，缺省回落 default（清除会话 override）
         var parts = input.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-        if (parts.Length < 2)
+        if (parts.Length < 2 || parts.Length > 3)
         {
             _renderer.ShowWarning(CliStrings.ChatModelUsageHint);
             // 当前生效模型：会话 overrides 优先（与启动解析链一致），否则全局 primary_model
@@ -335,10 +337,21 @@ public sealed class ChatApplication : IChatApplication
                 if (available.Count > 0)
                 {
                     _renderer.ShowInfo(CliStrings.ChatAvailableModels);
-                    foreach (var (key, _) in available)
+                    // 同 provider 的模型相邻展示（组间不插空行）；当前模型整行着色突出
+                    var grouped = available
+                        .Select(pair => (Key: pair.Key, Provider: pair.Key.Contains('/') ? pair.Key[..pair.Key.IndexOf('/')] : pair.Key))
+                        .GroupBy(x => x.Provider)
+                        .OrderBy(g => g.Key, StringComparer.OrdinalIgnoreCase);
+                    foreach (var group in grouped)
                     {
-                        var marker = key == currentModel ? CliStrings.ChatCurrentModelMarker : "";
-                        _renderer.ShowInfo($"  {key}{marker}");
+                        foreach (var (Key, _) in group)
+                        {
+                            var marker = Key == currentModel ? CliStrings.ChatCurrentModelMarker : "";
+                            if (Key == currentModel)
+                                _renderer.ShowMarkup($"  [green]{Markup.Escape(Key)}[/]{Markup.Escape(marker)}");
+                            else
+                                _renderer.ShowInfo($"  {Key}");
+                        }
                     }
                 }
             }
@@ -382,6 +395,35 @@ public sealed class ChatApplication : IChatApplication
             return currentAgent;
         }
 
+        // thinking 档位（可选第三个参数）：解析失败即报错；显式 default 等价于清除会话 override。
+        // 非 default 档位在切换前预检目标模型支持性（能力目录 + 部署覆盖），不支持则拒绝切换，
+        // 与启动/resume 链路的显式报错语义一致，不做静默降级。
+        ReasoningPreference? requestedThinking = null;
+        if (parts.Length == 3)
+        {
+            if (!RunCommand.TryParseThinking(parts[2], out requestedThinking))
+            {
+                _renderer.ShowError(CliStrings.Format(
+                    "ChatThinkingInvalidFormat", parts[2], "default, fast, off, balance, deep"));
+                return currentAgent;
+            }
+
+            // TryParseThinking 对 "default"（及空白）返回 null，语义即"清除 override 回落模型默认"，
+            // 因此只有非 null 的档位才需要能力预检。
+            if (requestedThinking is { } preference)
+            {
+                var provider = auth.Providers[newProviderName];
+                var resolver = new ModelReasoningResolver(
+                    modelRef, provider.Adapter, newModel, ModelReasoningCapabilityCatalog.LoadDefault());
+                if (!resolver.Supports(preference))
+                {
+                    _renderer.ShowError(CliStrings.Format(
+                        "ChatThinkingUnsupportedFormat", modelRef, parts[2].ToLowerInvariant()));
+                    return currentAgent;
+                }
+            }
+        }
+
         // 创建新的 LLM 客户端
         ILlmClient newLlmClient;
         try
@@ -397,6 +439,11 @@ public sealed class ChatApplication : IChatApplication
         // 释放旧 agent
         currentAgent.Dispose();
 
+        // thinking 优先级：显式参数（null 值代表显式 default）> 缺省则沿用会话 override 链。
+        var thinkingPreference = parts.Length == 3
+            ? requestedThinking
+            : ResolveChatThinking(session, config);
+
         // 用新模型重建 Agent（thinking 与启动/resume 同链：会话 override → 全局 model_defaults；
         // 非 default 档位必须随切换覆盖，否则新模型应用不到当前推理强度）
         var agentOptions = new AgentCreationOptions
@@ -411,15 +458,18 @@ public sealed class ChatApplication : IChatApplication
             McpRegistry = mcpRegistry,
             SessionId = session.SessionId,
             UserId = userId,
-            ThinkingPreference = ResolveChatThinking(session, config)
+            ThinkingPreference = thinkingPreference
         };
         RegisterDelegationTool(toolRegistry, agentOptions);
         var newAgent = await _agentFactory.CreateAsync(agentOptions);
 
-        // 落盘切换（设计 §7）：overrides 固化基准（§6.5 旧会话）+ 新主模型；兼容字段由 UpdateModelOverridesAsync 同步
+        // 落盘切换（设计 §7）：overrides 固化基准（§6.5 旧会话）+ 新主模型；兼容字段由 UpdateModelOverridesAsync 同步。
+        // thinking 同步落盘：显式参数写入（null 即 default，清除 override 回落全局默认），缺省保留原值。
         var overrides = session.ModelOverrides
             ?? new InsightaAI.Agent.Models.ModelSelectionSet { Primary = { Model = $"{session.Provider}/{session.Model}" } };
         overrides.Primary.Model = modelRef;
+        if (parts.Length == 3)
+            overrides.Primary.Thinking = requestedThinking;
         await session.UpdateModelOverridesAsync(overrides);
 
         _renderer.ShowSuccess(CliStrings.Format("ChatModelSwitchedFormat", newProviderName, newModel.ModelId));

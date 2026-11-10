@@ -289,12 +289,12 @@ public class SessionsCommand
         var session = await _storage.GetMainSessionAsync(sessionId);
         if (session == null)
         {
-            _renderer.ShowWarning(CliStrings.Format("SessionNotFoundFormat", Markup.Escape(sessionId)));
+            _renderer.ShowWarning(CliStrings.Format("SessionNotFoundFormat", sessionId));
             return 1;
         }
 
         await _storage.DeleteSessionAsync(sessionId);
-        _renderer.ShowSuccess(CliStrings.Format("SessionDeletedFormat", Markup.Escape(sessionId)));
+        _renderer.ShowSuccess(CliStrings.Format("SessionDeletedFormat", sessionId));
         return 0;
     }
 
@@ -319,7 +319,7 @@ public class SessionsCommand
             _renderer.ShowSuccess(CliStrings.Format(
                 "SessionsDeleteProjectDoneFormat",
                 sessions.Count,
-                Markup.Escape(scope.Project.Id)));
+                scope.Project.Id));
         }
         else
         {
@@ -327,7 +327,7 @@ public class SessionsCommand
             _renderer.ShowSuccess(CliStrings.Format(
                 "SessionsDeleteProjectPathDoneFormat",
                 sessions.Count,
-                Markup.Escape(scope.PathScope!)));
+                scope.PathScope!));
         }
 
         return 0;
@@ -395,7 +395,7 @@ public class SessionsCommand
         var session = await ChatSession.LoadAsync(_storage, sessionId);
         if (session == null)
         {
-            _renderer.ShowError(CliStrings.Format("SessionNotFoundFormat", Markup.Escape(sessionId)));
+            _renderer.ShowError(CliStrings.Format("SessionNotFoundFormat", sessionId));
             return 1;
         }
 
@@ -439,7 +439,7 @@ public class SessionsCommand
                 _renderer.ShowError(CliStrings.Format(
                     "SessionsUpdateThinkingUnsupportedFormat",
                     pref.ToString().ToLowerInvariant(),
-                    Markup.Escape(targetModel ?? string.Empty)));
+                    targetModel ?? string.Empty));
                 return 1;
             }
         }
@@ -458,7 +458,7 @@ public class SessionsCommand
             set.Vision.Model = null;
 
         await session.UpdateModelOverridesAsync(set);
-        _renderer.ShowSuccess(CliStrings.Format("SessionsUpdateDoneFormat", Markup.Escape(sessionId)));
+        _renderer.ShowSuccess(CliStrings.Format("SessionsUpdateDoneFormat", sessionId));
         return 0;
     }
 
@@ -509,12 +509,12 @@ public class SessionsCommand
         var session = await _storage.GetMainSessionAsync(sessionId);
         if (session == null)
         {
-            _renderer.ShowWarning(CliStrings.Format("SessionNotFoundFormat", Markup.Escape(sessionId)));
+            _renderer.ShowWarning(CliStrings.Format("SessionNotFoundFormat", sessionId));
             return 1;
         }
 
         await _storage.UpdateSessionTitleAsync(sessionId, title);
-        _renderer.ShowSuccess(CliStrings.Format("SessionRenamedFormat", Markup.Escape(sessionId), Markup.Escape(title)));
+        _renderer.ShowSuccess(CliStrings.Format("SessionRenamedFormat", sessionId, title));
         return 0;
     }
 
