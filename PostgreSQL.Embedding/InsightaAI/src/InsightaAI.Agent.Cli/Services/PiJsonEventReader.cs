@@ -133,7 +133,9 @@ public static class PiJsonEventReader
     }
 
     private static int ReadUsageNumber(JsonElement usage, string propertyName) =>
-        usage.TryGetProperty(propertyName, out var property) && property.ValueKind == JsonValueKind.Number
-            ? property.GetInt32()
+        usage.TryGetProperty(propertyName, out var property) &&
+        property.ValueKind == JsonValueKind.Number &&
+        property.TryGetInt32(out var value)
+            ? value
             : 0;
 }

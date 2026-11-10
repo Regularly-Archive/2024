@@ -2,6 +2,7 @@ using InsightaAI.Agent.Abstractions;
 using InsightaAI.Agent.Tools;
 using InsightaAI.Agents.Subagents.Catalog;
 using InsightaAI.Agents.Subagents.Invocation;
+using InsightaAI.LLM.Models;
 
 namespace InsightaAI.Agent.Cli.Services;
 
@@ -45,7 +46,11 @@ public sealed class CliSubagentDelegationHandler : IAgentDelegationHandler
         }, cancellationToken);
 
         if (result.Status != SubagentInvocationStatus.Completed)
-            return ToolResult.FromError(result.Error ?? $"Subagent '{definition.Id}' ended with status '{result.Status}'.");
+        {
+            // Failed delegations burn real tokens too; keep their cost visible to telemetry.
+            return ToolResult.FromError(result.Error ?? $"Subagent '{definition.Id}' ended with status '{result.Status}'.")
+                with { Metadata = BuildUsageMetadata(result.Usage) };
+        }
 
         var output = result.Output ?? string.Empty;
         if (!string.IsNullOrEmpty(result.SessionReference))
@@ -55,19 +60,23 @@ public sealed class CliSubagentDelegationHandler : IAgentDelegationHandler
             output += $"\n\n[subagent session: {result.SessionReference}]";
         }
 
-        var metadata = result.Usage is { } usage
+        return ToolResult.FromText(output) with { Metadata = BuildUsageMetadata(result.Usage) };
+    }
+
+    /// <summary>
+    /// Telemetry-friendly projection of the child run's cost (consumed by
+    /// ToolCallHandlerTelemetryWrapper like the mcp.* tags). Null when the run never reported
+    /// usage — that absence stays absent instead of reading as a zero.
+    /// </summary>
+    private static IReadOnlyDictionary<string, object?>? BuildUsageMetadata(TokenUsage? usage) =>
+        usage is { } value
             ? new Dictionary<string, object?>
             {
-                // Consumed by ToolCallHandlerTelemetryWrapper like the mcp.* tags; surfacing the
-                // child run's cost is what closes the token-accounting blind spot (#37).
-                ["subagent.inputTokens"] = usage.InputTokens,
-                ["subagent.outputTokens"] = usage.OutputTokens,
-                ["subagent.cacheHitTokens"] = usage.CacheHitTokens
+                ["subagent.inputTokens"] = value.InputTokens,
+                ["subagent.outputTokens"] = value.OutputTokens,
+                ["subagent.cacheHitTokens"] = value.CacheHitTokens
             }
             : null;
-
-        return ToolResult.FromText(output) with { Metadata = metadata };
-    }
 
     private sealed class ParentToolProgressReporter(IToolProgressReporter parentProgress) : ISubagentProgressReporter
     {
