@@ -788,7 +788,7 @@ CliConfig (config.json) ←最终配置链路─ AgentFactory 映射 → AgentCo
 
 - [~] CLI：`CliInsightaSubagentAdapter` 委派结果填 `ToolResult.Metadata`（agent / model / tokens / childSessionId / artifactsDir）——部分落地（2026-11-09）：`SubagentInvocationResult.SessionId`（裸 id）与 `SessionReference`（可打开绝对路径）字段已实现并经脚注透出，pi 外部子代理同享同一契约；剩余：组装 `ToolResult.Metadata` 字典（agent / model / tokens）与 desktop 侧消费
 - [ ] desktop：event-mapper 按 `extractSubagentRuns` 结构检测组装 details → `SubagentRunData` → SubagentRunCard 点亮
-- [~] 子会话只读检视：Insighta 子会话走 childSessionId + session replay；pi 子会话已有 SessionReference（会话 JSONL 绝对路径，主 Agent 可直接 read_file 回查），desktop 检视形态待定
+- [~] 子会话只读检视（2026-11-11 拍板）：**Insighta 子会话复用现成 session replay**（childSessionId → messages.jsonl，零新工作）；**pi 子会话不做 desktop 回放**（私有格式，为其写第二套 replay 解析器投资比例不对；模型侧回查已由 SessionReference 脚注 + read_file 覆盖）。SubagentRunCard 上 pi run 仍显示 SessionReference 路径文本（可复制），仅无回放入口。实施注意：子会话是独立 session，会出现在 desktop sessions list——需加 Subagent 标记/分组，防主会话列表被污染（T2 顺带）
 
 **S2 定义与权限补齐（约 2-3 天）：**
 
