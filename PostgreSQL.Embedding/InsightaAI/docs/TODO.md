@@ -850,6 +850,12 @@ CliConfig (config.json) ←最终配置链路─ AgentFactory 映射 → AgentCo
 - [x] 混合编组实弹（2 Insighta + 2 pi 一次 delegate_batch）：4 路全过；两套引擎独立统计 .cs 文件数交叉吻合（240→244 差值恰为 pi 合并新增文件）；pi 的 git log 看到主仓库合并提交（工作目录继承宿主）；两个 pi 进程启动差 7ms
 - [x] pi 交叉 review：判定四个核心文件跨平台无 blocker（`UseShellExecute=false` + 显式 node 路径、`OperatingSystem.IsWindows()` guard、全程 `Path.Combine`）；采纳两条修复（`ExtractSessionId` GUID 守卫、保留设备名拒绝）
 - [ ] 遗留小项（低优先）：working directory 配置化（`PiSubagentDefinition` 决策留后续迭代）、`PiProcessResolver` 的 node 解析打磨
+
+**成本可观察（2026-11-10 修正）：** 全天账单对照（20261109 全家族日志 7 个文件，115 Turn，总计 51.3M tokens ≈ 元培账单口径）推翻了初版"82% 黑账"的判断——初版只统计了基础名日志文件、漏掉大小滚动的 `_001`~`_006` 系列。真实构成：**主会话自身占 74%（38M，长对话上下文重发）**，其余 19 个子代理会话合计仅 ~130 万（2.5%，delegate 的独立会话 + artifact 外置成本隔离有效）。**"子代理日志接线排查"为误报撤销**——子代理日志一直在滚动文件系列里正常记录。
+
+- [x] `SubagentInvocationResult.Usage`（`TokenUsage?`，与 LLM 层同型）：Insighta 侧透传 `AgentResult.Usage`；pi 侧从 json 模式事件流 assistant `message_end` 的 usage 累计（pi 已归一化为 input/output/cacheRead/cacheWrite，映射进三个共享字段）；委派 handler 填 `ToolResult.Metadata`（`subagent.inputTokens` 等三键）供 telemetry 消费。智谱 Anthropic 兼容端点的 prompt cache 实测可用（`cacheRead` 非零）
+- [ ] pi 成本优化（低优先）：轻量任务的 system prompt 注入裁剪（单轮实测 input 20221——AGENTS.md + 全部 skills 注入对轻任务偏重）；长任务可享 prompt cache
+- [ ] 主会话上下文成本（新认知）：真正的 token 大头是长会话每轮的上下文重发，压缩阈值与 Preview 长度的既有机制价值得到对账验证；可评估更激进的工具结果投影策略
 - **教训：** 消费 pi 事件流必须读到自然结束，管道早闭（如 PowerShell `Select-Object -First 1` 掐死 stdout）会导致 pi 会话不落盘
 - 已合入 `research/desktop-ui`（merge ec16181）
 

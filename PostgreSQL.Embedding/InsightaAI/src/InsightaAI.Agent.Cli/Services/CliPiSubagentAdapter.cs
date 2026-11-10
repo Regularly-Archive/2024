@@ -3,6 +3,7 @@ using System.Text;
 using InsightaAI.Agent.Storage;
 using InsightaAI.Agents.Subagents.Definitions;
 using InsightaAI.Agents.Subagents.Invocation;
+using InsightaAI.LLM.Models;
 
 namespace InsightaAI.Agent.Cli.Services;
 
@@ -100,6 +101,7 @@ public sealed class CliPiSubagentAdapter : ISubagentAdapter
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeoutCts.CancelAfter(_options.Timeout);
 
+        TokenUsage? usage = null;
         process.Start();
 
         var stderrTail = new StringBuilder();
@@ -113,7 +115,8 @@ public sealed class CliPiSubagentAdapter : ISubagentAdapter
                 Message = $"{definition.Name} started."
             }, cancellationToken);
 
-            var aborted = await ReadEventStreamAsync(process, request, definition, lastAssistantText, timeoutCts.Token);
+            bool aborted;
+            (aborted, usage) = await ReadEventStreamAsync(process, request, definition, lastAssistantText, timeoutCts.Token);
             await process.WaitForExitAsync(timeoutCts.Token);
 
             if (aborted)
@@ -152,7 +155,8 @@ public sealed class CliPiSubagentAdapter : ISubagentAdapter
                 Status = SubagentInvocationStatus.Completed,
                 Output = lastAssistantText.ToString(),
                 SessionId = ExtractSessionId(sessionFile),
-                SessionReference = sessionFile
+                SessionReference = sessionFile,
+                Usage = usage
             }
             : await FinishFailedAsync(process, stderrTail, stderrTask,
                 $"pi exited with code {process.ExitCode}.", invocationId);
@@ -282,7 +286,7 @@ public sealed class CliPiSubagentAdapter : ISubagentAdapter
     /// Consumes pi's JSONL event stream line by line; malformed lines are skipped. Returns
     /// whether pi settled because the run was aborted (as opposed to completing it).
     /// </summary>
-    private static async Task<bool> ReadEventStreamAsync(
+    private static async Task<(bool Aborted, TokenUsage? Usage)> ReadEventStreamAsync(
         Process process,
         SubagentInvocationRequest request,
         PiSubagentDefinition definition,
@@ -290,11 +294,15 @@ public sealed class CliPiSubagentAdapter : ISubagentAdapter
         CancellationToken cancellationToken)
     {
         var aborted = false;
+        var usageInput = 0;
+        var usageOutput = 0;
+        var usageCacheHit = 0;
+        var sawUsage = false;
         while (true)
         {
             var line = await process.StandardOutput.ReadLineAsync(cancellationToken);
             if (line is null)
-                return aborted;
+                break;
 
             var evt = PiJsonEventReader.TryParse(line);
             if (evt is null)
@@ -305,6 +313,13 @@ public sealed class CliPiSubagentAdapter : ISubagentAdapter
                 case "message_end" when evt.MessageRole == "assistant":
                     lastAssistantText.Clear();
                     lastAssistantText.Append(evt.Text);
+                    if (evt.Usage is { } captured)
+                    {
+                        sawUsage = true;
+                        usageInput += captured.InputTokens;
+                        usageOutput += captured.OutputTokens;
+                        usageCacheHit += captured.CacheHitTokens;
+                    }
                     break;
 
                 case "agent_settled":
@@ -330,6 +345,12 @@ public sealed class CliPiSubagentAdapter : ISubagentAdapter
                     break;
             }
         }
+
+        // Null keeps "pi never reported usage" distinguishable from a real zero.
+        var usage = sawUsage
+            ? new TokenUsage { InputTokens = usageInput, OutputTokens = usageOutput, CacheHitTokens = usageCacheHit }
+            : null;
+        return (aborted, usage);
     }
 
     private static async Task DrainStderrAsync(

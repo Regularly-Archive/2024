@@ -154,6 +154,7 @@ public sealed class CliInsightaSubagentAdapter : ISubagentAdapter
             InvocationId = request.Context.InvocationId,
             SessionId = session.Id,
             SessionReference = BuildSessionFilePath(session.Id),
+            Usage = result.Usage,
             Status = result.Status switch
             {
                 AgentStatus.Completed => SubagentInvocationStatus.Completed,

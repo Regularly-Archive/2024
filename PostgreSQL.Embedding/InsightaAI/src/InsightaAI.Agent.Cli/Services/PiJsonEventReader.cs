@@ -1,4 +1,5 @@
 using System.Text.Json;
+using InsightaAI.LLM.Models;
 
 namespace InsightaAI.Agent.Cli.Services;
 
@@ -12,6 +13,14 @@ public sealed record PiEvent
 
     /// <summary>For <c>message_end</c>: concatenated text blocks of the message.</summary>
     public string? Text { get; init; }
+
+    /// <summary>
+    /// For assistant <c>message_end</c> only: pi's normalized usage mapped onto the shared
+    /// TokenUsage (InputTokens cache-inclusive, CacheHitTokens = cacheRead). Stream
+    /// <c>message_update</c> events carry zero usage and are not projected. User
+    /// <c>message_end</c> events never carry usage.
+    /// </summary>
+    public TokenUsage? Usage { get; init; }
 
     /// <summary>For <c>tool_execution_*</c>: the pi tool name.</summary>
     public string? ToolName { get; init; }
@@ -62,6 +71,26 @@ public static class PiJsonEventReader
                 if (message.TryGetProperty("role", out var role) && role.ValueKind == JsonValueKind.String)
                     evt = evt with { MessageRole = role.GetString() };
 
+                if (evt.MessageRole == "assistant" && message.TryGetProperty("usage", out var usage) &&
+                    usage.ValueKind == JsonValueKind.Object)
+                {
+                    // pi normalizes provider usage into input/output/cacheRead/cacheWrite; map it
+                    // with the same cache-inclusive InputTokens convention as AnthropicAdapter.
+                    var input = ReadUsageNumber(usage, "input");
+                    var output = ReadUsageNumber(usage, "output");
+                    var cacheRead = ReadUsageNumber(usage, "cacheRead");
+                    var cacheWrite = ReadUsageNumber(usage, "cacheWrite");
+                    evt = evt with
+                    {
+                        Usage = new TokenUsage
+                        {
+                            InputTokens = input + cacheRead + cacheWrite,
+                            OutputTokens = output,
+                            CacheHitTokens = cacheRead
+                        }
+                    };
+                }
+
                 if (message.TryGetProperty("content", out var content) && content.ValueKind == JsonValueKind.Array)
                 {
                     var text = string.Concat(content.EnumerateArray()
@@ -102,4 +131,9 @@ public static class PiJsonEventReader
             return null;
         }
     }
+
+    private static int ReadUsageNumber(JsonElement usage, string propertyName) =>
+        usage.TryGetProperty(propertyName, out var property) && property.ValueKind == JsonValueKind.Number
+            ? property.GetInt32()
+            : 0;
 }

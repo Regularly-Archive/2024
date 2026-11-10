@@ -55,7 +55,18 @@ public sealed class CliSubagentDelegationHandler : IAgentDelegationHandler
             output += $"\n\n[subagent session: {result.SessionReference}]";
         }
 
-        return ToolResult.FromText(output);
+        var metadata = result.Usage is { } usage
+            ? new Dictionary<string, object?>
+            {
+                // Consumed by ToolCallHandlerTelemetryWrapper like the mcp.* tags; surfacing the
+                // child run's cost is what closes the token-accounting blind spot (#37).
+                ["subagent.inputTokens"] = usage.InputTokens,
+                ["subagent.outputTokens"] = usage.OutputTokens,
+                ["subagent.cacheHitTokens"] = usage.CacheHitTokens
+            }
+            : null;
+
+        return ToolResult.FromText(output) with { Metadata = metadata };
     }
 
     private sealed class ParentToolProgressReporter(IToolProgressReporter parentProgress) : ISubagentProgressReporter

@@ -4,6 +4,7 @@ using InsightaAI.Agent.Cli.Services;
 using InsightaAI.Agent.Tools;
 using InsightaAI.Agents.Subagents.Catalog;
 using InsightaAI.Agents.Subagents.Definitions;
+using InsightaAI.LLM.Models;
 using InsightaAI.Agents.Subagents.Invocation;
 using InsightaAI.LLM.Models;
 
@@ -91,6 +92,41 @@ public sealed class DelegateToolTests
         Assert.EndsWith($"\n\n[subagent session: {sessionReference}]", text, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task ExecuteAsync_AdapterSurfacesUsage_ExposesTokenMetadata()
+    {
+        var definition = new InsightaSubagentDefinition { Id = "reviewer", Name = "Reviewer" };
+        var registry = new ToolRegistry();
+        registry.Register(new DelegateTool(new CliSubagentDelegationHandler(
+            new FixedCatalog(definition),
+            new SubagentDispatcher([new RecordingAdapter("reviewed", usage: new TokenUsage
+            {
+                InputTokens = 100,
+                OutputTokens = 20,
+                CacheHitTokens = 40
+            })]), "host-user")));
+
+        var result = await ExecuteAsync(registry, """{ "agent_id": "reviewer", "task": "Review this change" }""");
+
+        Assert.NotNull(result.Metadata);
+        Assert.Equal(100, result.Metadata["subagent.inputTokens"]);
+        Assert.Equal(20, result.Metadata["subagent.outputTokens"]);
+        Assert.Equal(40, result.Metadata["subagent.cacheHitTokens"]);
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_AdapterWithoutUsage_LeavesMetadataNull()
+    {
+        var definition = new InsightaSubagentDefinition { Id = "reviewer", Name = "Reviewer" };
+        var registry = new ToolRegistry();
+        registry.Register(new DelegateTool(new CliSubagentDelegationHandler(
+            new FixedCatalog(definition), new SubagentDispatcher([new RecordingAdapter()]), "host-user")));
+
+        var result = await ExecuteAsync(registry, """{ "agent_id": "reviewer", "task": "Review this change" }""");
+
+        Assert.Null(result.Metadata);
+    }
+
     private static Task<ToolResult> ExecuteAsync(ToolRegistry registry, string arguments)
     {
         using var document = JsonDocument.Parse(arguments);
@@ -120,7 +156,7 @@ public sealed class DelegateToolTests
         }
     }
 
-    private sealed class RecordingAdapter(string output = "reviewed", string? sessionReference = null) : ISubagentAdapter
+    private sealed class RecordingAdapter(string output = "reviewed", string? sessionReference = null, TokenUsage? usage = null) : ISubagentAdapter
     {
         public SubagentInvocationRequest? Request { get; private set; }
         public bool CanInvoke(SubagentDefinition definition) => definition is InsightaSubagentDefinition;
@@ -133,7 +169,8 @@ public sealed class DelegateToolTests
                 InvocationId = "child-call",
                 Status = SubagentInvocationStatus.Completed,
                 Output = output,
-                SessionReference = sessionReference
+                SessionReference = sessionReference,
+                Usage = usage
             });
         }
     }

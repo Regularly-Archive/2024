@@ -13,4 +13,9 @@
     <PackageTags>llm;ai;agent;subagent;invocation</PackageTags>
   </PropertyGroup>
 
+  <ItemGroup>
+    <!-- TokenUsage lives in the shared LLM models; the contract layer stays free of CLI/Agent/Orchestrator. -->
+    <ProjectReference Include="..\InsightaAI.LLM\InsightaAI.LLM.csproj" />
+  </ItemGroup>
+
 </Project>

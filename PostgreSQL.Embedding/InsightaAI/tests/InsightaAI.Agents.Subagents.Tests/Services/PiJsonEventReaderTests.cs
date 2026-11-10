@@ -97,4 +97,51 @@ public sealed class PiJsonEventReaderTests
         Assert.NotNull(evt);
         Assert.Contains("before\u2028after", evt.Text);
     }
+
+    [Fact]
+    public void TryParse_AssistantMessageEnd_MapsPiUsageOntoTokenUsage()
+    {
+        // pi normalizes provider usage into input/output/cacheRead/cacheWrite; the projection
+        // applies the cache-inclusive InputTokens convention shared with AnthropicAdapter.
+        const string line = """
+        {"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"done"}],"usage":{"input":100,"output":20,"cacheRead":64,"cacheWrite":8,"totalTokens":192}}}
+        """;
+
+        var evt = PiJsonEventReader.TryParse(line);
+
+        Assert.NotNull(evt);
+        Assert.NotNull(evt.Usage);
+        Assert.Equal(172, evt.Usage.InputTokens);          // 100 + 64 + 8
+        Assert.Equal(20, evt.Usage.OutputTokens);
+        Assert.Equal(64, evt.Usage.CacheHitTokens);
+    }
+
+    [Fact]
+    public void TryParse_UserMessageEnd_CarriesNoUsage()
+    {
+        // pi reports usage on assistant message ends; projecting the user-side copy would
+        // double-count the run, so the reader only fills Usage for the assistant role.
+        const string line = """
+        {"type":"message_end","message":{"role":"user","content":[{"type":"text","text":"prompt"}],"usage":{"input":100,"output":20,"cacheRead":64,"cacheWrite":8,"totalTokens":192}}}
+        """;
+
+        var evt = PiJsonEventReader.TryParse(line);
+
+        Assert.NotNull(evt);
+        Assert.Equal("user", evt.MessageRole);
+        Assert.Null(evt.Usage);
+    }
+
+    [Fact]
+    public void TryParse_AssistantMessageEndWithoutUsage_LeavesUsageNull()
+    {
+        const string line = """
+        {"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"done"}]}}
+        """;
+
+        var evt = PiJsonEventReader.TryParse(line);
+
+        Assert.NotNull(evt);
+        Assert.Null(evt.Usage);
+    }
 }

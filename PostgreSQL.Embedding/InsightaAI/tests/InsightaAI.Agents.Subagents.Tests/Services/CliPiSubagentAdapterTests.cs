@@ -138,6 +138,30 @@ public sealed class CliPiSubagentAdapterTests : IDisposable
     }
 
     [Fact]
+    public async Task InvokeAsync_AssistantUsageRounds_AccumulateIntoResultUsage()
+    {
+        // Two assistant rounds carry usage; a user message_end copies pi's usage snapshot and
+        // must be excluded, or the run would be double-counted (cache-inclusive InputTokens).
+        var adapter = new CliPiSubagentAdapter(CreateOptions(
+            """
+            const dir = process.argv[process.argv.indexOf("--session-dir") + 1];
+            console.log(JSON.stringify({type: "message_end", message: {role: "assistant", content: [{type: "text", text: "step 1"}], usage: {input: 100, output: 10, cacheRead: 40, cacheWrite: 5, totalTokens: 155}}}));
+            console.log(JSON.stringify({type: "message_end", message: {role: "user", content: [{type: "text", text: "tool result"}], usage: {input: 999, output: 999, cacheRead: 999, cacheWrite: 999, totalTokens: 3996}}}));
+            console.log(JSON.stringify({type: "message_end", message: {role: "assistant", content: [{type: "text", text: "done"}], usage: {input: 200, output: 30, cacheRead: 60, cacheWrite: 0, totalTokens: 290}}}));
+            console.log(JSON.stringify({type: "agent_settled"}));
+            require("fs").writeFileSync(require("path").join(dir, "2026-11-09T07-41-53-941Z_01a1bf41-a994-747c-b8c9-eb11b4ad5a28.jsonl"), '{"type":"session"}');
+            """));
+
+        var result = await adapter.InvokeAsync(CreateRequest());
+
+        Assert.Equal(SubagentInvocationStatus.Completed, result.Status);
+        Assert.NotNull(result.Usage);
+        Assert.Equal(405, result.Usage.InputTokens);    // (100+40+5) + (200+60+0), user round excluded
+        Assert.Equal(40, result.Usage.OutputTokens);    // 10 + 30
+        Assert.Equal(100, result.Usage.CacheHitTokens); // 40 + 60
+    }
+
+    [Fact]
     public async Task InvokeAsync_ParentSessionDirectoryFromStorage_PlacesPiSessionUnderParent()
     {
         // The storage exposes the parent session's directory; the adapter must derive
