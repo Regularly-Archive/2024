@@ -1,12 +1,14 @@
-# Todo 工具设计：DSH 参照、存储边界与 InsightaAI 方案（v2.3）
+# Todo 工具设计：DSH 参照、存储边界与 InsightaAI 方案（v2.6）
 
-> 状态：**已定稿 v2.4**（2026-11-11）。路线 D+ 为 #35 实施依据；待办同步见 [TODO.md #35](../TODO.md)。
+> 状态：**已定稿 v2.6**（2026-11-11）。路线 D+ 为 #35 实施依据；待办同步见 [TODO.md #35](../TODO.md)。
 > 现有定稿见 [TODO.md #35](../TODO.md)。
 > v1 曾提出"专用 TodoUpdatedEvent + 事件落盘"方案，经与元培讨论发现**前提不成立**（Insighta 会话存储只有 Message，事件不落盘），本版基于已确认的存储现状全面重写。
 > v2.1 加入**代码实证节（§2.4-2.5）**：两路只读子代理核查了存储/压缩/run 协议/Metadata/回放的实现，替换了此前基于推断的论断，并修正了路线 A/B 的可行性评估。
 > v2.2 加入**路线 D（事件不落盘 + todos.json 状态文件）**：由元培提出，重新划分为"状态覆盖"（D）与"append log"（C）两种不同方案，D 进入正式对比。
 > v2.3 加入**路线 D+（每轮 todo 摘要注入 System Prompt）**：补上路线 D 的"模型只读视图"缺失，免去 getTodo 工具；D+ 成为主推方案。
 > v2.4 修订（评审收口）：修复章节编号冲突（两个 §3.4）；重写 §3.4.5 prefix cache 机制（System Prompt 变化打穿其后全部前缀，天然缓解是 Turn 内快照冻结，与 Memory 注入同构）；合并 §4 两条时序纪律为一条完整顺序链；修正对比表 A 行模型可见性；路线 D 裸版补 Anchored Summary；明确 messageId 来源与无锁 last-writer-wins 语义；写入侧加宽松条目上限。四项拍板落定：回放无中间态（选 D+）、cache 同 Memory 量级可接受、Index 加、getTodo 不做。
+> v2.5 加入**五方外部对照（§6）**：Claude Code / Codex / Gemini CLI / pi / Amp / Cursor 调研（四路子代理直读官方源码与文档），印证 D+ 主推、补充三条工具描述约束与一条演进警示。
+> v2.6 加入**后续特性架构适配（§7）**：subagent / goal 在现架构上的适配评估（均为"状态文件 + 注入"模式的第二/三个应用）、状态文件基座抽象建议、"用 tool event 承载 todo"的形态分析存档、L3 Orchestrator 为"事件即权威层"演进的触发点。
 > DSH 参照材料来自 https://github.com/deepseek-ai/deepseek-harness/tree/master/packages/todo （源码解码副本曾存于工作区 `.tmp-dsh-todo/`）。
 
 ## 1. DSH 的分层模型：Session / Message / Trace
@@ -401,6 +403,7 @@ prompt cache 是字节级前缀匹配，System Prompt 是整个请求的第一�
 
 - [ ] `Agent/Models/TodoUpdatedEvent.cs`：进程内事件（**不落盘**），含 `Todos` + `MessageId`；`AgentEvents.cs` 注册 wire tag `todoUpdated`（run 协议透传用）
 - [ ] `Tools/BuiltIn/TodoTool.cs`：`todos` 数组参数，整表校验（trim/去重/未知字段拒绝）→ yield 事件 → 等待 tool message 落盘 → 写 `todos.json` → 返回 `{todos, counts}`
+- [ ] 工具 description 三约束（§6.2 第 4/5/6 条）：恰好一个 in_progress（措辞按 `ParallelToolExecution` 动态生成，§4）；调用后不在正文复述清单；仅用于 ≥3 步的多步任务
 - [ ] `Agent/Storage/ITodoStore.cs` + `SessionTodoStore`：`~/.insighta/sessions/{id}/todos.json`，原子写（临时文件 + `File.Move`），损坏/缺失回落"无清单"，参考 `SessionToolPermissionStore`
 - [ ] `AgentFactory`：有 sessionId 时注册 store；resume 时读取作为初始清单
 - [ ] **注入管线**：`TodoContextInjectionOptions`（Enabled / MaxItemsFullList=20 / IncludeCompleted）+ `SystemPromptBuilder` 组装 `## Current Todo List` 节（纯函数，空清单不注入，超限截断为"未完成 + 统计"），放在 Layer 4 末尾
@@ -444,7 +447,118 @@ prompt cache 是字节级前缀匹配，System Prompt 是整个请求的第一�
 - 实机装配验证：`insighta chat` 实调一次 todo_write（Vision 装配缺口教训：注册链与容器链两条线，单测测不出）
 - **D+ 专项**：多轮会话中清单变化后 System Prompt 实际内容核对（日志/调试输出）、prefix cache 命中率对照
 
-## 6. 结论
+## 6. 外部方案对照（2026-11-10 五方调研）
+
+> 调研材料来自四路子代理，均直接 fetch 官方源码/文档（web_search 后端 402 不可用，无搜索摘要介入）。目的：用业界实践反观 A/B/D/D+ 决策。
+
+### 6.1 五方速览
+
+| | 工具形态 | 数据模型 | 协议 | 存储 | 模型视图 | 压缩处理 |
+|---|---|---|---|---|---|---|
+| **DSH** | `todo_write` 单工具 | content+status 三态，极简 | 整表替换 | 会话事件流 `todo/write`（专用事件，一等公民） | 不注入清单（工具结果统计行自见） | 无需处理（不在投影输入） |
+| **Claude Code** | TodoWrite→已演进为 Task 系列（TaskCreate/Update/List，带 id/依赖） | content+status+**activeForm**（进行时短语，纯 UI 用）→ 后来加 `deleted` 态 | 整表替换 | `~/.claude/tasks/`（现役）+ transcript JSONL；`todos/` 已 legacy | 不注入；旧版 TodoRead 补丁已废弃（改 tool_result 回显） | **官方明言 "Tasks persist across compactions"**（保留清单快照/摘要带清单）；按模型裁剪工具（新模型默认不给，理由：上下文成本） |
+| **Codex CLI** | `update_plan` 单工具（+可选 explanation） | step+status 三态 | 整表替换，schema 强约束"至多一个 in_progress" | 无独立存储——随 rollout JSONL，resume 重放 | **刻意低可见**：不注入、不重注入，靠历史留存 | **零特殊处理**（跟随普通消息压缩） |
+| **Gemini CLI** | `write_todos` 单工具 + **plan mode 正交**（enter/exit_plan_mode → markdown 文件） | description+status **五态**（+cancelled/blocked） | 整表替换，硬校验单 in_progress | 无独立存储——`ToolResult.returnDisplay` 随会话 JSONL；"Todo state is scoped to session" | 不注入；UI 反向扫描 history 取最近含 todos 的结果 | 随普通压缩；另有 tracker_*（DAG 依赖）实验升级线 |
+| **pi** | **无内置，作者明确拒绝**（"todo 清单 confuse 模型多于帮助"）；仅 examples 扩展 | 两态布尔（done），无三态 | **增量 action**（add/toggle/clear） | 存 tool result `details`，resume=重放分支（**分支安全**：fork 后 todo 自动回到那一刻） | 不注入；`/todos` TUI | 无此问题（状态在消息流里） |
+| **Amp** | `todo_read`/`todo_write` **分离双工具** | 与 Claude Code 同源 | 整表替换 | 未公开详述 | 未公开详述 | 未公开详述 |
+| **Cursor** | **无 todo 工具**；Plan Mode（一等公民）+ Checkpoints | 计划=可编辑 markdown | — | 计划文件 + 轮次快照 | — | "go back to the plan instead of fixing an in-progress agent" |
+
+来源：DSH packages/todo（GitHub blob 直读）；Claude Code code.claude.com docs（tools-reference / interactive-mode / agent-sdk/todo-tracking / claude-directory）；Codex codex-rs/protocol/src/plan_tool.rs + handlers/plan.rs + gpt_5_2_prompt.md（GitHub 直读）；Gemini CLI gemini-cli packages/core/src/tools/{write-todos.ts,tools.ts} + docs/tools/{todos.md,planning.md}（GitHub 直读）；pi piagent.fyi docs + mariozechner.at 博文 + earendil-works/pi examples/extensions/todo.ts（GitHub 直读）；Amp ampcode.com/docs/cli/streaming-json（tools 数组实证）；Cursor cursor.com/docs。
+
+### 6.2 对我们决策的印证
+
+**强印证（三家独立收敛）：**
+1. **整表替换 + 三态**是主流收敛（DSH/Claude Code/Codex/Gemini 四家同款）；pi 用增量是因为它只有两态布尔，不足为凭。
+2. **不建独立存储、随消息流持久**（Codex/Gemini/pi 三家实证）——路线 A 的外部佐证；pi 还验证了**分支安全**（按 parentId 重放，fork 后 todo 自动回到那一刻），Insighta 未来若做 branch/fork 天然受益。
+3. **无 todo 专用事件**（pi/Amp/Codex 三家复用 tool event）——我们不走"新事件类型"是对的。
+
+**需要吸收的补充约束：**
+4. **"exactly one in_progress" 应写死在工具 description**（Codex/Gemini 都强制；Codex 还禁止 pending→completed 跳跃、禁止事后批量补完成）。我们的 D+ 校验层已有"超限拒绝"，但**提示词侧要同步写明**——参考 Codex gpt_5_2_prompt.md 的行为规范粒度。
+5. **调用后不复述清单**（Codex 明令）——D+ 注入摘要后更要加这条：模型看到注入清单后容易在正文里复读整表（浪费 token + 双份渲染）。写进工具 description 或 core-instructions。
+6. **限定使用场景**（Gemini description 自带反例："测试跑不通这种紧循环不要用"；pi 认为清单 confuse 模型）——description 加一条"仅用于 ≥3 步的多步任务"。
+
+**反观 D+ 的定位：**
+7. 五家中**没有任何一家每轮注入清单到 system prompt**——Claude Code 靠 tool_result 回显，Codex 靠历史留存（刻意低可见），Gemini/pi 靠消息流。D+ 的"每轮注入"在业界是超前的，它的代价（prefix cache）也是独有的。但这正是 D+ 的价值所在：**Claude Code 官方承认 "persist across compactions" 需要特殊处理**（我们的压缩特判），Codex 则干脆不管（压缩后计划可能丢失）——D+ 用注入通道一劳永逸地解决了这两家各自用补丁或忽略的问题。D+ 是"已知 tradeoff 的主动选择"，不是偏离主流。
+8. **Claude Code 的演进方向是警示**：TodoWrite（三态无 id）→ Task 系列（带 id/依赖/详情，默认开启、按模型裁剪），说明"整表替换三态"是**够用但受限的历史形态**，长任务/跨轮引用单项的需求会推动演进。Insighta 坚持极简是对的起步选择，但应在 TODO.md #35 记录这个演进方向，避免未来重复讨论。
+9. **activeForm 的教训**：Claude Code 为 UI 加了进行时字段，结果模型每次产出两份同义文案（token 翻倍、易不一致，SDK 甚至要修模型写错的键）。我们不加此字段的决策被反向印证——UI 需要的进行时展示可由消费端从 content 推导或让前端截断。
+10. **正交拆分可借鉴**（Gemini/Cursor）：todo 清单（执行进度）与 plan（跨会话计划文件）分开。Insighta 的 `planner` 子代理模板已覆盖 plan 侧，本次只做 todo 侧，不合并。
+
+### 6.3 对压缩问题的最终回答
+
+五方对照后，"压缩怎么处理"有三种业界答案，对应我们的选择：
+
+| 业界答案 | 代表 | 对应我们 |
+|---|---|---|
+| 特判保留 | Claude Code（"persist across compactions"） | 定稿路线 A 的两条特判 |
+| 不管（跟随普通压缩） | Codex、Gemini、pi | 若压缩后模型丢失计划，接受 |
+| **通道隔离（根本不进压缩管辖区）** | DSH（投影 fold 排除） | **D+（System Prompt 注入，每轮重建）** |
+
+D+ 是把 Claude Code 的"必须特殊处理"变成"结构性不需要"——这让它成为五方实践之上的一致性最优解。
+
+## 7. 后续特性的架构适配：Subagent 与 Goal（2026-11-11）
+
+> 拍板 D+ 后的追问：现架构（message 权威层 + 状态文件族 + 事件只做广播 + Layer 4 注入）能否撑住下一阶段的 subagent 与 goal。结论：都合适，且是同一模式的第二、第三个应用；现架构的真正考验在 L3 编排。
+
+### 7.1 Subagent：现架构的受益者
+
+Subagent 体系（delegate / delegate_batch / pi 混合编组）已落地，验证点：
+
+1. **会话隔离天然成立**：每个子代理是独立 session（自己的 messages.jsonl / memories / tool_results），权威层按会话分治，父子间只传工具结果（脱敏 + artifact 外置）——不需要事件层参与
+2. **能力收紧是纯工具面机制**（`ToolRegistry.Exclude` + 静态预授权），与存储无关
+3. **#34 S1 需要先补两个出口，不是"顺水推舟"**（v2.6 修正）：委派结果的 `ToolResult.Metadata` 进程内透传已实证（`ToolResultProcessor` 原样保留），但 SubagentRunCard 的消费端在进程外——实时侧 `AgentToolEndEvent` 无 Metadata 字段（wire `agentToolEnd` 带不出 agent/model/tokens/childSessionId），回放侧 `MessageRecord`/`ToolResultState` 不落盘 Metadata（回放唯一路径 messages.jsonl 上没有 subagent 数据）。S1 的真实工作量就是补这两个出口（CLI 侧约 1 天；delegate_batch 一次 tool call = N 个子运行，载荷须为数组形态 `subagentRuns[]`）；管道段已通，出口段是增量
+4. **实时进展靠广播通道**：`IToolProgressReporter` → `AgentToolProgressEvent` 转发，实时不需要持久化——恰好验证"实时走事件、权威走文件"的分工
+
+### 7.2 Goal：状态文件族的新成员，不是新机制
+
+DSH 的 goal（create/update/get + 自动 continuation 轮次）本质是跨轮存活的目标态。映射到现架构：
+
+| DSH 概念 | Insighta 对应 |
+|---|---|
+| goal 持久化（跨 continuation 存活） | `sessions/{id}/goals.json`——**状态文件族第三个成员**（permissions.json / todos.json 同构：原子写、损坏回落） |
+| 自动 continuation 轮次 | AgentLoop 层的循环策略（类似 `MaxNoProgressRounds` 的姊妹常量） |
+| 模型视图 | **复用 D+ 注入通道**——goal 状态进 Layer 4，与 todo 摘要同节（"当前目标 + 当前进度"） |
+| 实时推送 | 进程内事件（goalUpdated），run 协议透传 |
+
+即 goal 是 todo 模式的复制：状态文件（权威）+ 进程内事件（实时）+ Layer 4 注入（模型视图）。todo 趟出的路全部复用——含"先落盘消息再写状态文件"的时序纪律与损坏回落安全直觉。
+
+### 7.3 架构债预警：状态文件基座抽象
+
+三个特性连续评估后浮现的模式：
+
+```text
+sessions/{id}/
+  messages.jsonl        ← 对话（权威）
+  permissions.json      ← 工具授权状态
+  todos.json            ← 任务清单状态（即将，D+）
+  goals.json            ← 目标状态（未来）
+  memories/MEMORY.md    ← 会话记忆状态
+  tool_results/*.txt    ← artifact
+```
+
+每个状态文件各自实现原子写、损坏回落、加载/保存、resume 读取——`SessionToolPermissionStore` 已写一遍，`SessionTodoStore` 第二遍，goal 是第三遍。**提前可见的重复**。
+
+**建议**：todo 落地时把 `ITodoStore` 的通用部分抽象为"会话状态文件基座"（统一原子写/回落/路径规则），goal 直接继承。几十行代码的抽象，避免第三遍复制时再补。
+
+### 7.4 现架构的 expiry date：L3 Orchestrator
+
+唯一让"message 权威层 + 事件不落盘"真正吃紧的是 L3 编排：多 Agent 协作需要**跨会话的执行溯源**（哪个 agent 何时做了什么、DAG 各节点状态）——天然是事件溯源需求。到那一步，"事件即权威层"的架构演进（本文 v1 曾误当 todo 方案提出的形态）不再是过度设计，而是必须项。
+
+**路线图判断：**
+
+1. **Subagent 可观察（#34 S1）**：先补 Metadata 双出口（`AgentToolEndEvent` 事件字段 + `MessageRecord` 落盘字段），desktop 侧随后消费——管道段无阻力，出口段是真实工作量（§7.1.3）
+2. **Goal**：状态文件族 + D+ 注入模式复制，先抽通用状态文件基座
+3. **L3 Orchestrator**："事件即权威层"演进的真正触发点；届时 todo/goal 从各自状态文件迁到事件流是顺手的——D+ 的消费端契约（整表赋值、last-write-wins）在两种形态下完全相同，迁移只动生产端
+
+### 7.5 "用 tool event 承载 todo"的形态分析（存档）
+
+拍板前曾讨论"直接用事件承载 todo"（DSH 式）。事件本身很简单（`TodoUpdatedEvent(Todos, MessageId)` 注册 wire tag、yield 一行、消费端一行赋值），但"承载"意味着回答 resume，于是分叉为两种形态：
+
+- **形态一：事件 + 独立落盘**——即已拍板的 D+，事件只管实时广播
+- **形态二：事件本身落盘**——把权威层升级为事件流：messages.jsonl 混入事件行（污染 Message 单义性）或另建 events.jsonl（绕回路线 C）；回放从单条映射变为 fold；Message 值语义/计数/token 估算全面联动。实质是 **message-authoritative → event-authoritative 的范式迁移**（估 1-2 周），为 todo 一个功能付出此代价收益倒挂
+
+结论：短期 D+；形态二记为独立架构演进项（触发点 = L3 编排），届时迁移成本可控（消费端契约不变）。
+
+## 8. 结论
 
 DSH 与 #35 定稿在两个根本点上一致：**整表替换 + last-write-wins**、**todo 态不建事件日志存储**。
 
@@ -459,4 +573,4 @@ DSH 与 #35 定稿在两个根本点上一致：**整表替换 + last-write-wins
 
 > **todo 属于 session 层的事实、message 层的例外。DSH 用事件流容纳它；Insighta 用状态文件承载它（D/D+），并用动态上下文注入补上 DSH 从"事件 → 工具结果"顺带得到的模型视图——载体不同，语义一致。**
 
-已拍板（2026-11-11）：**路线 D+**；cache 同 Memory 量级可接受；Index 加；getTodo 不做。后续：更新 [TODO.md #35](../TODO.md) 定稿（实施依据改为本文 §5 T1 路线 D+ 版），归档本文。
+已拍板（2026-11-11）：**路线 D+**；cache 同 Memory 量级可接受；Index 加；getTodo 不做。后续：更新 [TODO.md #35](../TODO.md) 定稿（实施依据改为本文 §5 T1 路线 D+ 版，并按 §6.2 第 4/5/6 条补工具描述约束），归档本文；todo 落地时同步抽"会话状态文件基座"（§7.3），为 goal 与后续状态文件铺路；"事件即权威层"记独立架构演进项，触发点 L3 Orchestrator（§7.4）。
