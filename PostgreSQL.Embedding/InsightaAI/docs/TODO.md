@@ -727,8 +727,8 @@ CliConfig (config.json) ←最终配置链路─ AgentFactory 映射 → AgentCo
 **顺带发现的 chat thinking 相关缺口：**
 
 - [x] **welcome 显示 thinking 档位（已完成，2026-11-08）**：`ShowWelcome` 以 `Model: {model}/{thinking}` 格式展示合并后的最终生效档位（会话 override → 全局 `model_defaults`），default 也显式展示。实弹验证：无 override 会话显示 `glm-5.3/deep`（档位落全局层），会话 `--thinking fast` 显示 `glm-5.3-flash/fast`。
+- [x] **chat 内 thinking 切换入口（已完成，a47504a，2026-11-11）**：`/model` 扩展为 `/model provider/modelId [thinking]`。三参时 `RunCommand.TryParseThinking` 解析档位，非 null（即非 default）档位在**切换前**经 `ModelReasoningResolver.Supports()` 预检能力目录 + 部署覆盖，不支持则报 `ChatThinkingUnsupportedFormat` 且不切换、不释放旧 Agent（不静默降级）。显式 `default` 等价清除会话 override 回落全局默认；省略参数沿用会话 override 链。落盘只写 `session.ModelOverrides.Primary.Thinking`，不触碰全局配置。同日 `/model` 无参列表改为按 provider 分组、组间无空行、当前模型绿色高亮 + `← current` 标记。**关键陷阱**：`TryParseThinking("default")` 返回 `(null, true)`，null 表示清除 override，不是 `ReasoningPreference.Default` 枚举值——早期实现按枚举判断导致 `.Value` 空引用崩溃。CLI 测试 144/144。
 - [ ] **chat 非交互 unhandled crash**：chat 无非交互入口（run 才是协议化入口，属设计现状），但管道 stdin 下 `MultiLineTextPrompt` 抛异常一路冒到顶层 unhandled crash（`RunChatLoopAsync` 的 `PromptUser`），应捕获后友好退出。修复量级：小。
-- [ ] **chat 内无 thinking 切换入口**：`/model` 只切模型，改档位需退出会话 `sessions update --thinking` 或走 desktop UI；run 有 `--thinking`、desktop 有档位选择器（P2.5），chat 是三入口中唯一洼地。候选形态：`/thinking <level>` 独立命令或 `/model <name> <level>` 扩展，涉及 slash 命令注册与本地化。修复量级：中。
 
 ### 30. `run` 非交互模式长 thinking 阶段静默中断（2026-10-23，复现 3/3）
 
