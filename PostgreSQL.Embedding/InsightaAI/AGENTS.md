@@ -361,8 +361,18 @@ Percho fork 桌面工作台（`docs/architecture/percho-fork-design.md`，分支
 - 权限三条线：chat 审批名单（`AgentFactory` ToolPermissionHook）加入 `capture_screen`；run IPC 全工具审批自动覆盖（`IpcPermissionHook` 仅放行 ask_user）；run 默认模式无 hook（与 bash 同待遇）；子 Agent 白名单制天然排除。
 - 拍板记录（元培）：命名 `capture_screen`；落盘 vs 内存字节选**落盘**（analyze 因此可拆）；Windows 用外部 PowerShell 编排而非 System.Drawing.Common（零新依赖）。设计文档 `docs/tools/capture-screen-design.md` 已按实现重写（V1 曾评估的"内存字节+一体分析"方案废弃，结论保留在文档调研节）。
 - chat thinking 接线（`de4cdb2`）：`ResolveChatThinking` 按 会话 model_overrides → 全局 model_defaults 解析，`run --thinking` / sessions update 落盘的档位在 chat 不再被静默无视；`config get/set primary_thinking`，空串=清除档位回模型默认（复用 `RunCommand.TryParseThinking`）。
-- chat `/model` 切换携带 thinking 档位（2026-11-08，TODO #29 收口）：`HandleModelSwitchAsync` 重建 Agent 时补 `ThinkingPreference = ResolveChatThinking(session, config)`（与启动/resume 同链）。决策：非 default 档位必须随切换覆盖——落盘侧切换只改 `Primary.Model` 保留 `Thinking`，重建不消费则档位静默丢失；新模型不支持当前档位时按既有设计显式报错不降级。探针验证：会话切到无能力目录条目的模型 + `thinking=deep` → resume 首轮报 `does not declare support for reasoning preference 'deep'`。同日补 welcome 档位展示：`ShowWelcome` 以 `Model: {model}/{thinking}` 显示合并后生效档位（default 也显式，null → default）。遗留（TODO #29）：chat 非交互 unhandled crash（管道 stdin）、chat 内无 thinking 切换入口（`/model` 只切模型，候选 `/thinking` 命令）。
+- chat `/model` 切换携带 thinking 档位（2026-11-08，TODO #29 收口）：`HandleModelSwitchAsync` 重建 Agent 时补 `ThinkingPreference = ResolveChatThinking(session, config)`（与启动/resume 同链）。决策：非 default 档位必须随切换覆盖——落盘侧切换只改 `Primary.Model` 保留 `Thinking`，重建不消费则档位静默丢失；新模型不支持当前档位时按既有设计显式报错不降级。探针验证：会话切到无能力目录条目的模型 + `thinking=deep` → resume 首轮报 `does not declare support for reasoning preference 'deep'`。同日补 welcome 档位展示：`ShowWelcome` 以 `Model: {model}/{thinking}` 显示合并后生效档位（default 也显式，null → default）。遗留（TODO #29）：chat 非交互 unhandled crash（管道 stdin）；chat 内 thinking 切换入口已于 2026-11-11 完成（见下节）。
 - 测试：Agent 412/412（+22：CaptureScreenToolTests 9 + ScreenCaptureServiceTests 13）、CLI 141/141。macOS/Linux 真机验证待做；`insighta chat` 实弹调用一次以验证装配双链（2026-09-20 装配缺口教训）。
+
+### chat `/model` 支持 thinking 档位与 markup 渲染加固（a47504a，2026-11-11）
+
+- **命令形态**：`/model provider/modelId [thinking]`。缺省第三参时沿用 `ResolveChatThinking`（会话 override → 全局 model_defaults）；显式档位则直接用解析值。**落盘只写 `session.ModelOverrides.Primary.Thinking`，不触碰全局配置**——这是会话级切换。
+- **切换前预检**：非 null 档位在释放旧 Agent 之前经 `ModelReasoningResolver.Supports()`（能力目录 + `models.json` 的 `reasoning` 部署覆盖）校验，不支持则报 `ChatThinkingUnsupportedFormat` 且**不切换**（不静默降级）。能力目录未收录的模型只接受 default，属既定设计。
+- **关键陷阱**：`RunCommand.TryParseThinking("default")` 返回 `(null, true)`——null 语义是「清除 override 回落模型默认」，**不是** `ReasoningPreference.Default` 枚举值。按枚举判断会让 null 落入预检分支并在 `.Value` 抛 `InvalidOperationException`。当前实现用 `requestedThinking is { } preference` 区分。`ReasoningPreference` 枚举里虽有 `Default` 成员，但 null 才是「无档位」的正确表示。
+- **`/model` 无参列表**：按 provider 分组（组间无空行）、当前模型整行绿色 + `← current` 标记。着色走 `ChatRenderer.ShowMarkup`，动态部分 `Markup.Escape`。
+- **markup 渲染加固（同 commit）**：`ChatRenderer` 的 `ShowError/ShowInfo/ShowWarning/ShowSuccess` 原先把 message 裸拼进 `MarkupLine`——任何含 `]` 的内容（异常消息、用户输入、模型名）都会抛 `Encountered unescaped ']' token`。现四个方法内部统一 `Markup.Escape(message)`，样式标签留在 escape 之外；新增 `ShowMarkup(string)` 作为唯一的有意着色入口（调用方自负转义责任，当前仅当前模型高亮一处使用）；`ShowWelcome` 的 provider/model/thinking/sessionId 一并转义。
+- **配套清理**：集中转义后，`SessionsCommand` 里 10 处历史遗留的 `Markup.Escape` 变成双重转义（用户会看到字面 `[[...]]`，其中 session title 是自由文本），已全部移除。**教训：把转义收敛到渲染层属于架构性改动，必须扫一遍存量调用点的防御性转义，否则从「崩溃」变成「显示错误」。**
+- 验证：构建 0 警告 0 错误，CLI 测试 144/144。review 由 pi-coder 两轮完成（第一轮抓 resx 与 null/Default 语义，第二轮抓双重转义回归）。
 
 ### 桌面工作台进展：模型选择、LAN 与用量环（2026-11-07）
 
@@ -428,6 +438,8 @@ Percho fork 桌面工作台（`docs/architecture/percho-fork-design.md`，分支
 Agent 服务生命周期已明确：当前 Agent 私有 Provider 只支持 Singleton 和 Transient，不支持 Scoped；约定见 `docs/architecture/agent-service-lifetime.md`。
 
 ## 最近验证
+
+- 2026-11-11：chat `/model` thinking 档位接线与 markup 渲染加固（`a47504a`）。实机测试暴露三个 bug 并全部修复：Spectre 把 `[thinking]` 当样式标签解析（资源文案改字面写法）、`ChatCurrentModelMarker` 资源乱码（英文 resx 曾被 PowerShell 编码链破坏，git 恢复后用 Python 显式 UTF-8 重建）、`/model <model> default` 的 nullable `.Value` 崩溃（`TryParseThinking` 对 default 返回 null 而非枚举 Default）。同批修复 `ChatRenderer` 全家族零转义导致的 markup tokenizer 崩溃（`ShowError(ex.Message)` 遇含 `]` 的消息必炸），并清掉 `SessionsCommand` 10 处双重转义。构建 0 警告 0 错误，CLI 测试 144/144；pi-coder 两轮 review。教训：编辑含中文的 resx 一律用 .NET/Python 显式 UTF-8 API，禁用 PowerShell `Get-Content`/`Set-Content`。
 
 - 2026-11-09：delegate_batch 与 pi 外部子代理双实验收官并合入 `research/desktop-ui`。delegate_batch 两轮测试（3 路 6ms 并行 / 限流部分失败隔离）；pi 派发实弹（json 事件流、会话落盘、SessionReference 回查，文件名 UUID == pi header id）；pi 交叉 review 跨平台无 blocker；混合编组（2 Insighta + 2 pi）4 路全过、.cs 文件计数交叉吻合。Subagents.Tests 69/69、Cli.Tests 144/144、Agent.Tests 446/446。
 - 2026-08-04：MemoryManager 与 SqliteMemoryProvider 定向测试 42 项通过，覆盖自动快照筛选、访问计数和 SQLite FTS 行为。
