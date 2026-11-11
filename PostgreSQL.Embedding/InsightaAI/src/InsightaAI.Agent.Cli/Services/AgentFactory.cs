@@ -132,6 +132,12 @@ public sealed class AgentFactory : IAgentFactory
                 {
                     services.AddSingleton<IToolPermissionStore>(toolPermissionStore);
                 }
+                // 会话 todo 清单存储（#35 路线 D+）：todo_write 写 todos.json，Layer 4 注入读同一文件。
+                // 有会话上下文才注册；未注册时 TodoTool 显式报错（无会话即无清单语义）。
+                if (!string.IsNullOrEmpty(options.SessionId))
+                {
+                    services.AddSingleton<ITodoStore>(new SessionTodoStore());
+                }
                 // 注册内置工具的容器服务（IFileSystem/IVisionService 等），供工具经 context.Services 解析
                 services.AddBuiltInToolServices();
                 var visionModel = options.VisionModelOverride ?? options.Config.VisionModel;

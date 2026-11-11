@@ -78,7 +78,7 @@ public sealed class CliSubagentDelegationHandler : IAgentDelegationHandler
             }
             : null;
 
-    private sealed class ParentToolProgressReporter(IToolProgressReporter parentProgress) : ISubagentProgressReporter
+     private sealed class ParentToolProgressReporter(IToolProgressReporter parentProgress) : ISubagentProgressReporter
     {
         public ValueTask ReportAsync(SubagentProgressUpdate update, CancellationToken cancellationToken = default)
         {

@@ -60,6 +60,7 @@ public static class BuiltInToolsExtensions
         registry.Register(new WebSearchTool());
         registry.Register(new VisionTool());
         registry.Register(new CaptureScreenTool());
+        registry.Register(new TodoTool());
 
         // 注册 Attribute 模式的工具（扫描当前程序集）
         // 注意：WebFetchTool 和 WebSearchTool 已改为 IToolExecutor 模式，不再使用 Attribute
