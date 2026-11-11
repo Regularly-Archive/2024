@@ -1,4 +1,7 @@
-﻿namespace InsightaAI.Agent.Storage;
+﻿using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace InsightaAI.Agent.Storage;
 
 /// <summary>Todo 条目状态（三态，整表替换协议）。</summary>
 public enum TodoStatus
@@ -6,6 +9,30 @@ public enum TodoStatus
     Pending,
     InProgress,
     Completed
+}
+
+/// <summary>
+/// TodoStatus 的 JSON 转换器：写 = <see cref="TodoStatusWire.ToWire"/>（协议 snake_case），
+/// 读 = <see cref="TodoStatusWire.TryFromWire"/> 宽松解析（大小写/连字符变体，失败回落 Pending）。
+/// 仅供宿主在 JsonSerializerOptions.Converters 中**显式注册**（如 run 协议
+/// RunJsonlWriter.CreateJsonOptions，须排在 JsonStringEnumConverter 之前——列表内先注册者先认领）；
+/// 不挂 enum attribute：实测类型级 attribute 未生效于 run 协议序列化路径（.NET 9，根因待查）。
+/// todos.json 文件 DTO 存的是字符串映射，不经过本转换器。
+/// </summary>
+public sealed class TodoStatusJsonConverter : JsonConverter<TodoStatus>
+{
+    /// <inheritdoc />
+    public override TodoStatus Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+    {
+        var value = reader.GetString();
+        return TodoStatusWire.TryFromWire(value, out var status)
+            ? status
+            : TodoStatus.Pending;
+    }
+
+    /// <inheritdoc />
+    public override void Write(Utf8JsonWriter writer, TodoStatus value, JsonSerializerOptions options) =>
+        writer.WriteStringValue(value.ToWire());
 }
 
 /// <summary>

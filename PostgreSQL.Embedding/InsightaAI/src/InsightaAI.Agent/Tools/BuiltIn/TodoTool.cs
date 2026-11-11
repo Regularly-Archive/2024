@@ -30,10 +30,13 @@ public class TodoTool : ITool
             Description = """
                 Write the session's task list as a whole table (replaces the previous list entirely; last write wins).
                 Each item: content (short imperative) + status (pending / in_progress / completed).
+                When to use: for any multi-step task (3+ steps), write the list FIRST, before starting any work;
+                mark an item in_progress right before starting it, and completed immediately after finishing it;
+                when new work emerges mid-task, add it to the list before doing it.
+                An empty array explicitly clears the list.
                 Rules: keep exactly one item in_progress when tools run sequentially (multiple in_progress items are only acceptable under parallel execution);
                 do NOT repeat the list in your reply after calling — the current list is already provided in your context;
-                use it only for multi-step tasks (3+ steps), not for tight loops like a failing test run.
-                An empty array explicitly clears the list.
+                not for tight loops like a failing test run.
                 """,
             Schema = JsonSerializer.SerializeToElement(new
             {
