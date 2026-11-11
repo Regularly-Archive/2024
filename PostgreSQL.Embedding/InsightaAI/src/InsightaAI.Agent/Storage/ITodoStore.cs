@@ -1,6 +1,4 @@
-﻿using System.Text.Json.Serialization;
-
-namespace InsightaAI.Agent.Storage;
+﻿namespace InsightaAI.Agent.Storage;
 
 /// <summary>Todo 条目状态（三态，整表替换协议）。</summary>
 public enum TodoStatus
@@ -10,15 +8,47 @@ public enum TodoStatus
     Completed
 }
 
-/// <summary>单条待办（刻意极简：无 id / priority / activeForm，整表替换 + last-write-wins 不需要稳定身份）。</summary>
+/// <summary>
+/// TodoStatus 与协议字符串（pending / in_progress / completed）的互转。
+/// 文件与事件载荷统一使用协议字符串；转换放领域侧，存储 DTO 与工具校验共享同一实现。
+/// </summary>
+public static class TodoStatusWire
+{
+    public static string ToWire(this TodoStatus status) => status switch
+    {
+        TodoStatus.InProgress => "in_progress",
+        TodoStatus.Completed => "completed",
+        _ => "pending"
+    };
+
+    /// <summary>宽松解析：接受大小写与连字符变体；未知值返回 false（调用方决定丢弃或回落）。</summary>
+    public static bool TryFromWire(string? value, out TodoStatus status)
+    {
+        switch (value?.Trim().ToLowerInvariant())
+        {
+            case "pending":
+                status = TodoStatus.Pending;
+                return true;
+            case "in_progress":
+            case "inprogress":
+            case "in-progress":
+                status = TodoStatus.InProgress;
+                return true;
+            case "completed":
+                status = TodoStatus.Completed;
+                return true;
+            default:
+                status = TodoStatus.Pending;
+                return false;
+        }
+    }
+}
+
+/// <summary>单条待办（刻意极简：无 id / priority / activeForm，整表替换 + last-write-wins 不需要稳定身份）。文件序列化由存储 DTO 承担。</summary>
 public sealed record TodoItem
 {
-    [JsonPropertyName("content")]
     public required string Content { get; init; }
 
-    /// <summary>字符串形式序列化（todos.json 由 desktop 直接读取，状态必须人可读）。</summary>
-    [JsonPropertyName("status")]
-    [JsonConverter(typeof(JsonStringEnumConverter))]
     public TodoStatus Status { get; init; } = TodoStatus.Pending;
 }
 
@@ -28,21 +58,17 @@ public sealed record TodoItem
 /// </summary>
 public sealed record TodoListState
 {
-    [JsonPropertyName("version")]
     public int Version { get; init; } = 1;
 
-    [JsonPropertyName("todos")]
     public IReadOnlyList<TodoItem> Todos { get; init; } = [];
 
     /// <summary>最后更新的 UTC 时间。</summary>
-    [JsonPropertyName("updatedAt")]
     public DateTimeOffset UpdatedAt { get; init; } = DateTimeOffset.UtcNow;
 
     /// <summary>
     /// 触发本次变更的 tool call id（MessageRecord.ToolCallId 同源）。工具执行时 tool message 尚未生成，
     /// 用 ToolCallId 而非消息 id 做回放锚点——desktop 据此对齐"这次变更对应哪条消息"。
     /// </summary>
-    [JsonPropertyName("toolCallId")]
     public string? ToolCallId { get; init; }
 }
 
