@@ -62,6 +62,14 @@ public sealed record AgentConfig
     public bool ParallelToolExecution { get; init; } = true;
 
     /// <summary>
+    /// Todo 清单注入 System Prompt 的选项（#35 Layer 4E）。null = 不注入（宿主未装配 todo 语义）。
+    /// <see cref="Context.SystemPrompt.TodoInjectionStrategy.Always"/> 每 Turn 注入冻结快照；
+    /// <see cref="Context.SystemPrompt.TodoInjectionStrategy.OnDemand"/> 只在该 Turn 尚未发生
+    /// todo 变更时注入清单本体，否则退化为条数指引（依赖工具回显）。
+    /// </summary>
+    public Context.SystemPrompt.TodoContextInjectionOptions? TodoInjection { get; init; }
+
+    /// <summary>
     /// 文本收尾管线开关：开启后主循环在入历史前处理截断续写与空文本响应
     /// （指令重试 + 零增长止损，均不消耗工具轮次）。默认关闭，保持既有行为
     /// （截断仅标记 WasTruncated、空文本消耗轮次继续循环）。

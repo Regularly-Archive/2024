@@ -32,6 +32,7 @@ public sealed class SessionTodoStore : ITodoStore
         CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrEmpty(sessionId);
+        EnsureSafeSessionId(sessionId);
 
         var path = GetStorePath(sessionId);
         if (!File.Exists(path))
@@ -77,9 +78,9 @@ public sealed class SessionTodoStore : ITodoStore
                 ToolCallId = fileState.ToolCallId
             };
         }
-        catch (JsonException)
+        catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
         {
-            // 损坏的清单视作从未写过：宁可显示占位符，不可显示错误清单（与权限文件同一条安全直觉）
+            // 损坏或不可读的清单视作从未写过：宁可显示占位符，不可显示错误清单（与权限文件同一条安全直觉）
             return null;
         }
     }
@@ -91,6 +92,7 @@ public sealed class SessionTodoStore : ITodoStore
         CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrEmpty(sessionId);
+        EnsureSafeSessionId(sessionId);
         ArgumentNullException.ThrowIfNull(state);
 
         var sessionDir = Path.Combine(_sessionsRoot, sessionId);
@@ -99,8 +101,10 @@ public sealed class SessionTodoStore : ITodoStore
 
         var fileState = TodoFileState.FromDomain(state);
 
-        // 原子替换：先写临时文件再 Move，避免进程中断留下半截 JSON
-        var tempPath = path + ".tmp";
+        // 原子替换：先写临时文件再 Move，避免进程中断留下半截 JSON。
+        // 临时名带 GUID：同一会话被两个进程并发写（chat + run、desktop 双开）时不会
+        // 互相踩同一个 .tmp（File.Move 只保证目标原子，不保证临时文件唯一）。
+        var tempPath = $"{path}.{Guid.NewGuid():N}.tmp";
         try
         {
             await using (var stream = File.Create(tempPath))
@@ -127,10 +131,21 @@ public sealed class SessionTodoStore : ITodoStore
         }
     }
 
+    /// <summary>
+    /// sessionId 直接拼进路径，必须来自受控输入：run 协议的 --session / desktop IPC
+    /// 可传任意字符串，"../.." 会把 todos.json 写到会话根目录之外。
+    /// </summary>
+    private static void EnsureSafeSessionId(string sessionId)
+    {
+        if (!SessionPathGuard.IsSafeSegment(sessionId))
+        {
+            throw new ArgumentException(
+                $"Session id '{sessionId}' is not a safe path segment.", nameof(sessionId));
+        }
+    }
+
     private string GetStorePath(string sessionId) =>
         Path.Combine(_sessionsRoot, sessionId, "todos.json");
-
-    // —— 文件 DTO：todos.json 的落盘格式契约（desktop 直读），与领域模型解耦 ——
 
     // —— 文件 DTO：todos.json 的落盘格式契约（desktop 直读），与领域模型解耦 ——
 

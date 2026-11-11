@@ -598,4 +598,7 @@ DSH 与 #35 定稿在两个根本点上一致：**整表替换 + last-write-wins
 
 > **todo 属于 session 层的事实、message 层的例外。DSH 用事件流容纳它；Insighta 用状态文件承载它（D/D+），并用动态上下文注入补上 DSH 从"事件 → 工具结果"顺带得到的模型视图——载体不同，语义一致。**
 
-已拍板（2026-11-11）：**路线 D+**；cache 同 Memory 量级可接受；Index 加；getTodo 不做。后续：更新 [TODO.md #35](../TODO.md) 定稿（实施依据改为本文 §5 T1 路线 D+ 版，并按 §6.2 第 4/5/6 条补工具描述约束），归档本文；todo 落地时同步抽"会话状态文件基座"（§7.3），为 goal 与后续状态文件铺路；"事件即权威层"记独立架构演进项，触发点 L3 Orchestrator（§7.4）。
+已拍板（2026-11-11）：**路线 D+**；cache 同 Memory 量级可接受；Index 加；getTodo 不做。后续：更新 [TODO.md #35](../TODO.md) 定稿（实施依据改为本文 §5 T1 路线 D+ 版，并按 §6.2 第 4/5/6 条补工具描述约束），归档本文；todo 落地时同步抽"会话状态文件基座"（§7.3），为 goal 与后续状态文件铺路；"事件即权威层"记独立架构演进项，触发点 L3 Orchestrator（§7.4）。\n> v2.10（2026-11-11）**回显双通道与委派并发闸门**（外部 review 驱动）：
+> - **模型视图双通道定稿**：System Prompt 注入快照 Turn 内冻结（prefix cache），此前与工具描述「上下文里已有最新清单」的措辞矛盾——多步任务中 mark 完状态后模型看不到注入视图更新。修复选 tool result 回显（Claude Code 同款）：TodoTool 成功结果改为「统计行 + FormatList 清单全文」，描述与 core-instructions 同步改为「tool result echoes the updated list」。注入冻结语义不变（D+ 拍板维持）。
+> - **BatchDelegateTool 并发闸门**：Task.WhenAll 直发 10 路无资源压制（pi 外部子代理 = 10 个 Node 进程）。加 SemaphoreSlim（默认 4，构造可调，1-10 校验），InvokeGatedAsync 包装、取消感知；失败隔离语义不变。默认 4 依据实弹记录（上游滚动窗口 4 并发曾挂 3）。
+> - 测试：TodoToolTests 回显断言 +1、BatchDelegateToolTests 闸门峰值/构造校验 +2（GateRecordingAdapter 不等兄弟到齐，避免闸门下死锁）；Agent 469 / Cli 150 / Subagents 77 全绿。

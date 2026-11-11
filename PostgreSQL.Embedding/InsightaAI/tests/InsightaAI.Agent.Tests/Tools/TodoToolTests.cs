@@ -36,6 +36,27 @@ public sealed class TodoToolTests
     }
 
     [Fact]
+    public async Task ExecuteAsync_EchoesUpdatedListInToolResult()
+    {
+        // 回显是 System Prompt 注入快照 Turn 内冻结（prefix cache）的补偿通道：
+        // 模型必须能在 tool result 里看到 mark 状态后的最新清单，否则多步任务中
+        // 自认为的进度与注入视图长期不一致。
+        var store = new InMemoryTodoStore();
+        var tool = new TodoTool();
+
+        var result = await tool.ExecuteAsync(
+            BuildArgs(("Write design doc", "completed"), ("Run tests", "in_progress"), ("Ship release", "pending")),
+            CreateContext(store, new RecordingEventEmitter()));
+
+        Assert.False(result.IsError);
+        var text = Text(result);
+        Assert.Contains("1 pending, 1 in progress, 1 completed", text);
+        Assert.Contains("- [completed] Write design doc", text);
+        Assert.Contains("- [in_progress] Run tests", text);
+        Assert.Contains("- [pending] Ship release", text);
+    }
+
+    [Fact]
     public async Task ExecuteAsync_WithInvalidInput_DoesNotEmitEvent()
     {
         var store = new InMemoryTodoStore();

@@ -39,11 +39,45 @@ public sealed class TodoContextFormatterTests
 
         var (list, counts) = TodoContextFormatter.FormatListWithCounts(todos);
 
-        Assert.DoesNotContain("Task 1]", list); // completed 行被折叠
+        Assert.DoesNotContain("Task 1]", list); // 过早的 completed 行被折叠
         Assert.Contains("- [in_progress] Active task", list);
         Assert.Contains("- [pending] Next task", list);
         Assert.Contains("27 item(s)", counts);
-        Assert.Contains("completed items omitted", counts);
+        Assert.Contains("earlier completed items omitted", counts);
+    }
+
+    [Fact]
+    public void FormatListWithCounts_LongList_KeepsMostRecentCompletedTail()
+    {
+        // 注入视图必须是 todo_write 回显的严格子集：折叠只裁掉过早的 completed，
+        // 最近 CompletedTail 条始终可见，否则模型会重复已完成的工作。
+        var todos = Enumerable.Range(1, 25)
+            .Select(i => Item($"Task {i}", TodoStatus.Completed))
+            .Concat(new[] { Item("Next task", TodoStatus.Pending) })
+            .ToList();
+
+        var (list, _) = TodoContextFormatter.FormatListWithCounts(todos);
+
+        for (var i = 1; i <= 25 - TodoContextFormatter.CompletedTail; i++)
+            Assert.DoesNotContain($"Task {i}]", list);
+
+        for (var i = 25 - TodoContextFormatter.CompletedTail + 1; i <= 25; i++)
+            Assert.Contains($"- [completed] Task {i}", list);
+    }
+
+    [Fact]
+    public void FormatListWithCounts_ShortListWithCompletedTail_DoesNotClaimOmission()
+    {
+        // 未真正裁掉任何项时不得声称"omitted"——误导性文案比不折叠更糟。
+        var todos = Enumerable.Range(1, 3)
+            .Select(i => Item($"Task {i}", TodoStatus.Completed))
+            .Append(Item("Next task", TodoStatus.Pending))
+            .ToList();
+
+        var (list, counts) = TodoContextFormatter.FormatListWithCounts(todos);
+
+        Assert.Contains("- [completed] Task 1", list);
+        Assert.DoesNotContain("omitted", counts);
     }
 
     [Fact]

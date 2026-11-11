@@ -156,8 +156,8 @@ public class ToolCallExecutor
             ToolCall = toolCall,
             SessionId = _sessionId,
             Arguments = arguments,
-            Progress = new ToolCallProgressReporter(_agentId, toolCall, toolEvents, _redactor),
-            Events = new ToolCallEventEmitter(_agentId, toolEvents)
+            ProgressReporter = new ToolCallProgressReporter(_agentId, toolCall, toolEvents, _redactor),
+            EventEmitter = new ToolCallEventEmitter(_agentId, toolEvents)
         };
         var response = await _handler.Invoke(request, cancellationToken);
         var processed = await _resultProcessor.ProcessAsync(
@@ -240,8 +240,8 @@ public record ToolCallRequest
     public ToolCallBlock ToolCall { get; set; }
     public string Arguments { get; set; }
     public string SessionId { get; set; }
-    public IToolProgressReporter Progress { get; set; } = NullToolProgressReporter.Instance;
-    public IToolEventEmitter? Events { get; set; }
+    public IToolProgressReporter ProgressReporter { get; set; } = NullToolProgressReporter.Instance;
+    public IToolEventEmitter? EventEmitter { get; set; }
 }
 
 public record ToolCallResponse(bool IsAllowed, ToolResult ToolResult);

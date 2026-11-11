@@ -860,6 +860,7 @@ CliConfig (config.json) ←最终配置链路─ AgentFactory 映射 → AgentCo
 - [x] 混合编组实弹（2 Insighta + 2 pi 一次 delegate_batch）：4 路全过；两套引擎独立统计 .cs 文件数交叉吻合（240→244 差值恰为 pi 合并新增文件）；pi 的 git log 看到主仓库合并提交（工作目录继承宿主）；两个 pi 进程启动差 7ms
 - [x] pi 交叉 review：判定四个核心文件跨平台无 blocker（`UseShellExecute=false` + 显式 node 路径、`OperatingSystem.IsWindows()` guard、全程 `Path.Combine`）；采纳两条修复（`ExtractSessionId` GUID 守卫、保留设备名拒绝）
 - [ ] 遗留小项（低优先）：working directory 配置化（`PiSubagentDefinition` 决策留后续迭代）、`PiProcessResolver` 的 node 解析打磨
+- [ ] pi 超时路径真机验证（低优先）：`CliPiSubagentAdapter` 超时分支已杀一次进程（:137），`finally` 里 `KillAsync` 二次调用（:144）有 `HasExited` 判空安全；但超时后 `FinishFailedAsync` 内 `await stderrTask` 遇孙进程（Node 子进程）持有管道时可能拖住——逻辑正确、注释已意识到，需真机跑一次超时中断确认不挂死。
 
 **成本可观察（2026-11-10 修正）：** 全天账单对照（20261109 全家族日志 7 个文件，115 Turn，总计 51.3M tokens ≈ 元培账单口径）推翻了初版"82% 黑账"的判断——初版只统计了基础名日志文件、漏掉大小滚动的 `_001`~`_006` 系列。真实构成：**主会话自身占 74%（38M，长对话上下文重发）**，其余 19 个子代理会话合计仅 ~130 万（2.5%，delegate 的独立会话 + artifact 外置成本隔离有效）。**"子代理日志接线排查"为误报撤销**——子代理日志一直在滚动文件系列里正常记录。
 

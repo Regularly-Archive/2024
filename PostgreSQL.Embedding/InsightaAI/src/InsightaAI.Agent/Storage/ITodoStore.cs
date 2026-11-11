@@ -13,12 +13,20 @@ public enum TodoStatus
 
 /// <summary>
 /// TodoStatus 的 JSON 转换器：写 = <see cref="TodoStatusWire.ToWire"/>（协议 snake_case），
-/// 读 = <see cref="TodoStatusWire.TryFromWire"/> 宽松解析（大小写/连字符变体，失败回落 Pending）。
+/// 读 = <see cref="TodoStatusWire.TryFromWire"/> 宽松解析（大小写/连字符变体）。
 /// 仅供宿主在 JsonSerializerOptions.Converters 中**显式注册**（如 run 协议
 /// RunJsonlWriter.CreateJsonOptions，须排在 JsonStringEnumConverter 之前——列表内先注册者先认领）；
 /// 不挂 enum attribute：实测类型级 attribute 未生效于 run 协议序列化路径（.NET 9，根因待查）。
 /// todos.json 文件 DTO 存的是字符串映射，不经过本转换器。
 /// </summary>
+/// <remarks>
+/// 未知状态值的选择：**宽进**（回落 Pending）而不是抛 <see cref="JsonException"/>。
+/// 理由是消费场景——本转换器只用于 run 协议的事件往返与消息回放，这些数据可能来自
+/// 更新/更旧的内核（未来新增状态如 blocked）；让整条事件反序列化失败会连带丢掉同一帧里
+/// 的 toolCallId 与全量清单，代价远大于把一个条目降级为 pending。
+/// 需要严格校验的入口（写盘、工具参数、todos.json 读取）统一走
+/// <see cref="TodoStatusWire.TryFromWire"/> 并显式决定丢弃策略，不用本转换器。
+/// </remarks>
 public sealed class TodoStatusJsonConverter : JsonConverter<TodoStatus>
 {
     /// <inheritdoc />

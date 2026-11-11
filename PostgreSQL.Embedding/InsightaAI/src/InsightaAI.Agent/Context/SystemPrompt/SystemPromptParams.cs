@@ -29,7 +29,15 @@ public sealed record SystemPromptParams
 
     /// <summary>
     /// Todo 清单快照（todo_write 的模型只读视图，#35 路线 D+）。
-    /// null/空 = 不注入（从未写过或显式清空）；Turn 开始时读取一次，Turn 内复用（§3.4.3 冻结语义）。
+    /// null/空 = 不注入（从未写过或显式清空，或 OnDemand 策略下本 Turn 已变更）；
+    /// Turn 开始时读取一次，Turn 内复用（§3.4.3 冻结语义）。是否注入本体由
+    /// <see cref="TodoInjection"/> 决定——OnDemand 且快照为空本体时仍可注入条数指引。
     /// </summary>
     public IReadOnlyList<TodoItem>? TodoSnapshot { get; init; }
+
+    /// <summary>
+    /// Todo 注入选项（策略/截断上限/是否列 completed）。null = 不注入任何 Todo 段落
+    /// （工具被 Exclude 或宿主未装配 todo 语义）。
+    /// </summary>
+    public TodoContextInjectionOptions? TodoInjection { get; init; }
 }

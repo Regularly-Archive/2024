@@ -296,6 +296,7 @@ public class Agent : IDisposable
     private async Task<string> BuildSystemPromptAsync(
         ActiveMemorySnapshot? memorySnapshot = null,
         IReadOnlyList<TodoItem>? todoSnapshot = null,
+        bool todoChangedThisTurn = false,
         CancellationToken cancellationToken = default)
     {
         var allSkills = _toolRegistry.HasTool("activate_skill") && _toolRegistry.HasTool("list_skills") && _skillRegistry != null
@@ -308,6 +309,9 @@ public class Agent : IDisposable
 
         var memoryIndex = memorySnapshot?.FormatAsString();
 
+        // Layer 4E 注入决策交给选项：Always 始终注入冻结快照（跨轮稳定，prefix cache 友好），
+        // OnDemand 在本 Turn 已发生 todo 变更后只保留条数指引（工具回显即权威态）。
+        var todoInjection = _config.TodoInjection;
         return await Context.SystemPrompt.SystemPromptBuilder.BuildAsync(new Context.SystemPrompt.SystemPromptParams
         {
             CustomInstructions = _config.CustomInstructions,
@@ -316,7 +320,8 @@ public class Agent : IDisposable
             ActivatedSkills = _activatedSkills,
             McpServers = mcps,
             MemoryIndex = memoryIndex,
-            TodoSnapshot = todoSnapshot,
+            TodoSnapshot = todoInjection?.ResolveSnapshot(todoSnapshot, todoChangedThisTurn),
+            TodoInjection = todoInjection,
         });
     }
 
@@ -632,19 +637,24 @@ public class Agent : IDisposable
     {
         var sessionId = context?.SessionId ?? Guid.NewGuid().ToString("N");
 
+        // Turn 内 todo 变更标志（#35 视图一致性）：todo_write 回显全量清单且随消息流存续，
+        // 本 Turn 已发生变更时后续轮次跳过 Layer 4E 注入，避免同一清单在上下文出现两份。
+        var todoChangedThisTurn = false;
+
         // Todo 清单快照（#35 路线 D+）：Turn 开始时读一次，Turn 内所有轮复用（§3.4.3 冻结语义，
         // 也是 prefix cache 的天然缓解——Turn 内 System Prompt 字节稳定）。读取失败不阻断会话。
         IReadOnlyList<TodoItem>? todoSnapshot = null;
-        if (_toolRegistry.HasTool("todo_write"))
+        if (_toolRegistry.HasTool(TodoTool.ToolName))
         {
             try
             {
                 var todoStore = _serviceProvider.GetService<ITodoStore>();
                 todoSnapshot = (await todoStore?.LoadAsync(sessionId, cancellationToken))?.Todos;
             }
-            catch
+            catch (Exception ex)
             {
                 // Snapshot retrieval must not prevent a conversation from starting.
+                _logger.LogWarning(ex, "[{SessionId}] Failed to load todo snapshot.", sessionId);
             }
         }
 
@@ -665,7 +675,7 @@ public class Agent : IDisposable
         ToolCallHandler handler = async (request, ct) =>
         {
             var (allowed, result) = await ExecuteSingleToolAsync(
-                request.ToolCall, request.Arguments, request.SessionId, request.Progress, request.Events, ct);
+                request.ToolCall, request.Arguments, request.SessionId, request.ProgressReporter, request.EventEmitter, ct);
             return new ToolCallResponse(allowed, result);
         };
         if (ToolCallHandlerProxyFactory != null)
@@ -673,13 +683,13 @@ public class Agent : IDisposable
         var toolCallExecutor = new ToolCallExecutor(_config.Id, sessionId, handler, _serviceProvider);
         var llmClient = LlmClientProxyFactory != null ? LlmClientProxyFactory(_llmClient) : _llmClient;
         var agentLoop = new AgentLoop(_config, llmClient, _toolRegistry, toolCallExecutor,
-            cancellationToken => BuildSystemPromptAsync(memorySnapshot, todoSnapshot, cancellationToken), _logger);
+            cancellationToken => BuildSystemPromptAsync(memorySnapshot, todoSnapshot, todoChangedThisTurn, cancellationToken), _logger);
 
         // 构建 LoopContext（System Prompt + History + User Input）
         var loopContext = new LoopContext(sessionId, _config.Id, _contextManager);
 
         // 构建系统提示词（每轮 AgentLoop 内部会重建以反映 Skills 激活等动态状态）
-        var systemPrompt = await BuildSystemPromptAsync(memorySnapshot, todoSnapshot, cancellationToken);
+        var systemPrompt = await BuildSystemPromptAsync(memorySnapshot, todoSnapshot, todoChangedThisTurn, cancellationToken);
         if (!string.IsNullOrEmpty(systemPrompt))
         {
             await loopContext.AddMessageAsync(Message.FromSystem(systemPrompt));
@@ -753,6 +763,11 @@ public class Agent : IDisposable
 
                 case AgentErrorEvent errorEvent:
                     TriggerErrorHooks(CreateHookContext(sessionId, errorEvent), cancellationToken);
+                    break;
+
+                case AgentTodosChangedEvent:
+                    // B2：本 Turn 已发生 todo 变更，后续轮次不再注入冻结快照（工具回显即最新态）
+                    todoChangedThisTurn = true;
                     break;
 
                 case AgentRoundEndEvent roundEndEvt:

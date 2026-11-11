@@ -89,12 +89,27 @@ public static class SystemPromptBuilder
                 new Dictionary<string, string> { ["activated_skills_list"] = instructionsText }));
         }
 
-        // Layer 4E: Todo 清单快照（#35 路线 D+：todo_write 的模型只读视图，权威源 todos.json；
+        // Layer 4E: Todo 清单（#35 路线 D+：todo_write 的模型只读视图，权威源 todos.json；
         // 空清单/从未写过不注入，注入与 todo_write 工具配套——工具被 Exclude 时调用方传 null）
-        if (p.TodoSnapshot is { Count: > 0 })
+        // 只传 TodoSnapshot 未传 TodoInjection 的调用方（旧调用点/测试）回落默认配置；
+        // 空清单/null 均不注入（null 也可能是「从未写过」，语义一致）
+        var hasNonEmptySnapshot = p.TodoSnapshot is { Count: > 0 };
+        var todoInjection = p.TodoInjection ?? (hasNonEmptySnapshot
+            ? TodoContextInjectionOptions.Default
+            : null);
+        if (todoInjection is { } options && hasNonEmptySnapshot)
         {
-            var (todoList, counts) = TodoContextFormatter.FormatListWithCounts(p.TodoSnapshot);
-            sb.Append(await PromptTemplate.RenderAsync("todo-context",
+            var (todoList, counts) = TodoContextFormatter.FormatListWithCounts(
+                p.TodoSnapshot ?? [],
+                options.MaxItemsFullList,
+                options.IncludeCompleted);
+
+            var hasList = p.TodoSnapshot is { Count: > 0 };
+            var template = hasList
+                ? "todo-context"
+                : "todo-context-summary";
+
+            sb.Append(await PromptTemplate.RenderAsync(template,
                 new Dictionary<string, string>
                 {
                     ["todo_list"] = todoList,

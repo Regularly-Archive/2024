@@ -1,5 +1,6 @@
 ﻿using System.Text.Json;
 using InsightaAI.Agent.Abstractions;
+using InsightaAI.Agent.Context.SystemPrompt;
 using InsightaAI.Agent.Models;
 using InsightaAI.Agent.Storage;
 using InsightaAI.LLM.Models;
@@ -10,7 +11,7 @@ namespace InsightaAI.Agent.Tools.BuiltIn;
 /// <summary>
 /// todo_write 工具 — 会话级任务清单的整表替换（协议：content + status 三态，last-write-wins）。
 /// 权威存储为会话目录下的 todos.json（经 <see cref="ITodoStore"/>，Agent 私有容器解析）；
-/// 模型视图由 System Prompt 的每轮注入承担（D+），本工具结果只返回统计行。
+/// 模型视图双通道：System Prompt 每轮注入快照（Turn 内冻结）+ 工具结果回显最新清单。
 /// 存储未注册（无会话上下文）时显式报错，不静默 no-op。
 /// </summary>
 public class TodoTool : ITool
@@ -18,25 +19,36 @@ public class TodoTool : ITool
     /// <summary>整表条目上限：注入侧截断防 token，写入侧上限防病态清单撑爆状态文件与桌面渲染。</summary>
     public const int MaxItems = 100;
 
-    public string Name => "todo_write";
+    public const string ToolName = TodoToolNames.Write;
+
+    public string Name => ToolName;
 
     public ToolDefinition Definition { get; }
 
-    public TodoTool()
+    /// <summary>
+    /// Creates the tool. <paramref name="parallelToolExecution"/> only shapes the description:
+    /// in sequential mode the "multiple in_progress items" allowance would be a permission
+    /// the runtime cannot honour, so the rule states a single in_progress item instead.
+    /// </summary>
+    public TodoTool(bool parallelToolExecution = true)
     {
+        var inProgressRule = parallelToolExecution
+            ? "when tools run in parallel, several items may be in_progress at once; when they run sequentially, keep exactly one"
+            : "keep exactly one item in_progress";
+
         Definition = new ToolDefinition
         {
             Name = Name,
-            Description = """
+            Description = $"""
                 Write the session's task list as a whole table (replaces the previous list entirely; last write wins).
                 Each item: content (short imperative) + status (pending / in_progress / completed).
                 When to use: for any multi-step task (3+ steps), write the list FIRST, before starting any work;
                 mark an item in_progress right before starting it, and completed immediately after finishing it;
                 when new work emerges mid-task, add it to the list before doing it.
                 An empty array explicitly clears the list.
-                Rules: keep exactly one item in_progress when tools run sequentially (multiple in_progress items are only acceptable under parallel execution);
-                do NOT repeat the list in your reply after calling — the current list is already provided in your context;
-                not for tight loops like a failing test run.
+                Rules: {inProgressRule};
+                do NOT repeat the list in your reply after calling — the tool result echoes the updated list;
+                skip this tool for tight loops like a failing test run.
                 """,
             Schema = JsonSerializer.SerializeToElement(new
             {
@@ -154,7 +166,14 @@ public class TodoTool : ITool
         var summary = items.Count == 0
             ? "Todo list cleared."
             : $"Todo list updated: {pending} pending, {inProgress} in progress, {completed} completed ({items.Count} total).";
-        return ToolResult.FromText(summary);
+
+        // tool result 回显新清单（Claude Code 同款）：模型从消息流拿到最新态，弥补
+        // System Prompt 注入快照 Turn 内冻结（§3.4.3 / prefix cache）造成的视图滞后——
+        // 多步任务中 mark 完状态后，下一轮模型能在 tool result 里看到自己的变更。
+        var echo = items.Count == 0
+            ? summary
+            : summary + "\n\n" + TodoContextFormatter.FormatList(items);
+        return ToolResult.FromText(echo);
     }
 
     internal static bool TryParseStatus(string? value, out TodoStatus status)

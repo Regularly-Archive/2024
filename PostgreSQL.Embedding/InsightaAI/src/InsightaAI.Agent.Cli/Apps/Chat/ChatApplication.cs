@@ -570,7 +570,7 @@ public sealed class ChatApplication : IChatApplication
     private ToolRegistry CreateToolRegistry()
     {
         var registry = new ToolRegistry();
-        registry.AddBuiltInTools();
+        registry.AddBuiltInTools(parallelToolExecution: _config.ParallelToolExecution);
 
         // 注册 ask_user 工具
         registry.Register(new AskUserTool(async (question, choices, multipleSelect) =>
