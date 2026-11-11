@@ -173,7 +173,14 @@ public sealed class RunJsonlWriter(TextWriter output)
 
     private static JsonSerializerOptions CreateJsonOptions() => new(JsonSerializerDefaults.Web)
     {
-        Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter(System.Text.Json.JsonNamingPolicy.CamelCase) }
+        // TodoStatusJsonConverter 必须排在 JsonStringEnumConverter 之前：options 列表内
+        // 先注册者先认领，TodoStatus 才会写协议 snake_case（in_progress）而非 camelCase
+        //（inProgress）——desktop extractTodos 只认协议串，camelCase 会整条丢 in_progress 行。
+        Converters =
+        {
+            new InsightaAI.Agent.Storage.TodoStatusJsonConverter(),
+            new System.Text.Json.Serialization.JsonStringEnumConverter(System.Text.Json.JsonNamingPolicy.CamelCase),
+        }
     };
 }
 

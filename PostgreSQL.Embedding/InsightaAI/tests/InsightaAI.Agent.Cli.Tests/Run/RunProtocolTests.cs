@@ -95,6 +95,39 @@ public sealed class RunProtocolTests
         Assert.Equal(18, payload.GetProperty("postCompactMessages").GetInt32());
     }
 
+    [Fact]
+    public async Task JsonlWriter_Should_Serialize_TodoStatus_As_Protocol_Snake_Case()
+    {
+        // #35 桌面验收实证回归：run 协议全局 JsonStringEnumConverter(CamelCase) 曾把
+        // AgentTodosChangedEvent 的 status 写成 camelCase（inProgress），desktop
+        // extractTodos 只认协议 snake_case，in_progress 行被整条丢弃（实时面板少一条、
+        // 与读盘恢复不一致）。TodoStatusJsonConverter 必须在 options 列表内先于
+        // JsonStringEnumConverter 注册（先注册者先认领）。
+        using var stringWriter = new StringWriter();
+        var writer = new RunJsonlWriter(stringWriter);
+        AgentEvent agentEvent = new AgentTodosChangedEvent
+        {
+            AgentId = "agent-1",
+            Todos =
+            [
+                new TodoItem { Content = "读取文件", Status = TodoStatus.InProgress },
+                new TodoItem { Content = "构建验证", Status = TodoStatus.Completed },
+                new TodoItem { Content = "待办", Status = TodoStatus.Pending },
+            ],
+            ToolCallId = "call_1",
+        };
+
+        await writer.RunStartedAsync("session-1", "test-model", "mock", "deep", null, DateTime.UtcNow);
+        await writer.AgentEventAsync(agentEvent);
+
+        var lines = stringWriter.ToString().Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries);
+        var json = lines.Single(l => l.Contains("todosChanged", StringComparison.Ordinal));
+        Assert.Contains("\"status\":\"in_progress\"", json);
+        Assert.Contains("\"status\":\"completed\"", json);
+        Assert.Contains("\"status\":\"pending\"", json);
+        Assert.DoesNotContain("inProgress", json);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

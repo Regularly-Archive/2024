@@ -10,6 +10,7 @@
 > v2.5 加入**五方外部对照（§6）**：Claude Code / Codex / Gemini CLI / pi / Amp / Cursor 调研（四路子代理直读官方源码与文档），印证 D+ 主推、补充三条工具描述约束与一条演进警示。
 > v2.6 加入**后续特性架构适配（§7）**：subagent / goal 在现架构上的适配评估（均为"状态文件 + 注入"模式的第二/三个应用）、状态文件基座抽象建议、"用 tool event 承载 todo"的形态分析存档、L3 Orchestrator 为"事件即权威层"演进的触发点。
 > v2.7 §6.4 补充**Agno 调研（第六方）**：session_state 插值是 D+ 的 Python 版生产先例；Team 协调成本为 delegate 优先背书；性能宣传争议与 API 残留为反面教材。
+> v2.8（2026-11-11）桌面验收实证后补**主动性引导**：T2 四态验收会话暴露"空清单冷启动无锚点，agent 直到用户提醒才建清单"——TodoTool description 加 When to Use 段（任务先建清单 / 状态即写 / 新工作先入清单），core-instructions.txt 加 "Task List Management" 章节（Layer 1 框架契约，`todo_write` 可用性条件化措辞，子代理经 Exclude 不受影响）；§6.2 补第 7 条。
 > DSH 参照材料来自 https://github.com/deepseek-ai/deepseek-harness/tree/master/packages/todo （源码解码副本曾存于工作区 `.tmp-dsh-todo/`）。
 
 ## 1. DSH 的分层模型：Session / Message / Trace
@@ -477,6 +478,7 @@ prompt cache 是字节级前缀匹配，System Prompt 是整个请求的第一�
 4. **"exactly one in_progress" 应写死在工具 description**（Codex/Gemini 都强制；Codex 还禁止 pending→completed 跳跃、禁止事后批量补完成）。我们的 D+ 校验层已有"超限拒绝"，但**提示词侧要同步写明**——参考 Codex gpt_5_2_prompt.md 的行为规范粒度。
 5. **调用后不复述清单**（Codex 明令）——D+ 注入摘要后更要加这条：模型看到注入清单后容易在正文里复读整表（浪费 token + 双份渲染）。写进工具 description 或 core-instructions。
 6. **限定使用场景**（Gemini description 自带反例："测试跑不通这种紧循环不要用"；pi 认为清单 confuse 模型）——description 加一条"仅用于 ≥3 步的多步任务"。
+7. **主动性引导（When to Use）**（2026-11-11 桌面验收实证补充）：Claude Code 的 description 以 When to Use 开篇，我们的初版只有约束没有邀请——空清单冷启动时 Layer 4E 不注入（§3.4.2），工具列表是唯一信号，"仅用于 ≥3 步"读起来像限制，agent 直到用户提醒才建清单（T2 验收会话连续多轮靠用户提醒）。修复 = description 加 When to Use 段（任务先建清单 / in_progress 与 completed 即时写 / 新工作先入清单）+ core-instructions.txt 加 "Task List Management" 章节（Layer 1 契约；`todo_write` 可用性条件化措辞，子代理经 Exclude 排除工具后由既有 Runtime constraints 消解冲突）。
 
 **反观 D+ 的定位：**
 7. 五家中**没有任何一家每轮注入清单到 system prompt**——Claude Code 靠 tool_result 回显，Codex 靠历史留存（刻意低可见），Gemini/pi 靠消息流。D+ 的"每轮注入"在业界是超前的，它的代价（prefix cache）也是独有的。但这正是 D+ 的价值所在：**Claude Code 官方承认 "persist across compactions" 需要特殊处理**（我们的压缩特判），Codex 则干脆不管（压缩后计划可能丢失）——D+ 用注入通道一劳永逸地解决了这两家各自用补丁或忽略的问题。D+ 是"已知 tradeoff 的主动选择"，不是偏离主流。
