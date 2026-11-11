@@ -21,6 +21,7 @@ public sealed class CliInsightaSubagentAdapter : ISubagentAdapter
     private static readonly string[] McpToolNames = ["list_mcp_tools", "activate_mcp_tool", "deactivate_mcp_tool"];
     private static readonly string[] MemoryToolNames =
         ["save_memory", "update_memory", "delete_memory", "search_memory", "get_user_profile"];
+    private static readonly string[] TodoToolNames = ["todo_write"];
 
     private readonly IAgentFactory _agentFactory;
     private readonly IMessageStorage _storage;
@@ -265,6 +266,9 @@ public sealed class CliInsightaSubagentAdapter : ISubagentAdapter
     private IReadOnlyList<string> CreateExcludedToolNames(InsightaSubagentCapabilities requested)
     {
         var excluded = new List<string>(DelegationToolNames.All);
+        // todo 子代理一律不可用：清单是父会话的会话级状态，子会话的清单对父不可见（评审文档 §4 子代理条）；
+        // 注入随之自动关闭（Agent 按 _toolRegistry.HasTool("todo_write") 决定是否读快照）
+        excluded.AddRange(TodoToolNames);
         AddGroupWhenUnavailable(excluded, requested.EnableSkills, SkillToolNames);
         AddGroupWhenUnavailable(excluded, requested.EnableMcp, McpToolNames);
         AddGroupWhenUnavailable(excluded, requested.EnableMemory, MemoryToolNames);
@@ -292,6 +296,7 @@ public sealed class CliInsightaSubagentAdapter : ISubagentAdapter
             constraints.Add("MCP management tools are unavailable. Do not attempt to discover or activate MCP tools.");
         if (IsGroupExcluded(excludedToolNames, MemoryToolNames))
             constraints.Add("Memory tools are unavailable. You may receive memory context, but do not attempt to search or change memories.");
+        constraints.Add("The session todo list is managed by the parent agent. Todo tools are unavailable in this invocation.");
 
         constraints.Add("Use only the tools exposed in this invocation.");
         var runtimeSection = "### Runtime constraints\n" + string.Join("\n", constraints.Select(constraint => $"- {constraint}"));

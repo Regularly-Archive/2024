@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <TargetFramework>net9.0</TargetFramework>
@@ -32,6 +32,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="InsightaAI.Agent.Tests" />
     <EmbeddedResource Include="MetaLearning\SKILL.md" />
     <EmbeddedResource Include="Prompts\*.txt" />
   </ItemGroup>

@@ -26,6 +26,12 @@ public sealed record ToolExecutionContext
     public IToolProgressReporter Progress { get; init; } = NullToolProgressReporter.Instance;
 
     /// <summary>
+    /// 一等事件发射器（可选）：工具可向事件流发布权威变更事件（如 todo_write 的 AgentTodosChangedEvent）。
+    /// 发射为 fire-and-forget（channel 满/关闭时丢弃）；null 表示工具运行在 Agent 管线之外。
+    /// </summary>
+    public IToolEventEmitter? Events { get; init; }
+
+    /// <summary>
     /// 服务提供者（可选，Tool/ToolHook 可按需解析 Agent 级扩展服务）。
     /// 该 Provider 不提供 Scoped 生命周期语义；仅应解析 Singleton 或 Transient 服务。
     /// </summary>

@@ -1,5 +1,6 @@
 ﻿using InsightaAI.Agent.Mcp;
 using InsightaAI.Agent.Skills;
+using InsightaAI.Agent.Storage;
 
 namespace InsightaAI.Agent.Context.SystemPrompt;
 
@@ -25,4 +26,10 @@ public sealed record SystemPromptParams
 
     /// <summary>Memory 索引文本</summary>
     public string? MemoryIndex { get; init; }
+
+    /// <summary>
+    /// Todo 清单快照（todo_write 的模型只读视图，#35 路线 D+）。
+    /// null/空 = 不注入（从未写过或显式清空）；Turn 开始时读取一次，Turn 内复用（§3.4.3 冻结语义）。
+    /// </summary>
+    public IReadOnlyList<TodoItem>? TodoSnapshot { get; init; }
 }

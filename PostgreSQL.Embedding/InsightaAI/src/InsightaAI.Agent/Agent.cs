@@ -295,6 +295,7 @@ public class Agent : IDisposable
     /// </summary>
     private async Task<string> BuildSystemPromptAsync(
         ActiveMemorySnapshot? memorySnapshot = null,
+        IReadOnlyList<TodoItem>? todoSnapshot = null,
         CancellationToken cancellationToken = default)
     {
         var allSkills = _toolRegistry.HasTool("activate_skill") && _toolRegistry.HasTool("list_skills") && _skillRegistry != null
@@ -315,6 +316,7 @@ public class Agent : IDisposable
             ActivatedSkills = _activatedSkills,
             McpServers = mcps,
             MemoryIndex = memoryIndex,
+            TodoSnapshot = todoSnapshot,
         });
     }
 
@@ -629,6 +631,23 @@ public class Agent : IDisposable
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
         var sessionId = context?.SessionId ?? Guid.NewGuid().ToString("N");
+
+        // Todo 清单快照（#35 路线 D+）：Turn 开始时读一次，Turn 内所有轮复用（§3.4.3 冻结语义，
+        // 也是 prefix cache 的天然缓解——Turn 内 System Prompt 字节稳定）。读取失败不阻断会话。
+        IReadOnlyList<TodoItem>? todoSnapshot = null;
+        if (_toolRegistry.HasTool("todo_write"))
+        {
+            try
+            {
+                var todoStore = _serviceProvider.GetService<ITodoStore>();
+                todoSnapshot = (await todoStore?.LoadAsync(sessionId, cancellationToken))?.Todos;
+            }
+            catch
+            {
+                // Snapshot retrieval must not prevent a conversation from starting.
+            }
+        }
+
         ActiveMemorySnapshot? memorySnapshot = null;
         if (_memoryManager != null && !string.IsNullOrEmpty(_config.UserId))
         {
@@ -646,7 +665,7 @@ public class Agent : IDisposable
         ToolCallHandler handler = async (request, ct) =>
         {
             var (allowed, result) = await ExecuteSingleToolAsync(
-                request.ToolCall, request.Arguments, request.SessionId, request.Progress, ct);
+                request.ToolCall, request.Arguments, request.SessionId, request.Progress, request.Events, ct);
             return new ToolCallResponse(allowed, result);
         };
         if (ToolCallHandlerProxyFactory != null)
@@ -654,13 +673,13 @@ public class Agent : IDisposable
         var toolCallExecutor = new ToolCallExecutor(_config.Id, sessionId, handler, _serviceProvider);
         var llmClient = LlmClientProxyFactory != null ? LlmClientProxyFactory(_llmClient) : _llmClient;
         var agentLoop = new AgentLoop(_config, llmClient, _toolRegistry, toolCallExecutor,
-            cancellationToken => BuildSystemPromptAsync(memorySnapshot, cancellationToken), _logger);
+            cancellationToken => BuildSystemPromptAsync(memorySnapshot, todoSnapshot, cancellationToken), _logger);
 
         // 构建 LoopContext（System Prompt + History + User Input）
         var loopContext = new LoopContext(sessionId, _config.Id, _contextManager);
 
         // 构建系统提示词（每轮 AgentLoop 内部会重建以反映 Skills 激活等动态状态）
-        var systemPrompt = await BuildSystemPromptAsync(memorySnapshot, cancellationToken);
+        var systemPrompt = await BuildSystemPromptAsync(memorySnapshot, todoSnapshot, cancellationToken);
         if (!string.IsNullOrEmpty(systemPrompt))
         {
             await loopContext.AddMessageAsync(Message.FromSystem(systemPrompt));
@@ -793,6 +812,7 @@ public class Agent : IDisposable
         string arguments,
         string sessionId,
         IToolProgressReporter progress,
+        IToolEventEmitter? events,
         CancellationToken cancellationToken)
     {
         var toolContext = new ToolExecutionContext
@@ -802,6 +822,7 @@ public class Agent : IDisposable
             SessionId = sessionId,
             CancellationToken = cancellationToken,
             Progress = progress,
+            Events = events,
             Services = _serviceProvider
         };
 

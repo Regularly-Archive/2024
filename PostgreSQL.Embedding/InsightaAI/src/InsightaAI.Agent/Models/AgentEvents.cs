@@ -1,4 +1,5 @@
 using InsightaAI.Agent.Abstractions;
+using InsightaAI.Agent.Storage;
 using InsightaAI.LLM.Models;
 using System.Text.Json.Serialization;
 
@@ -43,7 +44,10 @@ public enum AgentEventType
     ContextCompacted,
 
     /// <summary>上下文占用快照（运行中为估算值，LLM 响应后为真实值）</summary>
-    ContextUsage
+    ContextUsage,
+
+    /// <summary>会话 todo 清单已变更（todo_write 成功后发出，Todos 为变更后的全量）</summary>
+    TodosChanged
 }
 
 /// <summary>
@@ -62,6 +66,7 @@ public enum AgentEventType
 [JsonDerivedType(typeof(AgentErrorEvent), "agentError")]
 [JsonDerivedType(typeof(AgentContextCompactedEvent), "agentContextCompacted")]
 [JsonDerivedType(typeof(AgentContextUsageChangedEvent), "agentContextUsageChanged")]
+[JsonDerivedType(typeof(AgentTodosChangedEvent), "agentTodosChanged")]
 public abstract record AgentEvent
 {
     public abstract AgentEventType Type { get; }
@@ -224,4 +229,19 @@ public sealed record AgentContextUsageChangedEvent : AgentEvent
     public double UsageRatio => AvailableInputTokens > 0
         ? Math.Round((double)ContextTokens / AvailableInputTokens * 100, 2)
         : 0;
+}
+
+/// <summary>
+/// 会话 todo 清单已变更（#35 路线 D+）。todo_write 成功落盘 todos.json 后由工具发出，
+/// Todos 为变更后的完整清单（整表替换语义，消费端直接整表赋值，无需回读文件）。
+/// </summary>
+public sealed record AgentTodosChangedEvent : AgentEvent
+{
+    public override AgentEventType Type => AgentEventType.TodosChanged;
+
+    /// <summary>变更后的完整清单（last-write-wins 全量，非增量）。</summary>
+    public required IReadOnlyList<TodoItem> Todos { get; init; }
+
+    /// <summary>触发本次变更的 tool call id（todos.json 锚点同源）。</summary>
+    public string? ToolCallId { get; init; }
 }

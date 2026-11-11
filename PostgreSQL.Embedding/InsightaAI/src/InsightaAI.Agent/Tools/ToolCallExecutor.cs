@@ -156,7 +156,8 @@ public class ToolCallExecutor
             ToolCall = toolCall,
             SessionId = _sessionId,
             Arguments = arguments,
-            Progress = new ToolCallProgressReporter(_agentId, toolCall, toolEvents, _redactor)
+            Progress = new ToolCallProgressReporter(_agentId, toolCall, toolEvents, _redactor),
+            Events = new ToolCallEventEmitter(_agentId, toolEvents)
         };
         var response = await _handler.Invoke(request, cancellationToken);
         var processed = await _resultProcessor.ProcessAsync(
@@ -173,6 +174,19 @@ public class ToolCallExecutor
         }, cancellationToken);
 
         toolResults[toolCall.Id] = new ToolExecutionResult(toolCall, processed.Result, processed.State);
+    }
+
+    /// <summary>
+    /// 工具作用域的一等事件发射器（#35 路线 D+：todo_write 等工具向事件流发布权威变更事件）。
+    /// 使用 TryWrite：channel 满或已关闭时丢弃事件，不阻塞工具执行。
+    /// </summary>
+    private sealed class ToolCallEventEmitter(string agentId, ChannelWriter<AgentEvent> writer) : IToolEventEmitter
+    {
+        public void Emit(AgentEvent evt)
+        {
+            ArgumentNullException.ThrowIfNull(evt);
+            writer.TryWrite(evt with { AgentId = agentId });
+        }
     }
 
     private sealed class ToolCallProgressReporter : IToolProgressReporter
@@ -227,6 +241,7 @@ public record ToolCallRequest
     public string Arguments { get; set; }
     public string SessionId { get; set; }
     public IToolProgressReporter Progress { get; set; } = NullToolProgressReporter.Instance;
+    public IToolEventEmitter? Events { get; set; }
 }
 
 public record ToolCallResponse(bool IsAllowed, ToolResult ToolResult);

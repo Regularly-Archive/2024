@@ -89,6 +89,19 @@ public static class SystemPromptBuilder
                 new Dictionary<string, string> { ["activated_skills_list"] = instructionsText }));
         }
 
+        // Layer 4E: Todo 清单快照（#35 路线 D+：todo_write 的模型只读视图，权威源 todos.json；
+        // 空清单/从未写过不注入，注入与 todo_write 工具配套——工具被 Exclude 时调用方传 null）
+        if (p.TodoSnapshot is { Count: > 0 })
+        {
+            var (todoList, counts) = TodoContextFormatter.FormatListWithCounts(p.TodoSnapshot);
+            sb.Append(await PromptTemplate.RenderAsync("todo-context",
+                new Dictionary<string, string>
+                {
+                    ["todo_list"] = todoList,
+                    ["counts"] = counts
+                }));
+        }
+
         return sb.ToString();
     }
 }

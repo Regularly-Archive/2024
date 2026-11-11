@@ -815,17 +815,18 @@ CliConfig (config.json) ←最终配置链路─ AgentFactory 映射 → AgentCo
 - 核心内置工具 `todo_write(todos)`，整表替换协议，`content + status(pending|in_progress|completed)` 三态；**不做 id / priority / activeForm / 依赖**；写入侧宽松条目上限（如 100 条拒绝）——activeForm 教训（Claude Code 模型产出两份同义文案）反向印证不加 UI 字段
 - **权威存储 = `sessions/{id}/todos.json` 状态文件**：与 permissions.json / MEMORY.md 同族（原子替换、损坏/缺失回落"无清单"、无锁 last-writer-wins 与整表替换语义一致）；**不进 messages.jsonl**（语义纯净；回放不含清单是已接受的代价，审计靠 logs + messageId 锚点）
 - **模型视图 = Layer 4 每轮注入**（D+）：`SystemPromptBuilder` 组装 `## Current Todo List` 节——空清单不注入；超过 `MaxItemsFullList=20` 条只列未完成 + 全量统计。Turn 内快照冻结、Turn 边界可能变化：压缩对抗彻底消失（MicroCompact 特判与 Anchored Summary 追加均不需要），cache 代价与 Memory 注入同构、可接受
-- **实时 = 进程内 `TodoUpdatedEvent`**（不落盘，wire tag `todoUpdated` 供 run 协议透传）；**不提供 get_todo 读取工具**（注入已覆盖；实弹若现查询需求再补）
+- **实时 = `AgentTodosChangedEvent`**（不落盘，wire tag `agentTodosChanged` 供 run 协议透传，Todos 内联全量清单 + ToolCallId 锚点）；**不提供 get_todo 读取工具**（注入已覆盖；实弹若现查询需求再补）
 - 工具 description 三约束（五方对照 §6.2）：恰好一个 in_progress（按 `ParallelToolExecution` 动态措辞）/ 调用后不在正文复述清单 / 仅用于 ≥3 步多步任务
 - 子代理 Profile 默认排除工具并关闭注入
 
 **T1 核心工具（约 2-2.5 天）：**
 
-- [ ] `Agent/Models/TodoUpdatedEvent.cs`：进程内事件（**不落盘**），含 `Todos` + `MessageId`；`AgentEvents.cs` 注册 wire tag `todoUpdated`
-- [ ] `Tools/BuiltIn/TodoTool.cs`：整表校验（trim/去重/未知字段拒绝/条目上限）→ yield 事件 → 等待 tool message 落盘 → 写 `todos.json` → 返回 `{todos, counts}`
-- [ ] `Agent/Storage/ITodoStore.cs` + `SessionTodoStore`：原子写（临时文件 + `File.Move`），损坏/缺失回落"无清单"，参考 `SessionToolPermissionStore`；落地时抽"会话状态文件基座"（评审文档 §7.3，为 goal 铺路）
-- [ ] 注入管线：`TodoContextInjectionOptions`（Enabled / MaxItemsFullList / IncludeCompleted）+ `SystemPromptBuilder` 组装（纯函数，单测锁定）；子代理默认关闭
-- [ ] 单测：协议校验、事件顺序（message 落盘先于状态文件）、原子写、损坏回落、注入格式（全列表/截断/空清单）
+- [x] `Agent/Models/AgentEvents.cs`：`AgentTodosChangedEvent`（不落盘，Todos + ToolCallId，wire tag `agentTodosChanged`）——**实施修正**：事件名从 TodoUpdatedEvent 调整为 TodosChanged（对齐 agentContextUsageChanged 节奏）；锚点用 `ToolCallId` 替代 `MessageId`（tool message 由 executor 在工具返回后持久化，工具内拿不到消息 id，`MessageRecord.ToolCallId` 锚点语义相同）
+- [x] 新增 `Agent/Abstractions/ToolEventEmitter.cs`：`IToolEventEmitter` 发射口——`ToolCallExecutor` 经 `ToolCallRequest.Events` 携带（progress 同款包装模式），`ToolExecutionContext.Events` 供工具 Emit（TryWrite fire-and-forget）；事件在 `todos.json` 落盘成功后才发出（事件 = 已确认的变更）
+- [x] `Tools/BuiltIn/TodoTool.cs`：整表校验（trim/去重/未知字段拒绝——`ToolArgumentReader` 构造即拒绝 schema 外参数/条目上限 100）→ SaveAsync → Emit → 返回统计行
+- [x] `Agent/Storage/ITodoStore.cs` + `SessionTodoStore`：原子写（临时文件 + `File.Move`），损坏/缺失回落"无清单"，参考 `SessionToolPermissionStore`；`TodoItem.Status` 字符串序列化（todos.json 由 desktop 直读）；状态文件基座抽留给 goal 落地时（第二遍复制先以共享 helper 形态观察）
+- [x] 注入管线：`SystemPromptParams.TodoSnapshot` + `SystemPromptBuilder` Layer 4E + `TodoContextFormatter`（≤20 全列，>20 折叠 completed）；Turn 开始读快照一次、Turn 内复用（冻结语义 = prefix cache 缓解）；注入与 `todo_write` 注册联动（子代理排除工具后自动关闭）
+- [x] 单测：协议校验（空白/未知 status/重复/超限/未知字段）、事件（成功后发射/失败不发射）、原子写、损坏回落、注入格式（全列表/截断/空清单/IncludeCompleted）
 
 **T2 桌面接线（约 1 天，依赖 T1）：**
 
