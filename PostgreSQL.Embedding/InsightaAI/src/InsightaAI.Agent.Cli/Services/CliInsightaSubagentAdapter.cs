@@ -21,7 +21,7 @@ public sealed class CliInsightaSubagentAdapter : ISubagentAdapter
     private static readonly string[] McpToolNames = ["list_mcp_tools", "activate_mcp_tool", "deactivate_mcp_tool"];
     private static readonly string[] MemoryToolNames =
         ["save_memory", "update_memory", "delete_memory", "search_memory", "get_user_profile"];
-    private static readonly string[] TodoToolNames = ["todo_write"];
+    private static readonly string[] TodoToolNames = InsightaAI.Agent.Tools.BuiltIn.TodoToolNames.All.ToArray();
 
     private readonly IAgentFactory _agentFactory;
     private readonly IMessageStorage _storage;

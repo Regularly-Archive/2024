@@ -143,7 +143,7 @@ public sealed class ToolResultProcessorTests
             "session-1",
             async (request, cancellationToken) =>
             {
-                await request.Progress.ReportAsync(new ToolProgressUpdate
+                await request.ProgressReporter.ReportAsync(new ToolProgressUpdate
                 {
                     Kind = ToolProgressKind.Output,
                     Text = $"Password={secret}"

@@ -31,12 +31,14 @@ public sealed class RunApplication
     private static readonly string[] McpToolNames = ["list_mcp_tools", "activate_mcp_tool", "deactivate_mcp_tool"];
     private static readonly string[] MemoryToolNames =
         ["save_memory", "update_memory", "delete_memory", "search_memory", "get_user_profile"];
+    private static readonly string[] TodoToolNames = InsightaAI.Agent.Tools.BuiltIn.TodoToolNames.All.ToArray();
     private static readonly string[] NonInteractiveDefaultDeniedTools =
     [
         "ask_user", .. DelegationToolNames.All, "bash", "write_file", "edit_file", "web_fetch", "web_search",
         .. SkillToolNames,
         .. McpToolNames,
-        .. MemoryToolNames
+        .. MemoryToolNames,
+        .. TodoToolNames
     ];
 
     // 项目注册表（~/.insighta/projects.json）：新建会话时按归一化 workdir upsert 并记录 ProjectId
@@ -501,7 +503,7 @@ public sealed class RunApplication
     {
         var registry = new ToolRegistry();
         if (_config.EnableBuiltInTools)
-            registry.AddBuiltInTools();
+            registry.AddBuiltInTools(parallelToolExecution: _config.ParallelToolExecution);
 
         return registry.Exclude(NonInteractiveDefaultDeniedTools);
     }
@@ -510,7 +512,7 @@ public sealed class RunApplication
     {
         var registry = new ToolRegistry();
         if (_config.EnableBuiltInTools)
-            registry.AddBuiltInTools();
+            registry.AddBuiltInTools(parallelToolExecution: _config.ParallelToolExecution);
 
         // ask_user is intentionally not excluded: it is not part of AddBuiltInTools, and IPC mode
         // registers it explicitly with an IPC-backed handler. Excluded names also reject later
@@ -572,6 +574,8 @@ public sealed class RunApplication
         AddGroupWhenUnavailable(excluded, requested.EnableSkills, SkillToolNames);
         AddGroupWhenUnavailable(excluded, requested.EnableMcp, McpToolNames);
         AddGroupWhenUnavailable(excluded, requested.EnableMemory, MemoryToolNames);
+        // todo 工具随会话语义走：子代理无会话清单语义，始终排除（与 CliInsightaSubagentAdapter 同源名单）
+        excluded.AddRange(TodoToolNames);
         return excluded;
     }
 
@@ -599,6 +603,8 @@ public sealed class RunApplication
             constraints.Add("MCP tools are unavailable. Do not attempt to discover or activate MCP tools.");
         if (IsGroupExcluded(excludedToolNames, MemoryToolNames))
             constraints.Add("Memory tools are unavailable. Do not attempt to search or change memories.");
+        if (IsGroupExcluded(excludedToolNames, TodoToolNames))
+            constraints.Add("Todo tools are unavailable. Do not attempt to read or write the session task list.");
         constraints.Add("Use only the tools exposed in this invocation.");
 
         var section = "### Runtime constraints\n" +

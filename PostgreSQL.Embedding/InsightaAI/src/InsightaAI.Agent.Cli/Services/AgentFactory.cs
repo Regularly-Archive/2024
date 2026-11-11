@@ -67,6 +67,14 @@ public sealed class AgentFactory : IAgentFactory
             WorkingDirectory = Directory.GetCurrentDirectory(),
             DenyRules = CreateDenyRules(options.Config.Security),
             ParallelToolExecution = options.Config.ParallelToolExecution,
+            // 主 Agent 始终注入清单本体（跨轮 prefix 稳定）；子 Agent 默认按需注入——
+            // 子会话清单短、轮次少，省下的 token 比 cache 稳定性更值。
+            TodoInjection = new InsightaAI.Agent.Context.SystemPrompt.TodoContextInjectionOptions
+            {
+                Strategy = options.EnableInteractiveToolPermission
+                    ? InsightaAI.Agent.Context.SystemPrompt.TodoInjectionStrategy.Always
+                    : InsightaAI.Agent.Context.SystemPrompt.TodoInjectionStrategy.OnDemand
+            },
             ReasoningPreference = options.ThinkingPreference ?? ReasoningPreference.Default
         };
         // Output finalization pipeline is opt-in via environment variable.

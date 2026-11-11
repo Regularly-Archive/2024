@@ -50,13 +50,23 @@ public sealed class BatchDelegateTool : ITool, IToolResultProjector
     /// </summary>
     public const int MaxDelegations = 10;
 
+    /// <summary>
+    /// 并发闸门：同时运行的子委托上限（默认 4）。批内上限 MaxDelegations=10 约束的是请求体大小，
+    /// 不是资源占用——10 路同时起子会话/子进程（pi 外部子代理是 10 个 Node 进程）会压垮
+    /// 文件描述符与下游 API 限流；实弹记录中上游滚动窗口在 4 并发曾挂 3，故闸门取 4。
+    /// </summary>
+    public const int DefaultMaxConcurrency = 4;
+
     private readonly IAgentDelegationHandler _delegateHandler;
+    private readonly SemaphoreSlim _gate;
 
     /// <summary>Creates a BatchDelegateTool backed by the same host handler as DelegateTool.</summary>
-    public BatchDelegateTool(IAgentDelegationHandler delegateHandler)
+    public BatchDelegateTool(IAgentDelegationHandler delegateHandler, int maxConcurrency = DefaultMaxConcurrency)
     {
         ArgumentNullException.ThrowIfNull(delegateHandler);
+        if (maxConcurrency < 1) throw new ArgumentOutOfRangeException(nameof(maxConcurrency));
         _delegateHandler = delegateHandler;
+        _gate = new SemaphoreSlim(maxConcurrency, maxConcurrency);
     }
 
     public string Name => DelegationToolNames.Batch;
@@ -111,10 +121,7 @@ public sealed class BatchDelegateTool : ITool, IToolResultProjector
             var arguments = new ToolArgumentReader(Definition.Schema, args);
             var delegations = ReadDelegations(arguments);
 
-            var tasks = delegations
-                .Select(item => InvokeOneAsync(item, context))
-                .ToArray();
-            var outcomes = await Task.WhenAll(tasks);
+            var outcomes = await Task.WhenAll(delegations.Select(item => InvokeGatedAsync(item, context)));
 
             return Aggregate(delegations.Select(d => d.AgentId), outcomes);
         }
@@ -166,9 +173,21 @@ public sealed class BatchDelegateTool : ITool, IToolResultProjector
     }
 
     /// <summary>
-    /// One delegation behaves exactly like DelegateTool: same handler, same atomic semantics.
-    /// Only the progress reporter is wrapped so parallel updates stay attributable per agent.
+    /// 并发闸门包装：超闸门的委托排队等待，失败隔离语义不变。
     /// </summary>
+    private async Task<DelegationOutcome> InvokeGatedAsync(BatchDelegationItem item, ToolExecutionContext context)
+    {
+        await _gate.WaitAsync(context.CancellationToken);
+        try
+        {
+            return await InvokeOneAsync(item, context);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
     private async Task<DelegationOutcome> InvokeOneAsync(BatchDelegationItem item, ToolExecutionContext context)
     {
         var childContext = context with

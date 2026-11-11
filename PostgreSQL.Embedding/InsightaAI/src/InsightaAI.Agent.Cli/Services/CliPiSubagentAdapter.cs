@@ -15,7 +15,7 @@ namespace InsightaAI.Agent.Cli.Services;
 /// invocation-scoped directory under the parent Insighta session; the delegation result carries
 /// the file path so the full run stays re-readable after the ephemeral process exits.
 /// Known data surface (accepted by decision, 2026-11-09): pi's session JSONL bypasses the
-/// ToolResultProcessor redaction pipeline ¡ª file contents pi read are stored verbatim at rest.
+/// ToolResultProcessor redaction pipeline ï¿½ï¿½ file contents pi read are stored verbatim at rest.
 /// </summary>
 public sealed class CliPiSubagentAdapter : ISubagentAdapter
 {
@@ -172,7 +172,7 @@ public sealed class CliPiSubagentAdapter : ISubagentAdapter
     private string ResolveSessionDirectory(string invocationId, string? parentSessionId)
     {
         // Context values flow into file paths. The built-in hosts generate them from GUIDs, but
-        // SubagentInvocationContext is a host-neutral contract ¡ª future hosts must not be able
+        // SubagentInvocationContext is a host-neutral contract ï¿½ï¿½ future hosts must not be able
         // to escape the sessions root with crafted values.
         if (!IsSafePathSegment(invocationId))
             throw new InvalidOperationException(
@@ -193,19 +193,7 @@ public sealed class CliPiSubagentAdapter : ISubagentAdapter
         return Path.Combine(root, invocationId);
     }
 
-    // Windows reserves these device names for directories on every file system; creating
-    // "~/.insighta/sessions/con" would fail with a confusing IO error. Host-neutral context
-    // values could carry them, so the whitelist rejects them explicitly (review finding, 2026-11-09).
-    private static readonly HashSet<string> ReservedWindowsDeviceNames = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "CON", "PRN", "AUX", "NUL",
-        "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
-        "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9"
-    };
-
-    private static bool IsSafePathSegment(string value) =>
-        value.All(static character => char.IsAsciiLetterOrDigit(character) || character == '-')
-        && !ReservedWindowsDeviceNames.Contains(value);
+    private static bool IsSafePathSegment(string value) => SessionPathGuard.IsSafeSegment(value);
 
     /// <summary>pi writes one <c>{timestamp}_{sessionId}.jsonl</c> per run; return it if present.</summary>
     private static string? FindSessionFile(string sessionDirectory)
@@ -221,7 +209,7 @@ public sealed class CliPiSubagentAdapter : ISubagentAdapter
     /// <summary>
     /// Pi names session files <c>{timestamp}_{sessionId}.jsonl</c>; the id is the trailing segment
     /// after the last underscore. Unlike <c>SessionReference</c> (the openable file path) this stays
-    /// a bare identifier. The candidate is accepted only when it parses as a GUID ¡ª anything else
+    /// a bare identifier. The candidate is accepted only when it parses as a GUID ï¿½ï¿½ anything else
     /// (missing segment, trailing underscore, deviating convention) falls back to the whole stem.
     /// </summary>
     private static string? ExtractSessionId(string? sessionFile)
@@ -344,7 +332,7 @@ public sealed class CliPiSubagentAdapter : ISubagentAdapter
 
     /// <summary>
     /// Accumulates usage across assistant rounds so failed/aborted/timed-out runs still report
-    /// the tokens they actually burned before dying ¡ª failed delegations are exactly the runs
+    /// the tokens they actually burned before dying ï¿½ï¿½ failed delegations are exactly the runs
     /// cost accounting must not lose. <see cref="HasUsage"/> preserves the null-vs-zero contract:
     /// never-reported stays null, a genuinely zero-usage run reads as zero.
     /// </summary>
@@ -370,7 +358,7 @@ public sealed class CliPiSubagentAdapter : ISubagentAdapter
                 {
                     // Saturates at int.MaxValue instead of wrapping to a negative
                     // value that would corrupt cost accounting. checked is defensive
-                    // only ¡ª after Clamp the conversion input is always in range.
+                    // only ï¿½ï¿½ after Clamp the conversion input is always in range.
                     InputTokens = checked((int)Math.Clamp(_input, 0, int.MaxValue)),
                     OutputTokens = checked((int)Math.Clamp(_output, 0, int.MaxValue)),
                     CacheHitTokens = checked((int)Math.Clamp(_cacheHit, 0, int.MaxValue))

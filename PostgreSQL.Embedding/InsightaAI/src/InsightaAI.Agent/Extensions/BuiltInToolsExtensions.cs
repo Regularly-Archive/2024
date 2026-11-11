@@ -33,12 +33,18 @@ public static class BuiltInToolsExtensions
     /// <param name="registry">工具注册表</param>
     /// <param name="shellExecutor">Shell 执行器（可选，不提供则使用本地实现）</param>
     /// <param name="fileSystem">文件系统（可选，不提供则使用本地实现）</param>
+    /// <param name="pathValidator">路径校验器（可选，不提供则使用本地实现）</param>
+    /// <param name="parallelToolExecution">
+    /// 宿主是否并行执行工具；仅影响 todo 工具说明中 "multiple in_progress" 的措辞，
+    /// 串行宿主不应给出运行时无法兑现的许可。
+    /// </param>
     /// <returns></returns>
     public static ToolRegistry AddBuiltInTools(
         this ToolRegistry registry,
         IShellExecutor? shellExecutor = null,
         IFileSystem? fileSystem = null,
-        IPathValidator? pathValidator = null)
+        IPathValidator? pathValidator = null,
+        bool parallelToolExecution = true)
     {
         // 使用提供的实现或创建默认实现
         shellExecutor ??= new LocalShellExecutor();
@@ -60,7 +66,7 @@ public static class BuiltInToolsExtensions
         registry.Register(new WebSearchTool());
         registry.Register(new VisionTool());
         registry.Register(new CaptureScreenTool());
-        registry.Register(new TodoTool());
+        registry.Register(new TodoTool(parallelToolExecution));
 
         // 注册 Attribute 模式的工具（扫描当前程序集）
         // 注意：WebFetchTool 和 WebSearchTool 已改为 IToolExecutor 模式，不再使用 Attribute
@@ -74,13 +80,14 @@ public static class BuiltInToolsExtensions
     /// </summary>
     public static ToolRegistry AddBuiltInTools(
         this ToolRegistry registry,
-        IServiceProvider serviceProvider)
+        IServiceProvider serviceProvider,
+        bool parallelToolExecution = true)
     {
         var shellExecutor = serviceProvider.GetService<IShellExecutor>() ?? new LocalShellExecutor();
         var fileSystem = serviceProvider.GetService<IFileSystem>() ?? new LocalFileSystem();
         var pathValidator = serviceProvider.GetService<IPathValidator>() ?? new LocalPathValidator();
 
-        return registry.AddBuiltInTools(shellExecutor, fileSystem, pathValidator);
+        return registry.AddBuiltInTools(shellExecutor, fileSystem, pathValidator, parallelToolExecution);
     }
 }
 

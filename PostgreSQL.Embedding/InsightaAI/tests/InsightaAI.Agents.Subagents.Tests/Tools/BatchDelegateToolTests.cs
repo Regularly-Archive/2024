@@ -151,6 +151,38 @@ public sealed class BatchDelegateToolTests
         Assert.Equal(2, DelegationToolNames.All.Distinct().Count());
     }
 
+    [Fact]
+    public async Task ExecuteAsync_GateLimitsConcurrencyToConfiguredCeiling()
+    {
+        // 闸门约束的是资源占用，不是请求体大小：10 路同时起子会话/子进程会压垮
+        // 文件描述符与下游 API 限流。这里把闸门压到 2，用 5 路批验证峰值不越界，
+        // 同时保证全部 5 路最终都执行完（闸门只排队，不丢弃）。
+        var ids = Enumerable.Range(0, 5).Select(i => $"agent{i}").ToArray();
+        var definitions = ids.Select(id => new InsightaSubagentDefinition { Id = id, Name = id }).ToArray();
+        var adapter = new GateRecordingAdapter();
+        var registry = new ToolRegistry();
+        registry.Register(new BatchDelegateTool(
+            new CliSubagentDelegationHandler(new FixedCatalog(definitions), new SubagentDispatcher([adapter]), "host-user"),
+            maxConcurrency: 2));
+
+        var delegations = string.Join(",", ids.Select(id => $$"""{ "agent_id": "{{id}}", "task": "T" }"""));
+        var result = await ExecuteAsync(registry, $$"""{ "delegations": [ {{delegations}} ] }""");
+
+        Assert.False(result.IsError);
+        Assert.Equal(5, adapter.InvocationCount);
+        Assert.True(adapter.PeakConcurrency <= 2,
+            $"Gate must cap concurrency at 2, observed peak {adapter.PeakConcurrency}.");
+    }
+
+    [Fact]
+    public void Constructor_RejectsNonPositiveConcurrency()
+    {
+        var handler = new CliSubagentDelegationHandler(
+            new FixedCatalog(), new SubagentDispatcher([]), "host-user");
+
+        Assert.Throws<ArgumentOutOfRangeException>(() => new BatchDelegateTool(handler, maxConcurrency: 0));
+    }
+
     private static (BatchRecordingAdapter Adapter, ToolRegistry Registry) CreateFixture(params string[] agentIds)
     {
         var definitions = agentIds
@@ -179,6 +211,55 @@ public sealed class BatchDelegateToolTests
             SessionId = "parent-session",
             Progress = progress ?? NullToolProgressReporter.Instance
         });
+    }
+
+    /// <summary>
+    /// Gate fixture: records live concurrency without waiting for siblings. Deliberately unlike
+    /// <see cref="BatchRecordingAdapter"/> — that one blocks until every sibling arrives, which
+    /// would deadlock once a gate caps concurrency below the batch size.
+    /// </summary>
+    private sealed class GateRecordingAdapter : ISubagentAdapter
+    {
+        private int _live;
+        private int _peak;
+        private int _invocations;
+        private readonly object _gate = new();
+
+        public int PeakConcurrency => _peak;
+        public int InvocationCount => _invocations;
+
+        public bool CanInvoke(SubagentDefinition definition) => definition is InsightaSubagentDefinition;
+
+        public async Task<SubagentInvocationResult> InvokeAsync(
+            SubagentInvocationRequest request, CancellationToken cancellationToken = default)
+        {
+            int live;
+            lock (_gate)
+            {
+                _invocations++;
+                live = ++_live;
+                if (live > _peak)
+                    _peak = live;
+            }
+
+            try
+            {
+                // Long enough for siblings to overlap if the gate allows it.
+                await Task.Delay(50, cancellationToken);
+            }
+            finally
+            {
+                lock (_gate)
+                    _live--;
+            }
+
+            return new SubagentInvocationResult
+            {
+                InvocationId = $"{request.Definition.Id}-call",
+                Status = SubagentInvocationStatus.Completed,
+                Output = $"{request.Definition.Id} completed"
+            };
+        }
     }
 
     private sealed class FixedCatalog(params SubagentDefinition[] definitions) : ISubagentCatalog
