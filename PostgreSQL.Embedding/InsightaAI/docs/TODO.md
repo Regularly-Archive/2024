@@ -815,7 +815,7 @@ CliConfig (config.json) ←最终配置链路─ AgentFactory 映射 → AgentCo
 - 核心内置工具 `todo_write(todos)`，整表替换协议，`content + status(pending|in_progress|completed)` 三态；**不做 id / priority / activeForm / 依赖**；写入侧宽松条目上限（如 100 条拒绝）——activeForm 教训（Claude Code 模型产出两份同义文案）反向印证不加 UI 字段
 - **权威存储 = `sessions/{id}/todos.json` 状态文件**：与 permissions.json / MEMORY.md 同族（原子替换、损坏/缺失回落"无清单"、无锁 last-writer-wins 与整表替换语义一致）；**不进 messages.jsonl**（语义纯净；回放不含清单是已接受的代价，审计靠 logs + messageId 锚点）
 - **模型视图 = Layer 4 每轮注入**（D+）：`SystemPromptBuilder` 组装 `## Current Todo List` 节——空清单不注入；超过 `MaxItemsFullList=20` 条只列未完成 + 全量统计。Turn 内快照冻结、Turn 边界可能变化：压缩对抗彻底消失（MicroCompact 特判与 Anchored Summary 追加均不需要），cache 代价与 Memory 注入同构、可接受
-- **实时 = `AgentTodosChangedEvent`**（不落盘，wire tag `agentTodosChanged` 供 run 协议透传，Todos 内联全量清单 + ToolCallId 锚点）；**不提供 get_todo 读取工具**（注入已覆盖；实弹若现查询需求再补）
+- **实时 = `AgentTodosChangedEvent`**（不落盘，wire tag `agentTodosChanged` 供 run 协议透传，Todos 内联全量清单 + ToolCallId 锚点）；**不提供 get_todo 读取工具**（注入已覆盖；实弹若现查询需求再补）。status 线上格式为协议 snake_case（`in_progress`）——由 `TodoStatusJsonConverter` 在 run JSONL 序列化选项中**先于** `JsonStringEnumConverter(CamelCase)` 注册保证（列表内先注册者先认领；曾实测 camelCase `inProgress` 输出致 desktop extractTodos 静默丢 in_progress 行，`RunProtocolTests` 契约测试锁死）
 - 工具 description 三约束（五方对照 §6.2）：恰好一个 in_progress（按 `ParallelToolExecution` 动态措辞）/ 调用后不在正文复述清单 / 仅用于 ≥3 步多步任务；2026-11-11 桌面验收实证"空清单冷启动无锚点、agent 不主动建清单"后扩为 **When to Use 主动性引导**（description 加邀请段 + core-instructions.txt 加 Task List Management 章节，见设计文档 v2.8 / §6.2 第 7 条）
 - 子代理 Profile 默认排除工具并关闭注入
 

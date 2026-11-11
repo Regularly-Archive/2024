@@ -11,6 +11,7 @@
 > v2.6 加入**后续特性架构适配（§7）**：subagent / goal 在现架构上的适配评估（均为"状态文件 + 注入"模式的第二/三个应用）、状态文件基座抽象建议、"用 tool event 承载 todo"的形态分析存档、L3 Orchestrator 为"事件即权威层"演进的触发点。
 > v2.7 §6.4 补充**Agno 调研（第六方）**：session_state 插值是 D+ 的 Python 版生产先例；Team 协调成本为 delegate 优先背书；性能宣传争议与 API 残留为反面教材。
 > v2.8（2026-11-11）桌面验收实证后补**主动性引导**：T2 四态验收会话暴露"空清单冷启动无锚点，agent 直到用户提醒才建清单"——TodoTool description 加 When to Use 段（任务先建清单 / 状态即写 / 新工作先入清单），core-instructions.txt 加 "Task List Management" 章节（Layer 1 框架契约，`todo_write` 可用性条件化措辞，子代理经 Exclude 不受影响）；§6.2 补第 7 条。
+> v2.9（2026-11-11）**TodoStatus 线上序列化修复**：run JSONL 的 `JsonSerializerDefaults.Web` 选项内注册全局 `JsonStringEnumConverter(CamelCase)`，TodoStatus 实际输出 camelCase（`inProgress`），desktop extractTodos 严格校验下静默丢 in_progress 行。修复 = `TodoStatusJsonConverter`（无 attribute，委托 `TodoStatusWire`）**先于** JsonStringEnumConverter 注册——options 列表内先注册者先认领（类型级 attribute 实测未生效于 run 序列化路径，.NET 9 根因待查，代码注释留开放问题）；`RunProtocolTests` 走真实 RunJsonlWriter 锁死三态 snake_case。desktop 侧曾以宽松归一兜底（`821c1f2`），CLI 修复落地后收回严格契约（desktop `d765add`）——事件流严格校验让协议漂移在开发期暴露，文件直读路径（session-todos.ts）保留宽容解析（文件可被手工编辑/旧内核写入）。
 > DSH 参照材料来自 https://github.com/deepseek-ai/deepseek-harness/tree/master/packages/todo （源码解码副本曾存于工作区 `.tmp-dsh-todo/`）。
 
 ## 1. DSH 的分层模型：Session / Message / Trace
