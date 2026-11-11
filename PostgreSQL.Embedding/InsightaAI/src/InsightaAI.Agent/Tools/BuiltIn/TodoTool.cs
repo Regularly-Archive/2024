@@ -151,29 +151,11 @@ public class TodoTool : ITool
         var summary = items.Count == 0
             ? "Todo list cleared."
             : $"Todo list updated: {pending} pending, {inProgress} in progress, {completed} completed ({items.Count} total).";
-        return ToolResult.From(summary);
+        return ToolResult.FromText(summary);
     }
 
     internal static bool TryParseStatus(string? value, out TodoStatus status)
-    {
-        switch (value?.Trim().ToLowerInvariant())
-        {
-            case "pending":
-                status = TodoStatus.Pending;
-                return true;
-            case "in_progress":
-            case "inprogress":
-            case "in-progress":
-                status = TodoStatus.InProgress;
-                return true;
-            case "completed":
-                status = TodoStatus.Completed;
-                return true;
-            default:
-                status = TodoStatus.Pending;
-                return false;
-        }
-    }
+        => TodoStatusWire.TryFromWire(value, out status);
 
     internal static (int Pending, int InProgress, int Completed) Count(IReadOnlyList<TodoItem> items)
     {

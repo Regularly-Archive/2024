@@ -42,19 +42,44 @@ public sealed class SessionTodoStore : ITodoStore
         try
         {
             await using var stream = File.OpenRead(path);
-            var state = await JsonSerializer.DeserializeAsync<TodoListState>(
+            var fileState = await JsonSerializer.DeserializeAsync<TodoFileState>(
                 stream, SerializerOptions, cancellationToken).ConfigureAwait(false);
 
-            // 损坏的清单视作从未写过：宁可显示占位符，不可显示错误清单（与权限文件同一条安全直觉）
-            return state is null ? null : state with
+            if (fileState?.Todos is not { Count: > 0 } fileItems)
             {
-                Todos = state.Todos
-                    .Where(t => !string.IsNullOrWhiteSpace(t.Content))
-                    .ToList()
+                // 缺失 todos 数组 = 损坏回落"从未写过"；空数组 = 显式清空（保留为空清单语义）
+                return fileState is null
+                    ? null
+                    : new TodoListState { Todos = [], UpdatedAt = fileState.UpdatedAt, ToolCallId = fileState.ToolCallId };
+            }
+
+            var items = new List<TodoItem>(fileItems.Count);
+            foreach (var fileItem in fileItems)
+            {
+                if (string.IsNullOrWhiteSpace(fileItem.Content))
+                {
+                    continue; // 空内容条目丢弃
+                }
+
+                // status 解析失败的条目丢弃：错误状态比缺条目更有害（宁可占位不可错误清单）
+                if (!TodoStatusWire.TryFromWire(fileItem.Status, out var status))
+                {
+                    continue;
+                }
+
+                items.Add(new TodoItem { Content = fileItem.Content.Trim(), Status = status });
+            }
+
+            return new TodoListState
+            {
+                Todos = items,
+                UpdatedAt = fileState.UpdatedAt,
+                ToolCallId = fileState.ToolCallId
             };
         }
         catch (JsonException)
         {
+            // 损坏的清单视作从未写过：宁可显示占位符，不可显示错误清单（与权限文件同一条安全直觉）
             return null;
         }
     }
@@ -72,13 +97,15 @@ public sealed class SessionTodoStore : ITodoStore
         Directory.CreateDirectory(sessionDir);
         var path = GetStorePath(sessionId);
 
+        var fileState = TodoFileState.FromDomain(state);
+
         // 原子替换：先写临时文件再 Move，避免进程中断留下半截 JSON
         var tempPath = path + ".tmp";
         try
         {
             await using (var stream = File.Create(tempPath))
             {
-                await JsonSerializer.SerializeAsync(stream, state, SerializerOptions, cancellationToken)
+                await JsonSerializer.SerializeAsync(stream, fileState, SerializerOptions, cancellationToken)
                     .ConfigureAwait(false);
             }
 
@@ -102,4 +129,44 @@ public sealed class SessionTodoStore : ITodoStore
 
     private string GetStorePath(string sessionId) =>
         Path.Combine(_sessionsRoot, sessionId, "todos.json");
+
+    // —— 文件 DTO：todos.json 的落盘格式契约（desktop 直读），与领域模型解耦 ——
+
+    // —— 文件 DTO：todos.json 的落盘格式契约（desktop 直读），与领域模型解耦 ——
+
+    private sealed class TodoFileState
+    {
+        [JsonPropertyName("version")]
+        public int Version { get; init; } = 1;
+
+        [JsonPropertyName("todos")]
+        public List<TodoFileItem> Todos { get; init; } = [];
+
+        [JsonPropertyName("updatedAt")]
+        public DateTimeOffset UpdatedAt { get; init; }
+
+        [JsonPropertyName("toolCallId")]
+        public string? ToolCallId { get; init; }
+
+        public static TodoFileState FromDomain(TodoListState state) => new()
+        {
+            Version = state.Version,
+            Todos = state.Todos.Select(t => new TodoFileItem
+            {
+                Content = t.Content,
+                Status = t.Status.ToWire()
+            }).ToList(),
+            UpdatedAt = state.UpdatedAt,
+            ToolCallId = state.ToolCallId
+        };
+    }
+
+    private sealed class TodoFileItem
+    {
+        [JsonPropertyName("content")]
+        public string Content { get; init; } = "";
+
+        [JsonPropertyName("status")]
+        public string Status { get; init; } = "pending";
+    }
 }
