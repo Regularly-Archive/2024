@@ -830,11 +830,22 @@ CliConfig (config.json) ←最终配置链路─ AgentFactory 映射 → AgentCo
 
 **T2 桌面接线（约 1 天，依赖 T1）：**
 
-- [ ] desktop `aware-backend.ts` getTodos：读 `todos.json`（回放/实时同源）——删 stub
-- [ ] TodoPanel / LAN 卡片点亮；"从未写过"（占位符）与"显式空"（空面板）区分呈现
-- [ ] CLI 不加面板：ToolEnd 预览显示统计行即可
+- [x] desktop `aware-backend.ts` getTodos：读 `todos.json`（回放/实时同源）——删 stub（2026-11-11，desktop `616d6a6`）
+- [~] TodoPanel / LAN 卡片点亮——TodoPanel + agentTodosChanged 实时映射 + 显式空面板态已落地（desktop `616d6a6`，LAN projector/server 数据路径已通）；"从未写过"占位符态的呈现细节与 LAN 卡片视觉待 desktop 侧复核
+- [x] CLI 不加面板：tool result 回显统计行 + 清单全文（v2.10 回显双通道语义）
 
-**验收：** 集成——写入 → 持久化 → resume → 清单一致（`AgentArtifactRoundTripTests` 同款模式）；实弹 `insighta run` 落盘恢复 + `insighta chat` 实调一次 todo_write（Vision 装配缺口教训：注册链与容器链两条线，单测测不出）；D+ 专项——多轮清单变化后 System Prompt 实际内容核对 + prefix cache 命中率对照（评审文档 §3.4.5）
+**验收（2026-11-12）：**
+
+- [x] 集成 round-trip：`AgentTodoRoundTripTests` 3 项（工具写入→落盘→事件→回显→resume 注入一致；从未写过不注入；**外部直写 todos.json→首轮可见**——desktop 直写路径的回归锁定）。全量 Agent.Tests 478/478
+- [x] 实弹 `insighta run`（IPC 模式）：todo_write 审批→落盘→`agentTodosChanged` 帧→allowAlways 持久化→resume 0 审批，全链路通过；外加无历史会话外部写入判决测试（标记条目仅存在于 todos.json，模型准确报告——注入链路端到端实证）
+- [x] 实弹 `insighta chat` 实调一次 todo_write（2026-11-12 元培人工交互执行，会话 6775489892e1）：审批提示弹出并 allowAlways（permissions.json 持久化 todo_write/whereami）、两次调用的 tool result 均回显清单、todos.json 落盘与状态流转正确（1 in_progress → 全 completed）；消息持久化无重复（12 行 / 3 tool，call id 各一次）。至此 #35 验收全部完成
+- [x] D+ 专项：多轮 System Prompt 核对——临时探针实证 initial build 与 round rebuild 输出字节一致（52832，含 4 条清单节）；prefix cache 对照——两轮 turn `cacheHitTokens=25152/50461`（≈50%，Turn 内多轮重发命中），跨进程 resume `cacheHitTokens=0`（glm-5.3-flash 缓存不跨进程存活，D+ 收益只在 Turn 内兑现）
+
+**实弹发现（2026-11-12）：**
+
+- 默认 run 模式排除 todo 工具是 1a7346f 的有意决策（非交互形态安全默认）；todo 实时事件只在 IPC 模式可用，desktop 需走 IPC + 会话级 allowAlways
+- 模型视图双通道竞争观察：当 tool result 回显（历史）与注入快照不一致时，glm-5.3-flash 倾向锚定历史回显（探针实证 prompt 已含新清单）。非缺陷——todos.json 是权威，desktop 不依赖模型复述；轻模型上的呈现滞后是可接受代价
+- BOM 加固建议：PowerShell 5.1 `Set-Content -Encoding utf8` 写出的 UTF-8 BOM 会让 `SessionTodoStore.LoadAsync` 静默回落"从未写过"（损坏回落语义的副作用）；`SessionToolPermissionStore` 同族。建议读取前跳过 BOM（与 FileEditTool 换行规范化的既有先例同型）
 
 **排期：** S1（先补 Metadata 双出口——`AgentToolEndEvent` 事件字段 + `MessageRecord` 落盘字段，见评审文档 §7.1.3）与 T1 无依赖可交错 → T2 → S2。落地后桌面任务面板 + subagent 基础设施全部对 Insighta 会话生效。
 
@@ -872,12 +883,19 @@ CliConfig (config.json) ←最终配置链路─ AgentFactory 映射 → AgentCo
 
 ---
 
+### 38. sessions delete 文件锁未处理崩溃（2026-11-12 发现）
+
+- 现象：`insighta sessions delete` 撞上瞬时文件占用（常驻 insighta 进程持 `sessions.jsonl` 句柄）时，`JsonlMessageStorage.WriteAllSessions` 的 MoveFile 抛 `UnauthorizedAccessException`，未处理一路冒到 CLI 顶层（裸栈 + exit 1）。`DeleteSessionAsync` 的注释其实预期了该场景（"关闭占用方后重试即可"），但命令层没有兜底；实测重试即成功，非永久性失败。
+- [ ] 修复：`SessionsCommand` 删除路径捕获存储层异常（文件占用语义），输出本地化友好提示"文件被占用，关闭占用方后重试"（CliStrings 双语资源；注意 resx 编辑陷阱——用显式 UTF-8 API，禁 PowerShell Get-Content/Set-Content）。
+
+---
+
 ## 当前优先级
 
-已完成：Dashboard 拆分与 Anthropic 归一化（#17），MCP Telemetry tag 命名分层与去重（#12），delegate_batch 并行委托（#36），pi 外部子代理派发形态（#37，RPC 明确不做）。#34 S1 的 SessionId / SessionReference 契约已落地，desktop 接线（Metadata 组装 + SubagentRunCard）仍在待办。后续可观测性工作保留 Agent Dashboard 的 Turn 指标、低基数行为指标评估和 Jaeger Trace Drilldown；见 `observability/observability-design.md` §8。
+已完成：Dashboard 拆分与 Anthropic 归一化（#17），MCP Telemetry tag 命名分层与去重（#12），delegate_batch 并行委托（#36），pi 外部子代理派发形态（#37，RPC 明确不做），todo 工具与桌面任务面板（#35，验收全过 2026-11-12）。#34 S1 的 SessionId / SessionReference 契约已落地，desktop 接线（Metadata 组装 + SubagentRunCard）仍在待办。后续可观测性工作保留 Agent Dashboard 的 Turn 指标、低基数行为指标评估和 Jaeger Trace Drilldown；见 `observability/observability-design.md` §8。
 
 1. Subagent 可观察闭环（#34 S1）：delegate 结果 Metadata 透出 → desktop SubagentRunCard 点亮；子会话检视走 childSessionId + session replay。
-2. todo 工具（#35 T1 → T2）：核心内置 `todo` 整表替换 + 压缩挂点 → desktop TodoPanel 接线。
+2. todo 工具（#35）：已完成（T1/T2 + 验收全过，2026-11-12）；剩余小项 desktop 占位符态复核与 BOM 读取加固见条目。
 3. Subagent 权限补齐（#34 S2）：per-agent deny patterns + 拒绝原因枚举化 + `insighta subagents` 命令面查漏。
 4. Agent 安全增强（#14）：优先完成 Phase 2 L1 敏感路径保护——按 `SecurityConfig.SensitivePaths` 拦截 `read_file` / `grep` / `write_file` 等结构化工具；L3 结果脱敏已完成。
 2. 运行时用量：区分流式模型未返回 token usage 与真实的 0，并继续推进 #16 的用户、会话与模型用量审计设计。

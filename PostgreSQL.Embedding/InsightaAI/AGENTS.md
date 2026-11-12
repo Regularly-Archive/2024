@@ -396,14 +396,14 @@ Percho fork 桌面工作台（`docs/architecture/percho-fork-design.md`，分支
 - 实测：事件 `messageId` 与 `messages.jsonl` 落盘 `id` 同值（判重根基）；desktop 按 sourceId 幂等判重，种子/回放双渲染根治（desktop `5eaf6e3`）。
 - 测试：全量 807 过（更新 1 个过时断言：`Agent_Should_Emit_Events` 的 `events[0]` 现为 `AgentUserPromptEvent` 且带 MessageId）；glm-5.3-flash 不支持 `--thinking off`（能力未配 off 档，run 直接 failed，属预期行为）。
 
-### Subagent 可观察与 todo 路线定稿（2026-11-09，规划中未实施）
+### Subagent 可观察与 todo 路线定稿（2026-11-09；#35 已按路线 D+ 实施，见「todo 工具落地」节）
 
 基于 `docs/references/percho-subagent-analysis.md` 五方调研（Percho/Pi/pi-subagents/Codex/DSH）定稿两条路线，条目见 `docs/TODO.md` #34 / #35：
 
 - **总原则**：delegate 核心（静态预授权 + 独立子会话 + artifact + 深度 1）已建成，缺可观察性，全是接线（S1，2-3 天）；todo 零起步但协议简单（T1/T2，约 2.5 天）。排期 S1 与 T1 可交错 → T2 → S2。
 - **S1**：`CliInsightaSubagentAdapter` 委派结果填 `ToolResult.Metadata`（agent/model/tokens/childSessionId/artifactsDir）→ desktop event-mapper 按 `extractSubagentRuns` 结构检测点亮 SubagentRunCard；子会话只读检视以 childSessionId 走现成 session replay（替代上游 sessionFile 裸路径）。
 - **S2**：per-agent deny patterns（`SubagentDefinition` 声明字段 → 子 Agent `DenyRules`）+ 权限拒绝原因枚举化（超时/断连/宿主崩溃三态 fail-closed）。
-- **todo 设计定案**：核心内置工具 `todo`，整表替换，`content + status(pending|in_progress|completed)` 三态，不做 id/priority/activeForm/依赖；**不建独立存储**——todo 进会话消息流，回放取最后一次工具结果即清单（resume 零恢复、desktop 回放/实时同源、经 `AgentToolEndEvent` 预览透出，无需新事件）；压缩对抗 = MicroCompact 层 todo 结果保持 Preview 级 + SessionMemoryCompact 强制保留清单原文；desktop `getTodos` 从回放投影取数点亮 TodoPanel，CLI 不加面板。
+- **todo 设计定案（已被推翻，留档）**：此节为 2026-11-09 旧案"工具结果即态"（todo 进消息流）。2026-11-11 设计评审 v2.6 拍板路线 D+（todos.json 状态文件 + Layer 4 注入），以实现为准，见「todo 工具落地与实弹验收」节；推翻理由与五路线对比见 `docs/architecture/todo-tool-design-review.md` §3。
 - **不做清单**：message-board 协作、完整 activation 树、FleetView 编排面板、background 委派变体（`run --profile` 协议在，按需启用）、OS 沙箱（远期）。五方对比反证强制深度 1 正确（DSH 亦需 maxDepth 限深）。
 
 ### delegate_batch 并行委托（2026-11-09，d57b0db 已合入）
@@ -421,12 +421,20 @@ Percho fork 桌面工作台（`docs/architecture/percho-fork-design.md`，分支
 - 混合编组实弹（2 Insighta + 2 pi 一次 delegate_batch 全过）：两套引擎独立统计仓库 .cs 文件数交叉吻合、pi 的 git log 看到主仓库合并提交（工作目录继承宿主）、两个 pi 进程启动差 7ms。
 - **教训：** 消费 pi 事件流必须读到自然结束，管道早闭（如 `Select-Object -First 1` 掐死 stdout）会导致 pi 会话不落盘。
 
+### todo 工具落地与实弹验收（2026-11-12，路线 D+）
+
+- **T1 完成（bf43d1a + review 修复 1a7346f / 050d098）**：`todo_write` 整表替换工具 + `SessionTodoStore`（todos.json 原子写、损坏回落"从未写过"）+ Layer 4E 注入（`TodoContextFormatter`，≤20 全列）+ `AgentTodosChangedEvent`（落盘成功后才发，ToolCallId 锚点）+ Turn 内快照冻结（prefix cache 前提）；v2.10 增补：tool result 回显清单全文（弥补注入快照 Turn 内滞后）+ `BatchDelegateTool` SemaphoreSlim(4) 并发闸门。注册与注入联动：工具未注册不读快照；子代理 Profile 排除工具即关闭注入。
+- **T2 完成（desktop `616d6a6`）**：todos.json 直读恢复 + agentTodosChanged 实时映射 + 显式空面板态；LAN projector/server 数据路径已通。CLI 不加面板（回显统计行即足）。
+- **验收（详见 TODO.md #35 验收节）**：集成 `AgentTodoRoundTripTests` 3 项（含**外部直写 todos.json→首轮可见**回归）；实弹 IPC run 全链路（审批→落盘→事件→allowAlways→resume 零审批）；无历史会话外部写入判决测试（标记条目仅存在于 todos.json，模型准确报告——注入端到端实证）；D+ 专项——探针实证 Turn 内两次 prompt 构建字节一致（52832），两轮 turn `cacheHitTokens=25152/50461`（≈50%），跨进程 resume cache 零命中（glm-5.3-flash 缓存不跨进程，D+ 收益只在 Turn 内兑现）。Agent.Tests 478/478。
+- **实弹三发现**：① 默认 run 模式排除 todo 是 1a7346f 有意决策（非交互安全默认），实时事件仅 IPC 模式可用；② 双通道竞争——回显（历史）与注入快照不一致时 glm-5.3-flash 锚定历史（探针实证 prompt 已含新清单），非缺陷，todos.json 才是权威；③ BOM 加固候选——UTF-8 BOM 会让 SessionTodoStore 静默回落"从未写过"（SessionToolPermissionStore 同族），建议读取前跳过 BOM。
+- **遗留**：desktop"从未写过"占位符态与 LAN 卡片视觉复核。chat 交互式实调已于 2026-11-12 完成（元培人工执行：审批弹出 + 回显 + 落盘 + allowAlways 全过，测试会话已按 CLI 清理）。
+
 ## 当前问题与改进方向
 
 ### 当前待办
 
 1. **Subagent 可观察闭环（#34 S1）** — SessionId / SessionReference 契约已落地（两类 adapter 共享，脚注透出）；剩余：组装 `ToolResult.Metadata`（agent / model / tokens）→ desktop SubagentRunCard 点亮；子会话检视 Insighta 走 childSessionId + session replay，pi 走 SessionReference 文件回查。
-2. **todo 工具（#35）** — 核心内置 `todo` 整表替换 + 压缩挂点（T1）→ desktop TodoPanel 接线（T2）；不建独立存储。
+2. **todo 工具（#35）** — T1/T2 完成、验收全部通过（含 chat 实调 2026-11-12）；剩余小项：desktop 占位符态复核、BOM 读取加固（待拍板）。
 3. **Subagent 权限补齐（#34 S2）** — per-agent deny patterns、拒绝原因枚举化、`insighta subagents` 命令面查漏。
 4. **Memory 自动注入校准** — 用本地候选筛选日志和真实会话调整初始覆盖门槛。
 5. **Hook 事件契约** — 细化取消/中止场景（`DoneReason.Aborted`、`OperationCanceledException`）。
