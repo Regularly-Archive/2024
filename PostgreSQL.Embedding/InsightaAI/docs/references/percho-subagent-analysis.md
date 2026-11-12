@@ -312,6 +312,39 @@ subagent UI 与任务面板的全部基础设施**只服务 PiBackend**；Insigh
 `ToolResultArtifactInfo` 子会话引用）→ `SubagentRunData` 的映射层，以及子会话只读
 检视从"jsonl 路径"换成"子会话 artifact 引用"。
 
+### 13.1 接入缺口实证：两件事，不是一个（2026-11-12 补）
+
+主库 CLI + desktop 双侧代码核查（纯分析，未改动）确认 S1 实际要补**两个独立缺口**：
+
+**缺口一：事件带宽——"看不到返回值"的真正根因。**
+`AgentToolEndEvent` 只带 `ResultPreview` 一个字符串字段，且 `ToolCallExecutor`
+硬截 100 字符（`ToolCallExecutor.cs:172`）。desktop `event-mapper.ts` 的
+`onToolEnd()` 只能拿这 100 字符拼 `toolResult.content`，实时流里工具结果卡窄得
+基本不可读。这不是 details/Metadata 缺失的直接后果——**回放链路是完整的**：
+`session-messages.ts` 从 messages.jsonl 的 `tool` role 记录读 `tool_result` 块，
+`attachResult()` 把完整 output 挂回 tool call，刷新/resume 后正文就能看到全量。
+即：正文可见性问题与结构化通道问题正交，修 Metadata 不解决正文带宽，反之亦然。
+
+**缺口二：结构化通道——details 的同构对应物缺失。**
+pi 侧 `AgentToolResult` 的 `content`（给模型的文本，50K 截断）与 `details`
+（给 UI 的结构化 `SubagentDetails`，不进模型上下文）是同一结果的两层视图；
+`extractSubagentRuns()` 从 `details.results[]` 结构检测出运行组点亮 SubagentRunCard。
+Insighta 的同构分层是「LLM 上下文投影（preview + artifact 脚注）」↔
+`ToolResult.Metadata` + `AgentToolEndEvent`，但当前 `AgentToolEndEvent` 没有结构化
+字段——desktop event-mapper 注释已自我承认："AgentToolEndEvent 只带
+resultPreview 字符串，结构化返回值走不了 details 提取路径（pi 的
+tool_execution_end 形态），故需要本专属事件"。
+
+**S1 实施拆解（据此更新 TODO #34）：**
+
+1. 事件带宽：加宽 `agentToolEnd` 的预览（或透传 artifact 预览策略）——先做，
+   否则子代理卡片的正文部分依旧是 100 字符；
+2. Metadata 组装：`CliInsightaSubagentAdapter` 填 `ToolResult.Metadata`
+   （agent / model / tokens / childSessionId / artifactsDir）；
+3. 事件透出：`AgentToolEndEvent` 增加结构化字段（或专属事件），desktop
+   event-mapper 按 `extractSubagentRuns` 同构检测组装 details → SubagentRunCard；
+4. 子会话检视：Insighta 走 childSessionId + 现成 session replay（见 S1 拍板）。
+
 ## 14. 权限体系：Pi 原语与 Percho 四层（2026-11-09）
 
 ### 14.1 Pi 内核：只有挂点，没有权限系统
