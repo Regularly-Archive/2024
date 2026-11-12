@@ -488,7 +488,8 @@ public sealed class ChatApplication : IChatApplication
             History = await session.GetLlmHistoryAsync()
         };
 
-        _renderer.ShowInfo(CliStrings.Format("ChatCompactingFormat", strategy));
+        // 资源自带样式标签（[yellow]⟳[/] 等），Show 家族会将其转义为字面文本——框架可信串走 ShowMarkup
+        _renderer.ShowMarkup(CliStrings.Format("ChatCompactingFormat", strategy));
 
         try
         {
@@ -502,17 +503,18 @@ public sealed class ChatApplication : IChatApplication
 
                 var tokenDelta = result.PreCompactTokens - result.PostCompactTokens;
                 var msgDelta = result.PreCompactMessages - result.PostCompactMessages;
-                _renderer.ShowSuccess(
+                _renderer.ShowMarkup(
                     CliStrings.Format("ChatCompactedFormat", result.StrategyName, result.PreCompactMessages, result.PostCompactMessages, msgDelta, result.PreCompactTokens, result.PostCompactTokens, tokenDelta));
             }
             else
             {
-                _renderer.ShowInfo(CliStrings.ChatNothingToCompact);
+                _renderer.ShowMarkup(CliStrings.ChatNothingToCompact);
             }
         }
         catch (Exception ex)
         {
-            _renderer.ShowError(CliStrings.Format("ChatCompactFailedFormat", ex.Message));
+            // ex.Message 可能含 ']' 等 markup 元字符，插值前转义；[red] 外壳由资源串自带，走 ShowMarkup 渲染
+            _renderer.ShowMarkup(CliStrings.Format("ChatCompactFailedFormat", Markup.Escape(ex.Message)));
         }
     }
 

@@ -447,6 +447,8 @@ Agent 服务生命周期已明确：当前 Agent 私有 Provider 只支持 Singl
 
 ## 最近验证
 
+- 2026-11-12：markup 加固回归补修——扫描发现 `HandleCompactCommandAsync` 4 处 compaction 资源串调用点仍走 Show 家族（ChatCompacting/Compacted/NothingToCompact/CompactFailed），标签被 Escape 成字面文本（a47504a"扫存量调用点"漏网，compaction 少见故未实测到）。已改走 `ShowMarkup`；`ChatCompactFailedFormat` 的 `ex.Message` 插值按 ChatAskUserPrompt 金标准先 `Markup.Escape` 再插值。扫描工具固化为 `tools/scan-tagged-resx.py`（resx 带标签资源 × 全量调用点比对，8 个带标签资源全过）。Cli.Tests 167/167、Agent.Tests 478/478。
+
 - 2026-11-11：chat `/model` thinking 档位接线与 markup 渲染加固（`a47504a`）。实机测试暴露三个 bug 并全部修复：Spectre 把 `[thinking]` 当样式标签解析（资源文案改字面写法）、`ChatCurrentModelMarker` 资源乱码（英文 resx 曾被 PowerShell 编码链破坏，git 恢复后用 Python 显式 UTF-8 重建）、`/model <model> default` 的 nullable `.Value` 崩溃（`TryParseThinking` 对 default 返回 null 而非枚举 Default）。同批修复 `ChatRenderer` 全家族零转义导致的 markup tokenizer 崩溃（`ShowError(ex.Message)` 遇含 `]` 的消息必炸），并清掉 `SessionsCommand` 10 处双重转义。构建 0 警告 0 错误，CLI 测试 144/144；pi-coder 两轮 review。教训：编辑含中文的 resx 一律用 .NET/Python 显式 UTF-8 API，禁用 PowerShell `Get-Content`/`Set-Content`。
 
 - 2026-11-09：delegate_batch 与 pi 外部子代理双实验收官并合入 `research/desktop-ui`。delegate_batch 两轮测试（3 路 6ms 并行 / 限流部分失败隔离）；pi 派发实弹（json 事件流、会话落盘、SessionReference 回查，文件名 UUID == pi header id）；pi 交叉 review 跨平台无 blocker；混合编组（2 Insighta + 2 pi）4 路全过、.cs 文件计数交叉吻合。Subagents.Tests 69/69、Cli.Tests 144/144、Agent.Tests 446/446。
