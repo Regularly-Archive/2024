@@ -18,11 +18,19 @@ public sealed record DelegationOutcome
     public required bool Succeeded { get; init; }
     public required string Text { get; init; }
 
+    /// <summary>子代理结构化明细（成功路的 ToolResult.Details 透传；#34 S1 桌面卡片数据源）。</summary>
+    public SubagentToolResultDetails? Details { get; init; }
+
+    /// <summary>子代理遥测用量键（ToolResult.Metadata 透传，聚合时求和）。</summary>
+    public IReadOnlyDictionary<string, object?>? Metadata { get; init; }
+
     public static DelegationOutcome Success(string agentId, ToolResult result) => new()
     {
         AgentId = agentId,
         Succeeded = !result.IsError,
-        Text = FirstText(result)
+        Text = FirstText(result),
+        Details = result.Details as SubagentToolResultDetails,
+        Metadata = result.Metadata
     };
 
     public static DelegationOutcome Failure(string agentId, string error) => new()
@@ -81,6 +89,9 @@ public sealed class BatchDelegateTool : ITool, IToolResultProjector
         PreferPersistence = true,
         MinimumLevel = ToolResultRetentionLevel.Placeholder
     };
+
+    /// <summary>桌面子代理卡片正文取自事件预览——声明 4000 字符带宽（#34 S1-1）。</summary>
+    public int? EventPreviewLength => 4000;
 
     public ToolDefinition Definition => new()
     {
@@ -220,6 +231,8 @@ public sealed class BatchDelegateTool : ITool, IToolResultProjector
     /// Aggregates outcomes in input order with per-agent labels. Partial failure keeps IsError
     /// false (the tool call itself succeeded; failed items are labeled and summarized) while a
     /// batch where every delegation failed is reported as an error.
+    /// 同时聚合结构化明细（#34 S1）：每路 Details.Results 拼接为 runs 数组（桌面按条目渲染
+    /// SubagentRunCard，条目自带 artifactsDir），遥测用量三项求和（失败路也计入）。
     /// </summary>
     private static ToolResult Aggregate(IEnumerable<string> agentIds, IReadOnlyList<DelegationOutcome> outcomes)
     {
@@ -239,9 +252,53 @@ public sealed class BatchDelegateTool : ITool, IToolResultProjector
         if (failed > 0 && failed < outcomes.Count)
             text += $"\n\nNote: {failed} of {outcomes.Count} delegations failed.";
 
-        return failed == outcomes.Count
+        var baseResult = failed == outcomes.Count
             ? ToolResult.FromError(text)
             : ToolResult.FromText(text);
+
+        // —— 结构化明细合并（ToolResult.Details，桌面事件通道）——
+        var runs = outcomes
+            .Select(o => o.Details)
+            .Where(d => d is not null)
+            .SelectMany(d => d!.Results)
+            .ToList();
+        var details = runs.Count > 0
+            ? new SubagentToolResultDetails { Results = runs }
+            : null;
+
+        // —— 遥测用量求和（ToolResult.Metadata，OTEL 通道）——
+        int sumInput = 0, sumOutput = 0, sumCache = 0;
+        var hasUsage = false;
+        foreach (var outcome in outcomes)
+        {
+            if (outcome.Metadata is null)
+                continue;
+            if (outcome.Metadata.TryGetValue(SubagentMetadataKeys.InputTokens, out var inValue) && inValue is int inCount)
+            {
+                sumInput += inCount;
+                hasUsage = true;
+            }
+            if (outcome.Metadata.TryGetValue(SubagentMetadataKeys.OutputTokens, out var outValue) && outValue is int outCount)
+                sumOutput += outCount;
+            if (outcome.Metadata.TryGetValue(SubagentMetadataKeys.CacheHitTokens, out var cacheValue) && cacheValue is int cacheCount)
+                sumCache += cacheCount;
+        }
+
+        var metadata = new Dictionary<string, object?>();
+        if (hasUsage)
+        {
+            metadata[SubagentMetadataKeys.InputTokens] = sumInput;
+            metadata[SubagentMetadataKeys.OutputTokens] = sumOutput;
+            metadata[SubagentMetadataKeys.CacheHitTokens] = sumCache;
+        }
+
+        return (details is not null, metadata.Count > 0) switch
+        {
+            (true, true) => baseResult with { Details = details, Metadata = metadata },
+            (true, false) => baseResult with { Details = details },
+            (false, true) => baseResult with { Metadata = metadata },
+            _ => baseResult
+        };
     }
 
     public ToolResultProjection CreatePreview(ToolResult result, ToolResultProjectionContext context) =>

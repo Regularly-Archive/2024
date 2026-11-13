@@ -155,6 +155,8 @@ public sealed class CliInsightaSubagentAdapter : ISubagentAdapter
             InvocationId = request.Context.InvocationId,
             SessionId = session.Id,
             SessionReference = BuildSessionFilePath(session.Id),
+            Model = model.Entry.ModelId,
+            ArtifactsDir = BuildArtifactsDirectory(session.Id),
             Usage = result.Usage,
             Status = result.Status switch
             {
@@ -164,6 +166,17 @@ public sealed class CliInsightaSubagentAdapter : ISubagentAdapter
             Output = output,
             Error = result.Error
         };
+    }
+
+    /// <summary>
+    /// Absolute path of the child session's tool-result artifact directory. Same layout
+    /// convention as <see cref="BuildSessionFilePath"/>: the session directory comes from the
+    /// storage; the child path is an adapter-side convention.
+    /// </summary>
+    private string? BuildArtifactsDirectory(string childSessionId)
+    {
+        var sessionDirectory = _storage.GetSessionDirectory(childSessionId);
+        return sessionDirectory is null ? null : Path.Combine(sessionDirectory, "tool_results");
     }
 
     /// <summary>

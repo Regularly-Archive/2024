@@ -6,7 +6,6 @@ using InsightaAI.Agents.Subagents.Catalog;
 using InsightaAI.Agents.Subagents.Definitions;
 using InsightaAI.LLM.Models;
 using InsightaAI.Agents.Subagents.Invocation;
-using InsightaAI.LLM.Models;
 
 namespace InsightaAI.Agents.Subagents.Tests.Tools;
 
@@ -115,8 +114,10 @@ public sealed class DelegateToolTests
     }
 
     [Fact]
-    public async Task ExecuteAsync_AdapterWithoutUsage_LeavesMetadataNull()
+    public async Task ExecuteAsync_AdapterWithoutUsage_DetailsCarriesAgent_MetadataStaysNull()
     {
+        // #34 S1 契约：卡片数据在 Details（agent 恒在）；Metadata 仅承载用量键——
+        // 无 usage 时保持 null（"未上报" ≠ "零消耗"）。
         var definition = new InsightaSubagentDefinition { Id = "reviewer", Name = "Reviewer" };
         var registry = new ToolRegistry();
         registry.Register(new DelegateTool(new CliSubagentDelegationHandler(
@@ -125,6 +126,8 @@ public sealed class DelegateToolTests
         var result = await ExecuteAsync(registry, """{ "agent_id": "reviewer", "task": "Review this change" }""");
 
         Assert.Null(result.Metadata);
+        var details = Assert.IsType<SubagentToolResultDetails>(result.Details);
+        Assert.Equal("reviewer", Assert.Single(details.Results).Agent);
     }
 
     private static Task<ToolResult> ExecuteAsync(ToolRegistry registry, string arguments)

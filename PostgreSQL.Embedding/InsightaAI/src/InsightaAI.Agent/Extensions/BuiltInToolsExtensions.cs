@@ -4,6 +4,7 @@ using InsightaAI.Agent.Abstractions;
 using InsightaAI.Agent.Harness.Local;
 using InsightaAI.Agent.Vision;
 using Microsoft.Extensions.DependencyInjection;
+using InsightaAI.Agent.Tools;
 
 namespace InsightaAI.Agent.Extensions;
 

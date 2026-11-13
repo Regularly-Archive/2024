@@ -47,6 +47,9 @@ public class DelegateTool : ITool, IToolResultProjector
         MinimumLevel = ToolResultRetentionLevel.Placeholder
     };
 
+    /// <summary>桌面子代理卡片正文取自事件预览——声明 4000 字符带宽（#34 S1-1）。</summary>
+    public int? EventPreviewLength => 4000;
+
     public ToolDefinition Definition => new()
     {
         Name = DelegationToolNames.Delegate,

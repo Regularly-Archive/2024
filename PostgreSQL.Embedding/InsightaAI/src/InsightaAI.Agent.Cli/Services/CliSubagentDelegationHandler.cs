@@ -1,6 +1,7 @@
 using InsightaAI.Agent.Abstractions;
 using InsightaAI.Agent.Tools;
 using InsightaAI.Agents.Subagents.Catalog;
+using InsightaAI.Agents.Subagents.Definitions;
 using InsightaAI.Agents.Subagents.Invocation;
 using InsightaAI.LLM.Models;
 
@@ -49,7 +50,7 @@ public sealed class CliSubagentDelegationHandler : IAgentDelegationHandler
         {
             // Failed delegations burn real tokens too; keep their cost visible to telemetry.
             return ToolResult.FromError(result.Error ?? $"Subagent '{definition.Id}' ended with status '{result.Status}'.")
-                with { Metadata = BuildUsageMetadata(result.Usage) };
+                with { Metadata = BuildUsageMetadata(result.Usage), Details = BuildDetails(request, result, definition) };
         }
 
         var output = result.Output ?? string.Empty;
@@ -60,21 +61,58 @@ public sealed class CliSubagentDelegationHandler : IAgentDelegationHandler
             output += $"\n\n[subagent session: {result.SessionReference}]";
         }
 
-        return ToolResult.FromText(output) with { Metadata = BuildUsageMetadata(result.Usage) };
+        return ToolResult.FromText(output) with
+        {
+            Metadata = BuildUsageMetadata(result.Usage),
+            Details = BuildDetails(request, result, definition)
+        };
+    }
+
+    /// <summary>
+    /// 子代理运行明细（ToolResult.Details，桌面 SubagentRunCard 数据源）。形状契约见
+    /// SubagentToolResultDetails；失败路 exitCode=1 + error 文本进卡片，免点开子会话。
+    /// </summary>
+    private static SubagentToolResultDetails BuildDetails(AgentDelegationRequest request, SubagentInvocationResult result, SubagentDefinition subagentDefinition)
+    {
+        var succeeded = result.Status == SubagentInvocationStatus.Completed;
+        return new SubagentToolResultDetails
+        {
+            Results =
+            [
+                new SubagentRunDetail
+                {
+                    Agent = subagentDefinition.Id,
+                    Task = request.Task,
+                    Model = result.Model,
+                    Usage = result.Usage,
+                    ExitCode = succeeded ? 0 : 1,
+                    Error = succeeded ? null : result.Error,
+                    SessionFile = result.SessionReference,
+                    ChildSessionId = result.SessionId,
+                    ArtifactsDir = result.ArtifactsDir,
+                    SubagentType = subagentDefinition.AdapterKey == InsightaSubagentDefinition.Adapter
+                        ? SubagentType.Internal
+                        : SubagentType.External
+
+                }
+            ],
+            ArtifactsDir = succeeded ? result.ArtifactsDir : null
+        };
     }
 
     /// <summary>
     /// Telemetry-friendly projection of the child run's cost (consumed by
     /// ToolCallHandlerTelemetryWrapper like the mcp.* tags). Null when the run never reported
     /// usage — that absence stays absent instead of reading as a zero.
+    /// delegate_batch 聚合时按 SubagentMetadataKeys 求和，键名经此类常量跨层引用。
     /// </summary>
     private static IReadOnlyDictionary<string, object?>? BuildUsageMetadata(TokenUsage? usage) =>
         usage is { } value
             ? new Dictionary<string, object?>
             {
-                ["subagent.inputTokens"] = value.InputTokens,
-                ["subagent.outputTokens"] = value.OutputTokens,
-                ["subagent.cacheHitTokens"] = value.CacheHitTokens
+                [SubagentMetadataKeys.InputTokens] = value.InputTokens,
+                [SubagentMetadataKeys.OutputTokens] = value.OutputTokens,
+                [SubagentMetadataKeys.CacheHitTokens] = value.CacheHitTokens
             }
             : null;
 

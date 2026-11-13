@@ -154,6 +154,14 @@ public sealed record AgentToolEndEvent : AgentEvent
 
     /// <summary>完整结果的 artifact 引用（结果过大落盘时非空），供终端展示回查入口。</summary>
     public ToolResultArtifactInfo? Artifact { get; init; }
+
+    /// <summary>
+    /// 结构化 UI 载荷（ToolResult.Details 透传，如 delegate 的子代理运行明细）。桌面
+    /// event-mapper 原样放入 tool_execution_end.result.details，reducer 按
+    /// extractSubagentRuns 契约通用检测点亮 SubagentRunCard——mapper 不含工具知识。
+    /// 不进模型上下文（与 ResultPreview 的正文带宽 S1-1 正交）。
+    /// </summary>
+    public object? Details { get; init; }
 }
 
 /// <summary>

@@ -31,4 +31,12 @@ public interface IToolResultProjector
     ToolResultRetentionPolicy RetentionPolicy { get; }
     ToolResultProjection CreatePreview(ToolResult result, ToolResultProjectionContext context);
     ToolResultProjection CreatePlaceholder(ToolResultProjectionContext context);
+
+    /// <summary>
+    /// 事件预览带宽（#34 S1-1）：AgentToolEndEvent.ResultPreview 的截断宽度（字符数），
+    /// null = 默认 100。桌面工具卡正文从事件预览取数，正文型工具（delegate 等）声明更大
+    /// 带宽；执行器按本声明截断，终端侧再自行收紧显示。声明值应 ≥ LLM 投影长度，否则卡片
+    /// 正文仍受投影限制。
+    /// </summary>
+    int? EventPreviewLength => null;
 }

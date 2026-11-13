@@ -165,7 +165,9 @@ public class EventRenderer : IDisposable
         }
         else
         {
-            WriteIndentedMarkup(toolEnd.ResultPreview ?? "", "  ⎿ ", "    ", "green");
+            // 事件预览对 delegate 家族加宽到 4000（桌面卡片正文取数）；终端 ⎿ 块保持
+            // 100 字符紧凑，宽预览只在 wire 事件里（#34 S1-1）
+            WriteIndentedMarkup((toolEnd.ResultPreview ?? "").Truncate(100), "  ⎿ ", "    ", "green");
         }
 
         _console.WriteLine();

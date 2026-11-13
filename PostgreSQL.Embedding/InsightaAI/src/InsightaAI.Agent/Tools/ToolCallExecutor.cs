@@ -27,6 +27,11 @@ public class ToolCallExecutor
     private readonly ToolResultProcessor _resultProcessor;
     private readonly ISecretRedactor _redactor;
     private readonly bool _enableInterception;
+    private readonly ToolRegistry _toolRegistry;
+
+    // 事件预览带宽默认值（#34 S1-1）：正文型工具（delegate 等）经
+    // IToolResultProjector.EventPreviewLength 自声明更大带宽，执行器不认识具体工具。
+    private const int DefaultPreviewLength = 100;
 
     public ToolCallExecutor(string agentId, string sessionId, ToolCallHandler handler,
         IServiceProvider serviceProvider, bool enableInterception = true)
@@ -35,6 +40,7 @@ public class ToolCallExecutor
         _sessionId = sessionId;
         _handler = handler;
         var toolRegistry = serviceProvider.GetRequiredService<ToolRegistry>();
+        _toolRegistry = toolRegistry;
         var fileSystem = serviceProvider.GetService<IFileSystem>() ?? new LocalFileSystem();
         var artifactStore = serviceProvider.GetService<IToolResultArtifactStore>()
             ?? new ToolResultArtifactStore(fileSystem);
@@ -163,14 +169,17 @@ public class ToolCallExecutor
         var processed = await _resultProcessor.ProcessAsync(
             _sessionId, toolCall, response.ToolResult, _enableInterception, cancellationToken);
         var resultText = processed.Result.Content.OfType<TextBlock>().FirstOrDefault()?.Text;
+        var previewLength = (_toolRegistry.GetExecutor(toolCall.Name) as IToolResultProjector)?.EventPreviewLength
+            ?? DefaultPreviewLength;
         await toolEvents.WriteAsync(new AgentToolEndEvent
         {
             AgentId = _agentId,
             ToolCallId = toolCall.Id,
             ToolName = toolCall.Name,
             IsError = processed.Result.IsError,
-            ResultPreview = resultText?.Length > 100 ? resultText[..100] + "..." : resultText,
-            Artifact = processed.State.Artifact
+            ResultPreview = resultText?.Length > previewLength ? resultText[..previewLength] + "..." : resultText,
+            Artifact = processed.State.Artifact,
+            Details = processed.Result.Details
         }, cancellationToken);
 
         toolResults[toolCall.Id] = new ToolExecutionResult(toolCall, processed.Result, processed.State);

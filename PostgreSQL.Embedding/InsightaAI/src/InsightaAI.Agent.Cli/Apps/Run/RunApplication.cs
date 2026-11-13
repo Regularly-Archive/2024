@@ -1,4 +1,3 @@
-using System.Text;
 using InsightaAI.Agent.Abstractions;
 using InsightaAI.Agent.Cli.Hooks;
 using InsightaAI.Agent.Cli.Models;
@@ -14,10 +13,12 @@ using InsightaAI.Agent.Models;
 using InsightaAI.Agent.Skills;
 using InsightaAI.Agent.Storage;
 using InsightaAI.Agent.Tools;
-using InsightaAI.LLM.Models;
 using InsightaAI.Agents.Subagents.Definitions;
+using InsightaAI.Agents.Subagents.Invocation;
 using InsightaAI.LLM.Abstractions;
+using InsightaAI.LLM.Models;
 using Microsoft.Extensions.Logging;
+using System.Text;
 
 namespace InsightaAI.Agent.Cli.Run;
 
@@ -34,7 +35,7 @@ public sealed class RunApplication
     private static readonly string[] TodoToolNames = InsightaAI.Agent.Tools.BuiltIn.TodoToolNames.All.ToArray();
     private static readonly string[] NonInteractiveDefaultDeniedTools =
     [
-        "ask_user", .. DelegationToolNames.All, "bash", "write_file", "edit_file", "web_fetch", "web_search",
+        "ask_user", /*.. DelegationToolNames.All,*/ "bash", "write_file", "edit_file", "web_fetch", "web_search",
         .. SkillToolNames,
         .. McpToolNames,
         .. MemoryToolNames,
@@ -46,6 +47,7 @@ public sealed class RunApplication
 
     private readonly IMessageStorage _storage;
     private readonly IAgentFactory _agentFactory;
+    private readonly InsightaAI.LLM.LlmClientFactory _llmClientFactory;
     private readonly CliConfig _config;
     private readonly AuthConfig _auth;
     private readonly Func<AuthConfig, string?, ILlmClient> _clientFactory;
@@ -66,11 +68,12 @@ public sealed class RunApplication
         ArgumentNullException.ThrowIfNull(config);
         _storage = storage;
         _agentFactory = agentFactory;
+        _llmClientFactory = llmClientFactory;
         _config = config;
         _auth = auth ?? AuthConfig.Load();
         _clientFactory = clientFactory ?? ((credentials, modelReference) => modelReference is null
-            ? LlmClientFactory.Create(llmClientFactory, credentials, _config)
-            : LlmClientFactory.Create(llmClientFactory, credentials, _config, modelReference));
+            ? Services.LlmClientFactory.Create(llmClientFactory, credentials, _config)
+            : Services.LlmClientFactory.Create(llmClientFactory, credentials, _config, modelReference));
         _profileResolver = profileResolver ?? ((profileId, cancellationToken) =>
             new LocalSubagentDefinitionStore().FindAsync(profileId, cancellationToken));
     }
@@ -195,6 +198,8 @@ public sealed class RunApplication
                     VisionModelOverride = visionRef,
                     SessionId = session.SessionId
                 };
+
+                RegisterDelegationTool(toolRegistry, options);
             }
 
             // The host (desktop) refreshes its session list as soon as the run completes, so
@@ -517,7 +522,9 @@ public sealed class RunApplication
         // ask_user is intentionally not excluded: it is not part of AddBuiltInTools, and IPC mode
         // registers it explicitly with an IPC-backed handler. Excluded names also reject later
         // Register() calls, so keeping it here would block the IPC registration.
-        return registry.Exclude(DelegationToolNames.All);
+        // 这里取消了对 delegate 以及 delegate_batch 的限制处理
+        return registry;
+        //return registry.Exclude(DelegationToolNames.All);
     }
 
     private static ToolRegistry CreateProfileToolRegistry(
@@ -721,4 +728,24 @@ public sealed class RunApplication
     }
 
     private sealed record ResolvedProfile(ILlmClient Client, AgentCreationOptions Options);
+
+    private void RegisterDelegationTool(ToolRegistry toolRegistry, AgentCreationOptions template)
+    {
+        // 委派基线（交接 §4 方案 A）：子代理是静态预授权——descriptor 显式声明 toolNames
+        // 才授予，不应继承主 Agent 的非交互裁剪名单；主 Agent registry 保持裁剪不动。
+        // 复用容器注入的 LlmClientFactory（共享 resilience HttpClient），与 chat 侧同源。
+        var delegationTemplate = template with
+        {
+            ToolRegistry = CreateHostToolRegistry(),
+            UserId = AgentFactory.GetOrCreateUserId()
+        };
+
+        var adapter = new CliInsightaSubagentAdapter(_agentFactory, _storage, _llmClientFactory, delegationTemplate);
+        var piAdapter = new CliPiSubagentAdapter(storage: _storage);
+        var dispatcher = new SubagentDispatcher([adapter, piAdapter]);
+        var catalog = new LocalSubagentDefinitionStore();
+        var handler = new CliSubagentDelegationHandler(catalog, dispatcher, delegationTemplate.UserId!);
+        toolRegistry.Register(new DelegateTool(handler));
+        toolRegistry.Register(new BatchDelegateTool(handler));
+    }
 }

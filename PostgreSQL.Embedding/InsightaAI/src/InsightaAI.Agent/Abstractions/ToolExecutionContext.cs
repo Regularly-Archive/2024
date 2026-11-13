@@ -61,6 +61,15 @@ public sealed record ToolResult
     public IReadOnlyDictionary<string, object?>? Metadata { get; init; }
 
     /// <summary>
+    /// 结构化 UI 载荷（如 delegate 的子代理运行明细），经 AgentToolEndEvent.Details 透传给
+    /// 桌面事件通道。硬约束：**不进模型上下文**——LLM 三条路径（当轮消息、messages.jsonl、
+    /// 回放投影）均为显式字段构造，Details 按构造排除；也因此不受投影与脱敏管辖，载荷必须是
+    /// 框架事实（id/路径/计数），不得携带用户敏感内容。与 Metadata 分工：Details 给 UI，
+    /// Metadata 给遥测。
+    /// </summary>
+    public object? Details { get; init; }
+
+    /// <summary>
     /// 从纯文本创建成功结果
     /// </summary>
     public static ToolResult FromText(string text) => new()
