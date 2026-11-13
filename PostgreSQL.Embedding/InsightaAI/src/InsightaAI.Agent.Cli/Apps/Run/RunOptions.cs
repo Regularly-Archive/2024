@@ -59,20 +59,6 @@ public sealed record RunRequest
     public string? VisionModel { get; init; }
 }
 
-/// <summary>How a run sources tool-permission decisions.</summary>
-public enum RunPermissionMode
-{
-    /// <summary>No approval channel. Restrictive non-interactive tool registry applies.</summary>
-    None,
-
-    /// <summary>
-    /// Permission requests are emitted as <c>permission.request</c> JSONL lines on stdout and answered
-    /// on stdin with <c>{"type":"permission.response","id":...,"decision":"allow|allowAlways|deny"}</c>.
-    /// Requires <c>Input</c> to come from an argument: stdin is reserved for responses.
-    /// </summary>
-    Ipc
-}
-
 /// <summary>The process-level outcome of a run. JSONL events carry the detailed diagnostics.</summary>
 public sealed record RunExecutionResult
 {

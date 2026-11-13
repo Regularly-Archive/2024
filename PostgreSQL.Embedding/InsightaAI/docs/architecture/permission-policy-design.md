@@ -69,7 +69,7 @@ Desktop 需要"完全访问权限"模式（等同于 Codex YOLO 或 Claude Code 
 - 引入 `PermissionPolicy` 枚举（Default / FullAccess），与现有 `RunPermissionMode`（交互方式）正交。
 - `FullAccess`：不挂任何审批 hook（`ToolPermissionHook` / `IpcPermissionHook`），工具集完整，`SecurityPolicyHook` 保留。
 - `Default`：维持现有行为——按交互方式挂对应的审批 hook。
-- 支持全局配置（config.json）、会话级覆盖、run 单次覆盖三层解析链。
+- ~~支持全局配置（config.json）、会话级覆盖、run 单次覆盖三层解析链~~（已作废，2026-11-13：策略不入 config.json，只经 `--permission-policy` 指定，省略即 Default——见头部变更记录与 §4.5）
 
 **非目标**
 
@@ -175,6 +175,8 @@ public sealed record RunRequest
 
 ### 4.4 全局配置（config.json）
 
+> **⚠️ 已作废（2026-11-13 元培拍板）**：策略是「一次会话或任务」的显式决策，只经 `--permission-policy` 指定，省略即 Default，**不入 config.json**。理由：full_access 的风险自担语义要求每次可见的显式决策，常驻配置会让「开了就忘」的无人值守状态被掩盖。以下设计仅存档，勿实现。
+
 ```json
 {
   "permission_policy": "default"
@@ -192,13 +194,13 @@ public PermissionPolicy PermissionPolicy { get; set; } = PermissionPolicy.Defaul
 
 ### 4.5 解析链
 
-与模型管理的解析链对称：
+**已简化（2026-11-13）**，只两级：
 
 ```
-run --permission-policy 覆盖 > 会话级（v2，暂不实现） > 全局 config.json > Default
+run --permission-policy > Default
 ```
 
-v1 只实现 `run 覆盖 > 全局 > Default`，会话级持久化留到 v2。
+config.json 槽位作废（§4.4）；会话级持久化留 v2。snake_case JSON 契约（default / full_access）保留，供 desktop IPC 帧与未来会话级持久化槽位使用。
 
 ## 5. 落地设计
 
@@ -318,7 +320,7 @@ insighta run --permission-policy full-access "重构这个模块"
 public PermissionPolicy? PermissionPolicy { get; set; }
 ```
 
-解析：参数非 null → 覆盖全局；null → 用 config.json 的 `permission_policy`；都无 → Default。
+解析：`--permission-policy` > Default（两级；config.json 不参与，§4.5 已简化）。
 
 **chat 命令**：同样新增 `--permission-policy`。
 
@@ -430,12 +432,11 @@ FullAccess 模式下不产生 `allowAlways` 决策，`SessionToolPermissionStore
 - `insighta sessions update --permission-policy` 命令
 - Desktop 会话设置 UI 中的策略切换
 
-**RunPermissionMode 收束**：
-- 非 profile run 始终建 IPC 通道（`CreateHostToolRegistry` + `IpcAskChannel` + stdin reader），不再看 `RunPermissionMode`
-- `PermissionPolicy` 控制是否挂 `IpcPermissionHook`
+**RunPermissionMode 收束**（已实施，2026-11-13；决策细节以 [`run-channel-policy-convergence-design.md`](run-channel-policy-convergence-design.md) D1–D8 为准）：
+- run 恒 Stdio 通道：工具集恒全量池；`PermissionPolicy` 控制审批 hook 与 ask_user 形态（Default 真 IPC ask + stdin reader / FullAccess no-op、无 reader）
 - `RunPermissionMode` 枚举和 `RunRequest.Permission` 字段移除
-- `CreateDefaultRunToolRegistry()` 如无其他引用一并清理
-- Profile run 路径不受影响（本来就不看 `RunPermissionMode`）
+- `CreateNonInteractiveRunToolRegistry()` 与裁剪名单整体删除（原计划的 `CreateDefaultRunToolRegistry` 名不准）
+- Profile run 路径同样收束：无策略时归一化 FullAccess（隐含静态预授权），descriptor 声明的 ask_user 以 no-op 承接，显式 Default + profile 报错（D2/D6）
 - Subagent 的"无交互"由 FullAccess 策略表达，不再需要独立通道模式
 
 ## 8. 关联文档

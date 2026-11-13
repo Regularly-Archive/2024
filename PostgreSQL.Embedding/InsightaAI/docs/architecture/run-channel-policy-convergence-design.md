@@ -1,6 +1,6 @@
 ﻿# run 通道 × 策略收束设计（Step 3）
 
-> 状态：**设计已定稿**（2026-11-13，D1–D8 与 §4 全部拍板，未实施）
+> 状态：**已实施**（2026-11-13 定稿并落地；desktop 侧 `--permission-mode` 移除与 `--permission-policy` 接线待同批发布）
 > 上游：`cli-runtime-foundation-design.md` §2（两轴模型）、§6 Step 3；`permission-policy-design.md` §Phase 2
 > 本文只写 Step 3 的收束决策与实施细节，两轴模型不重复展开。
 
@@ -208,4 +208,4 @@ FullAccess 期间不写不读该文件（无钩子）。
 
 ---
 
-*由 Insighta 于 2026-11-13 撰写，待元培评审后实施。*
+*由 Insighta 于 2026-11-13 撰写，同日经元培评审后实施（CLI 侧）；desktop 协同项见 §6。*

@@ -209,7 +209,7 @@ public class ModelManagementTests : IDisposable
         using var harness = CreateRunHarness();
 
         var result = await harness.Application.ExecuteAsync(
-            new RunRequest { Input = "hello", Thinking = ReasoningPreference.Off }, harness.Output);
+            new RunRequest { Input = "hello", Thinking = ReasoningPreference.Off, PermissionPolicy = PermissionPolicy.FullAccess }, harness.Output);
 
         Assert.Equal(ExitCodes.Success, result.ExitCode);
         var session = await ChatSession.LoadAsync(harness.Storage, result.SessionId!);
@@ -229,7 +229,7 @@ public class ModelManagementTests : IDisposable
         using var harness = CreateRunHarness();
 
         var result = await harness.Application.ExecuteAsync(
-            new RunRequest { Input = "hello", Thinking = ReasoningPreference.Default }, harness.Output);
+            new RunRequest { Input = "hello", Thinking = ReasoningPreference.Default, PermissionPolicy = PermissionPolicy.FullAccess }, harness.Output);
 
         Assert.Equal(ExitCodes.Success, result.ExitCode);
         var session = await ChatSession.LoadAsync(harness.Storage, result.SessionId!);
@@ -245,9 +245,9 @@ public class ModelManagementTests : IDisposable
         using var harness = CreateRunHarness();
 
         var first = await harness.Application.ExecuteAsync(
-            new RunRequest { Input = "hello", Thinking = ReasoningPreference.Off }, harness.Output);
+            new RunRequest { Input = "hello", Thinking = ReasoningPreference.Off, PermissionPolicy = PermissionPolicy.FullAccess }, harness.Output);
         await harness.Application.ExecuteAsync(
-            new RunRequest { Input = "hello again", SessionId = first.SessionId, Thinking = ReasoningPreference.Balance },
+            new RunRequest { Input = "hello again", SessionId = first.SessionId, Thinking = ReasoningPreference.Balance, PermissionPolicy = PermissionPolicy.FullAccess },
             harness.Output);
 
         var afterSwitch = await ChatSession.LoadAsync(harness.Storage, first.SessionId!);
@@ -255,7 +255,7 @@ public class ModelManagementTests : IDisposable
         Assert.Equal(ReasoningPreference.Balance, afterSwitch!.ModelOverrides?.Primary.Thinking);
 
         await harness.Application.ExecuteAsync(
-            new RunRequest { Input = "hello again", SessionId = first.SessionId, Thinking = ReasoningPreference.Default },
+            new RunRequest { Input = "hello again", SessionId = first.SessionId, Thinking = ReasoningPreference.Default, PermissionPolicy = PermissionPolicy.FullAccess },
             harness.Output);
 
         var afterClear = await ChatSession.LoadAsync(harness.Storage, first.SessionId!);
@@ -269,9 +269,9 @@ public class ModelManagementTests : IDisposable
         using var harness = CreateRunHarness();
 
         var first = await harness.Application.ExecuteAsync(
-            new RunRequest { Input = "hello", Thinking = ReasoningPreference.Off }, harness.Output);
+            new RunRequest { Input = "hello", Thinking = ReasoningPreference.Off, PermissionPolicy = PermissionPolicy.FullAccess }, harness.Output);
         await harness.Application.ExecuteAsync(
-            new RunRequest { Input = "hello again", SessionId = first.SessionId }, harness.Output);
+            new RunRequest { Input = "hello again", SessionId = first.SessionId, PermissionPolicy = PermissionPolicy.FullAccess }, harness.Output);
 
         var session = await ChatSession.LoadAsync(harness.Storage, first.SessionId!);
         Assert.NotNull(session);
@@ -295,7 +295,7 @@ public class ModelManagementTests : IDisposable
         {
             ModelId = "test-model",
             MaxTokens = 128,
-            ContextWindow = 4096
+            ContextWindow = 32768
         };
         var auth = new AuthConfig();
         auth.Providers["mock"] = new ProviderEntry();

@@ -17,8 +17,8 @@ namespace InsightaAI.Agent.Cli.Services;
 /// CLI Agent 运行时底座：chat / run 共用的装配内核
 /// （docs/architecture/cli-runtime-foundation-design.md §3）。
 /// 消除两个 Application 的抄写——委派装配、Skill/Mcp registry、SummaryService、
-/// host 工具池各只有一份。交互设施（审批 hook、ask_user）按（通道 × 策略）派生，
-/// 于 Step 2 落地；本类只收敛无策略维度的装配。
+/// host 工具池各只有一份。交互设施（审批 hook、ask_user）按权限策略派生，
+/// 本类只收敛无策略维度的装配。
 /// </summary>
 /// <remarks>
 /// 依赖注入边界（设计 §3.0）：本类经 Program.cs 注册为 Scoped（跟随 Scoped
@@ -66,39 +66,6 @@ public sealed class CliAgentRuntime
 
         return registry;
     }
-
-    /// <summary>
-    /// Main-agent projection for the run non-interactive transitional mode (pre-Phase-2):
-    /// host pool minus the denial list. The 放行档 (AgentOwnToolNames) must never be
-    /// trimmed here — gating a bookkeeping tool burns an approval round without
-    /// protecting anything (design §2.1).
-    /// Phase 2 removes this path along with RunPermissionMode.
-    /// </summary>
-    public ToolRegistry CreateNonInteractiveRunToolRegistry()
-    {
-        var registry = CreateHostToolPool();
-        return registry.Exclude(NonInteractiveDeniedTools);
-    }
-
-    // 分组名单须先于 NonInteractiveDeniedTools 声明：C# 静态字段按声明顺序初始化，
-    // 顺序颠倒会让后者的集合表达式引用尚未初始化的 null（cctor 崩溃）。
-    private static readonly string[] SkillToolNames = ["activate_skill", "list_skills"];
-    private static readonly string[] McpToolNames = ["list_mcp_tools", "activate_mcp_tool", "deactivate_mcp_tool"];
-    private static readonly string[] MemoryToolNames =
-        ["save_memory", "update_memory", "delete_memory", "search_memory", "get_user_profile"];
-
-    /// <summary>
-    /// Non-interactive denial list (run transitional mode only). Deliberately excludes
-    /// the 放行档: whereami / todo tools are agent-own bookkeeping with no external side
-    /// effects, and delegation tools are explicitly granted in run mode (design §1.3).
-    /// </summary>
-    public static readonly IReadOnlyList<string> NonInteractiveDeniedTools =
-    [
-        "ask_user", "bash", "write_file", "edit_file", "web_fetch", "web_search",
-        .. SkillToolNames,
-        .. McpToolNames,
-        .. MemoryToolNames
-    ];
 
     /// <summary>
     /// No-op ask_user for unattended policies (FullAccess): the LLM gets an explicit

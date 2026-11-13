@@ -16,18 +16,17 @@ public static class RunCommand
         ArgumentNullException.ThrowIfNull(scopeFactory);
 
         var command = new Command("run", "Run a non-interactive Agent task and emit JSONL events.");
-        var taskArgument = new Argument<string?>("task", "Task text. Omit it when input is piped through stdin.")
+        var taskArgument = new Argument<string?>("task",
+            "Task text. Under the full-access policy it may be piped through stdin; the default policy reserves stdin for approval responses.")
         {
             Arity = ArgumentArity.ZeroOrOne
         };
         var sessionOption = new Option<string?>("--session", "Resume this main session.");
         var profileOption = new Option<string?>("--profile", "Use a global Insighta subagent profile.");
         var taskFileOption = new Option<string?>("--task-file",
-            "Read the task text from a file instead of <task>. Avoids shell escaping and the 32K Windows command-line limit; pairs well with IPC permission mode.");
+            "Read the task text from a file instead of <task>. Avoids shell escaping and the 32K Windows command-line limit.");
         var allowedToolsOption = new Option<string?>("--allowed-tools",
             "Comma-separated tool names to retain from the selected profile.");
-        var permissionModeOption = new Option<string?>("--permission-mode",
-            "Tool approval channel: none (default) or ipc. IPC answers approval requests on stdin, so <task> must be an argument.");
         var permissionPolicyOption = new Option<string?>("--permission-policy",
             "Tool permission policy: default (per-call approval) or full-access (unattended, deny_list still applies).");
         var thinkingOption = new Option<string?>("--thinking",
@@ -46,7 +45,6 @@ public static class RunCommand
         command.AddOption(profileOption);
         command.AddOption(taskFileOption);
         command.AddOption(allowedToolsOption);
-        command.AddOption(permissionModeOption);
         command.AddOption(permissionPolicyOption);
         command.AddOption(thinkingOption);
         command.AddOption(workdirOption);
@@ -65,7 +63,6 @@ public static class RunCommand
                 pr.GetValueForOption(profileOption),
                 pr.GetValueForOption(taskFileOption),
                 ParseAllowedTools(pr.GetValueForOption(allowedToolsOption)),
-                pr.GetValueForOption(permissionModeOption),
                 pr.GetValueForOption(permissionPolicyOption),
                 pr.GetValueForOption(thinkingOption),
                 pr.GetValueForOption(workdirOption),
@@ -84,7 +81,6 @@ public static class RunCommand
         string? profileId,
         string? taskFile,
         IReadOnlyList<string>? allowedTools,
-        string? permissionMode,
         string? permissionPolicyValue,
         string? thinking,
         string? workDir,
@@ -92,11 +88,6 @@ public static class RunCommand
         string? secondaryModel,
         string? visionModel)
     {
-        var permission = ParsePermissionMode(permissionMode);
-        if (permission is null)
-            return await WriteUsageFailureAsync(
-                $"Unknown --permission-mode '{permissionMode}'. Expected none or ipc.");
-
         if (!PermissionPolicyParser.TryParse(permissionPolicyValue, out var permissionPolicy))
             return await WriteUsageFailureAsync(
                 $"Unknown --permission-policy '{permissionPolicyValue}'. Expected default or full-access.");
@@ -122,9 +113,12 @@ public static class RunCommand
 
         if (string.IsNullOrWhiteSpace(task))
         {
-            if (permission == RunPermissionMode.Ipc)
+            // stdin ownership follows the policy (design D5): Default parks the approval
+            // reader on stdin, so the task must arrive via <task> or --task-file;
+            // FullAccess never reads stdin and keeps the pipe-the-task habit.
+            if (permissionPolicy == PermissionPolicy.Default)
                 return await WriteUsageFailureAsync(
-                    "IPC permission mode reserves standard input for approval responses; <task> must be an argument.");
+                    "The default permission policy reserves standard input for approval responses; provide <task> or --task-file.");
             if (!Console.IsInputRedirected)
                 return await WriteUsageFailureAsync("Task text is required. Provide <task> or pipe it through standard input.");
             // 显式 UTF-8：Console.In 在 Windows 中文系统按 CP936 解码管道字节，见 RunApplication。
@@ -143,7 +137,6 @@ public static class RunCommand
             SessionId = sessionId,
             ProfileId = profileId,
             AllowedToolNames = allowedTools,
-            Permission = permission.Value,
             PermissionPolicy = permissionPolicy,
             Thinking = thinkingPreference,
             WorkDir = workDir,
@@ -173,15 +166,6 @@ public static class RunCommand
             _ => null
         };
         return preference is not null;
-    }
-
-    private static RunPermissionMode? ParsePermissionMode(string? permissionMode)
-    {
-        if (string.IsNullOrWhiteSpace(permissionMode) || permissionMode.Equals("none", StringComparison.OrdinalIgnoreCase))
-            return RunPermissionMode.None;
-        return permissionMode.Equals("ipc", StringComparison.OrdinalIgnoreCase)
-            ? RunPermissionMode.Ipc
-            : null;
     }
 
     private static IReadOnlyList<string>? ParseAllowedTools(string? allowedTools)

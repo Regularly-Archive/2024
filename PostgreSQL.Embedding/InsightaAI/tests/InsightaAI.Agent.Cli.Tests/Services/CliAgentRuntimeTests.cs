@@ -11,7 +11,7 @@ namespace InsightaAI.Agent.Cli.Tests;
 
 /// <summary>
 /// 基座装配断言（cli-runtime-foundation-design.md §2.1 / §3.2）：
-/// 放行档豁免、内置工具开关、独立池语义、no-op ask 文案。
+/// 内置工具开关、独立池语义、no-op ask 文案。
 /// </summary>
 public sealed class CliAgentRuntimeTests
 {
@@ -27,24 +27,24 @@ public sealed class CliAgentRuntimeTests
     }
 
     [Fact]
-    public void CreateNonInteractiveRunToolRegistry_KeepsAgentOwnTools()
+    public void CreateHostToolPool_KeepsAgentOwnAndInteractiveTools()
     {
-        // 放行档豁免（设计 §2.1）：todo/whereami 是 agent 自身簿记，裁剪它们只会
-        // 烧审批轮次、不保护任何东西——run 过渡态裁剪名单不得包含该档。
+        // 通道/策略收束后（设计 D3）过渡态裁剪名单已删：run 恒取全量 host 池，
+        // 放行档与交互工具全部保留，工具收窄只由 profile / capability 表达。
         var runtime = CreateRuntime();
-        var registry = runtime.CreateNonInteractiveRunToolRegistry();
-        var names = registry.GetDefinitions().Select(d => d.Name).ToHashSet(StringComparer.Ordinal);
+        var names = runtime.CreateHostToolPool().GetDefinitions().Select(d => d.Name).ToHashSet(StringComparer.Ordinal);
 
         Assert.Contains(AgentOwnToolNames.WhereAmI, names);
-        foreach (var todo in AgentOwnToolNames.All.Where(n => n != AgentOwnToolNames.WhereAmI))
+        foreach (var todo in AgentOwnToolNames.All)
             Assert.Contains(todo, names);
 
-        // 审批档与交互工具仍然裁剪
-        Assert.DoesNotContain("bash", names);
-        Assert.DoesNotContain("write_file", names);
-        Assert.DoesNotContain("edit_file", names);
-        Assert.DoesNotContain("web_fetch", names);
-        Assert.DoesNotContain("web_search", names);
+        Assert.Contains("bash", names);
+        Assert.Contains("write_file", names);
+        Assert.Contains("edit_file", names);
+        Assert.Contains("web_fetch", names);
+        Assert.Contains("web_search", names);
+
+        // ask_user 不在 AddBuiltInTools 中，由策略分支按需注册（D6 两档两形态）
         Assert.DoesNotContain("ask_user", names);
 
         // 委派族是宿主注册工具（不在 AddBuiltInTools），池中天然不存在

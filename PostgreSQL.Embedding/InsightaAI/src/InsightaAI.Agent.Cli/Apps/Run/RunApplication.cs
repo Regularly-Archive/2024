@@ -29,8 +29,8 @@ namespace InsightaAI.Agent.Cli.Run;
 public sealed class RunApplication
 {
     private static readonly string[] TodoToolNames = InsightaAI.Agent.Tools.BuiltIn.TodoToolNames.All.ToArray();
-    // skills/mcp/memory 分组名单已迁移：AgentCapabilityOptions.ToExcludedToolNames（能力开关转译）
-    // 裁剪名单已迁移 CliAgentRuntime.NonInteractiveDeniedTools（含放行档豁免，设计 §2.1）
+    // skills/mcp/memory 分组名单已迁移：AgentCapabilityOptions.ToExcludedToolNames（能力开关转译）。
+    // run 工具集恒为全量 host 池（通道/策略收束设计 D3）：收窄由 profile / capability 表达，无裁剪名单。
 
     // 项目注册表（~/.insighta/projects.json）：新建会话时按归一化 workdir upsert 并记录 ProjectId
     private static readonly InsightaAI.Agent.Cli.Services.JsonProjectStore ProjectStore = new();
@@ -99,8 +99,21 @@ public sealed class RunApplication
             ChatSession session;
             // Permission policy (permission-policy-design.md): session/task-scoped, explicit
             // --permission-policy only — deliberately NOT a config.json key (the risk-yourself
-            // semantics of full_access demand a visible per-run decision). Omitted → Default.
-            var resolvedPolicy = request.PermissionPolicy ?? PermissionPolicy.Default;
+            // semantics of full_access demand a visible per-run decision). Omitted → Default;
+            // a profile omits to FullAccess (statically pre-authorized, design §2 matrix).
+            var hasProfile = !string.IsNullOrWhiteSpace(request.ProfileId);
+            var resolvedPolicy = request.PermissionPolicy ?? (hasProfile
+                ? PermissionPolicy.FullAccess
+                : PermissionPolicy.Default);
+
+            // D4: without an approval host on stdin a Default run would park every tool call
+            // for up to IpcPermissionTimeout before failing closed — fail fast at startup
+            // instead. An explicit stdin reader (tests) or redirected console input (a real
+            // host spawn) counts as a host; the channel itself is always Stdio for run.
+            if (LacksApprovalHost(resolvedPolicy, stdin is not null || Console.IsInputRedirected))
+                throw new InvalidOperationException(
+                    "No approval host is attached on standard input, so the default permission policy cannot ask for approvals. " +
+                    "Use --permission-policy full-access or --profile for unattended runs.");
             if (!string.IsNullOrWhiteSpace(request.ProfileId))
             {
                 var resolved = await ResolveProfileAsync(request, _auth, cancellationToken).ConfigureAwait(false);
@@ -118,22 +131,19 @@ public sealed class RunApplication
             }
             else
             {
-                var toolRegistry = request.Permission == RunPermissionMode.Ipc
-                    ? _runtime.CreateHostToolPool()
-                    : _runtime.CreateNonInteractiveRunToolRegistry();
-                if (request.Permission == RunPermissionMode.Ipc)
+                // run 恒为 Stdio 通道（设计 D1）：工具集恒取全量 host 池，
+                // ask_user 形态按策略二选一（D6：Default 真 IPC ask / FullAccess no-op）。
+                var toolRegistry = _runtime.CreateHostToolPool();
+                if (resolvedPolicy == PermissionPolicy.Default)
                 {
-                    if (resolvedPolicy == PermissionPolicy.Default)
-                    {
-                        ipcAsk = new IpcAskChannel(writer, IpcPermissionTimeout);
-                        toolRegistry.Register(new AskUserTool(ipcAsk.AskAsync));
-                    }
-                    else
-                    {
-                        // FullAccess: no blocking wait-points — no-op ask keeps the tool
-                        // callable so the model gets an explicit signal instead of an error.
-                        toolRegistry.Register(_runtime.CreateNoOpAskUser());
-                    }
+                    ipcAsk = new IpcAskChannel(writer, IpcPermissionTimeout);
+                    toolRegistry.Register(new AskUserTool(ipcAsk.AskAsync));
+                }
+                else
+                {
+                    // FullAccess: no blocking wait-points — no-op ask keeps the tool
+                    // callable so the model gets an explicit signal instead of an error.
+                    toolRegistry.Register(_runtime.CreateNoOpAskUser());
                 }
 
                 // 会话级模型变更（设计 §6.2 v2，验收 P1/P2；thinking 对称落盘见交接 A-1/M2）：
@@ -219,13 +229,15 @@ public sealed class RunApplication
 
             // FullAccess removes every approval layer except deny_list. An empty deny_list
             // therefore means zero safety lines — warn on stderr (JSONL stdout stays clean).
-            if (resolvedPolicy == PermissionPolicy.FullAccess && options.Config.Security.DenyList.Count == 0)
+            // Profiles are exempt: their safety comes from the descriptor tool whitelist,
+            // not deny_list (design §2 "profiles are pre-authorized").
+            if (!hasProfile && resolvedPolicy == PermissionPolicy.FullAccess && options.Config.Security.DenyList.Count == 0)
             {
                 Console.Error.WriteLine(
                     "Warning: permission policy is full-access and security.deny_list is empty — no safety rules are active for this run.");
             }
 
-            if (request.Permission == RunPermissionMode.Ipc && resolvedPolicy == PermissionPolicy.Default)
+            if (resolvedPolicy == PermissionPolicy.Default)
             {
                 // FullAccess skips the approval hook entirely (permission-policy-design.md §5.6):
                 // tools execute directly, only SecurityPolicyHook (deny_list) remains.
@@ -319,6 +331,15 @@ public sealed class RunApplication
     /// <summary>Max time a tool call may stay suspended waiting for a host decision.</summary>
     private static readonly TimeSpan IpcPermissionTimeout = TimeSpan.FromMinutes(10);
 
+    /// <summary>
+    /// D4（设计 §3）：Default 策略的 run 在 stdin 上没有审批宿主时返回 true——
+    /// 此时每次挂起的工具调用要等满超时才 fail-closed，应启动即快速失败。
+    /// <paramref name="stdinHostAttached"/> 覆盖显式传入的 stdin reader（测试）
+    /// 与被重定向的控制台输入（真实宿主 spawn 的管道）。
+    /// </summary>
+    public static bool LacksApprovalHost(PermissionPolicy policy, bool stdinHostAttached) =>
+        policy == PermissionPolicy.Default && !stdinHostAttached;
+
     /// <summary>Max time title generation may delay the main turn.</summary>
     private static readonly TimeSpan TitleGenerationBudget = TimeSpan.FromSeconds(10);
 
@@ -392,6 +413,11 @@ public sealed class RunApplication
             insightaDefinition,
             request.AllowedToolNames);
 
+        // D6（设计 §2 矩阵）：profile run 恒为 FullAccess——descriptor 白名单若列了 ask_user，
+        // 以 no-op ask 呈现（明确的“自行决定”信号），绝不挂阻塞式 IPC 等待。
+        if (insightaDefinition.ToolNames.Contains("ask_user", StringComparer.Ordinal))
+            toolRegistry.Register(_runtime.CreateNoOpAskUser());
+
         var capabilities = AgentCapabilityOptions.FromSubagentRequest(insightaDefinition.Capabilities, hostTools);
         var options = new AgentCreationOptions
         {
@@ -404,6 +430,8 @@ public sealed class RunApplication
             SummaryService = _runtime.CreateSummaryService(auth, modelReference),
             McpRegistry = _runtime.CreateMcpRegistry(),
             EnableInteractiveToolPermission = false,
+            // profile 隐含 FullAccess（静态预授权，设计 §2 矩阵）；显式 Default 已在 ValidateRequest 拒绝。
+            PermissionPolicy = PermissionPolicy.FullAccess,
             CapabilityOptions = capabilities,
             AgentConfigOverride = CreateProfile(insightaDefinition, model, capabilities)
         };
@@ -546,6 +574,10 @@ public sealed class RunApplication
         var registry = new ToolRegistry();
         foreach (var toolName in permitted.Distinct(StringComparer.Ordinal))
         {
+            // ask_user 不在宿主池（AddBuiltInTools 不含交互工具）：descriptor 声明的 ask_user
+            // 由 ResolveProfileAsync 以 no-op ask 承接（D6，profile 恒 FullAccess），此处跳过宿主查找。
+            if (string.Equals(toolName, "ask_user", StringComparison.Ordinal))
+                continue;
             var tool = hostTools.GetExecutor(toolName)
                 ?? throw new InvalidOperationException(
                     $"Subagent profile '{definition.Id}' requests unavailable tool '{toolName}'.");
@@ -632,9 +664,10 @@ public sealed class RunApplication
                     $"{name} cannot be combined with --profile: profiles pin their own models.");
         }
 
-        if (request.Permission == RunPermissionMode.Ipc && !string.IsNullOrWhiteSpace(request.ProfileId))
+        if (request.PermissionPolicy == PermissionPolicy.Default && !string.IsNullOrWhiteSpace(request.ProfileId))
             throw new InvalidOperationException(
-                "IPC permission mode cannot be combined with --profile: profiles are pre-authorized.");
+                "The default permission policy cannot be combined with --profile: " +
+                "profiles are statically pre-authorized (full-access implied). Omit --permission-policy or pass full-access.");
 
         if (!string.IsNullOrWhiteSpace(request.WorkDir))
         {

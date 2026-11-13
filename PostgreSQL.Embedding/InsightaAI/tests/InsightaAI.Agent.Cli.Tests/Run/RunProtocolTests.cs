@@ -151,7 +151,7 @@ public sealed class RunProtocolTests
         {
             ModelId = "test-model",
             MaxTokens = 128,
-            ContextWindow = 4096
+            ContextWindow = 32768
         };
         var auth = new AuthConfig();
         auth.Providers["mock"] = new ProviderEntry();
@@ -165,7 +165,7 @@ public sealed class RunProtocolTests
             (_, _) => llm);
         using var output = new StringWriter();
 
-        var result = await application.ExecuteAsync(new RunRequest { Input = "say hello" }, output);
+        var result = await application.ExecuteAsync(new RunRequest { Input = "say hello", PermissionPolicy = PermissionPolicy.FullAccess }, output);
 
         Assert.Equal(ExitCodes.Success, result.ExitCode);
         Assert.NotNull(result.SessionId);
@@ -215,7 +215,7 @@ public sealed class RunProtocolTests
         {
             ModelId = "test-model",
             MaxTokens = 128,
-            ContextWindow = 4096
+            ContextWindow = 32768
         };
         var auth = new AuthConfig();
         auth.Providers["mock"] = new ProviderEntry();
@@ -320,7 +320,7 @@ public sealed class RunProtocolTests
         using var output = new StringWriter();
 
         var result = await application.ExecuteAsync(
-            new RunRequest { Input = "say hello", Thinking = thinking }, output);
+            new RunRequest { Input = "say hello", Thinking = thinking, PermissionPolicy = PermissionPolicy.FullAccess }, output);
 
         Assert.Equal(ExitCodes.Success, result.ExitCode);
         // [0] may be the title request; the main turn is the first non-title request.
@@ -347,7 +347,7 @@ public sealed class RunProtocolTests
             (_, _) => llm);
         using var output = new StringWriter();
 
-        var result = await application.ExecuteAsync(new RunRequest { Input = "say hello" }, output);
+        var result = await application.ExecuteAsync(new RunRequest { Input = "say hello", PermissionPolicy = PermissionPolicy.FullAccess }, output);
 
         Assert.Equal(ExitCodes.Success, result.ExitCode);
         Assert.Equal(ReasoningPreference.Default, MainTurnRequest(llm.Requests).ReasoningPreference);
@@ -371,7 +371,7 @@ public sealed class RunProtocolTests
             (_, _) => llm);
         using var output = new StringWriter();
 
-        var result = await application.ExecuteAsync(new RunRequest { Input = "say hello" }, output);
+        var result = await application.ExecuteAsync(new RunRequest { Input = "say hello", PermissionPolicy = PermissionPolicy.FullAccess }, output);
 
         Assert.Equal(ExitCodes.Success, result.ExitCode);
         Assert.Equal(1, CountTitleRequests(llm.Requests));
@@ -395,12 +395,12 @@ public sealed class RunProtocolTests
             (_, _) => llm);
         using var output = new StringWriter();
 
-        var first = await application.ExecuteAsync(new RunRequest { Input = "say hello" }, output);
+        var first = await application.ExecuteAsync(new RunRequest { Input = "say hello", PermissionPolicy = PermissionPolicy.FullAccess }, output);
         await storage.UpdateSessionTitleAsync(first.SessionId!, "Existing title");
         var titleRequestsAfterFirstRun = CountTitleRequests(llm.Requests);
 
         await application.ExecuteAsync(
-            new RunRequest { Input = "again", SessionId = first.SessionId }, output);
+            new RunRequest { Input = "again", SessionId = first.SessionId, PermissionPolicy = PermissionPolicy.FullAccess }, output);
 
         var session = await storage.GetMainSessionAsync(first.SessionId!);
         Assert.Equal("Existing title", session!.Title);
@@ -417,7 +417,7 @@ public sealed class RunProtocolTests
 
         // 第二个 provider 的模型作为会话 overrides 的 primary：客户端必须按它创建，而非全局主模型
         var config = CreateConfig();
-        config.Models["other/other-model"] = new ModelEntry { ModelId = "other-model", MaxTokens = 128, ContextWindow = 4096 };
+        config.Models["other/other-model"] = new ModelEntry { ModelId = "other-model", MaxTokens = 128, ContextWindow = 32768 };
         var auth = CreateAuth();
         auth.Providers["other"] = new ProviderEntry();
 
@@ -440,13 +440,92 @@ public sealed class RunProtocolTests
             });
 
         var result = await application.ExecuteAsync(
-            new RunRequest { Input = "say hello", SessionId = record.Id }, output);
+            new RunRequest { Input = "say hello", SessionId = record.Id, PermissionPolicy = PermissionPolicy.FullAccess }, output);
 
         Assert.Equal(ExitCodes.Success, result.ExitCode);
         // 主 LLM、SummaryService、标题生成各自建客户端，但必须全部同源于解析出的 primary
         Assert.NotEmpty(requestedRefs);
         Assert.All(requestedRefs, modelRef => Assert.Equal("other/other-model", modelRef));
         await storage.DeleteSessionAsync(record.Id);
+    }
+
+    [Fact]
+    public async Task RunApplication_Should_Reject_Default_Policy_With_Profile()
+    {
+        // D2：profile 隐含 FullAccess（静态预授权），只有显式 Default + profile 才冲突。
+        var storage = new JsonlMessageStorage(
+            Path.Combine(Path.GetTempPath(), "insighta-run-profile-policy-tests", Guid.NewGuid().ToString("N")));
+        using var loggerFactory = LoggerFactory.Create(_ => { });
+        using var llm = new MockLlmClient(shortCircuitTitleRequests: true);
+        var profile = new InsightaSubagentDefinition { Id = "runner", Name = "Runner", ToolNames = ["read_file"] };
+        var application = new RunApplication(
+            storage, new AgentFactory(storage, loggerFactory, new InsightaAI.LLM.LlmClientFactory()), new InsightaAI.LLM.LlmClientFactory(), CreateConfig(), CreateAuth(), (_, _) => llm,
+            (profileId, _) => ValueTask.FromResult<SubagentDefinition?>(profileId == "runner" ? profile : null));
+        using var output = new StringWriter();
+
+        var result = await application.ExecuteAsync(new RunRequest
+        {
+            Input = "run",
+            ProfileId = "runner",
+            PermissionPolicy = PermissionPolicy.Default
+        }, output);
+
+        Assert.Equal(ExitCodes.Failed, result.ExitCode);
+        var failed = JsonDocument.Parse(output.ToString()).RootElement;
+        Assert.Equal("run.failed", failed.GetProperty("type").GetString());
+        Assert.Contains("cannot be combined with --profile", failed.GetProperty("error").GetString());
+        Assert.Empty(await storage.GetSessionsAsync());
+    }
+
+    [Fact]
+    public async Task RunApplication_Should_Register_NoOp_Ask_User_For_Profile_Descriptor()
+    {
+        // D6（设计 §2 矩阵）：profile 恒 FullAccess；descriptor 白名单若列 ask_user，
+        // 以 no-op ask 呈现（否则 CreateProfileToolRegistry 会因池中无 ask_user 直接报错），
+        // 且 FullAccess 无阻塞等待点，run 无宿主也能跑完。
+        var root = Path.Combine(Path.GetTempPath(), "insighta-run-profile-ask-tests", Guid.NewGuid().ToString("N"));
+        var storage = new JsonlMessageStorage(root);
+        using var loggerFactory = LoggerFactory.Create(_ => { });
+        using var llm = new RecordingLlmClient();
+        var agentFactory = new AgentFactory(storage, loggerFactory, new InsightaAI.LLM.LlmClientFactory());
+        var profile = new InsightaSubagentDefinition
+        {
+            Id = "asker",
+            Name = "Asker",
+            ToolNames = ["ask_user"]
+        };
+
+        var application = new RunApplication(
+            storage,
+            agentFactory,
+            new InsightaAI.LLM.LlmClientFactory(),
+            CreateConfig(),
+            CreateAuth(),
+            (_, _) => llm,
+            (profileId, _) => ValueTask.FromResult<SubagentDefinition?>(
+                string.Equals(profileId, "asker") ? profile : null));
+        using var output = new StringWriter();
+
+        var result = await application.ExecuteAsync(new RunRequest
+        {
+            Input = "run profile",
+            ProfileId = "asker"
+        }, output);
+
+        Assert.Equal(ExitCodes.Success, result.ExitCode);
+        var agentRequest = Assert.Single(llm.StreamingRequests);
+        Assert.Contains("ask_user", agentRequest.Tools.Select(tool => tool.Name));
+        await storage.DeleteSessionAsync(result.SessionId!);
+    }
+
+    [Fact]
+    public void LacksApprovalHost_Should_Fail_Fast_Only_For_Default_Without_Stdin_Host()
+    {
+        // D4：只有 Default 且 stdin 上没有审批宿主时才快速失败；
+        // 显式 stdin reader（测试）与重定向输入（真实宿主）都算宿主，FullAccess 从不依赖 stdin。
+        Assert.True(RunApplication.LacksApprovalHost(PermissionPolicy.Default, stdinHostAttached: false));
+        Assert.False(RunApplication.LacksApprovalHost(PermissionPolicy.Default, stdinHostAttached: true));
+        Assert.False(RunApplication.LacksApprovalHost(PermissionPolicy.FullAccess, stdinHostAttached: false));
     }
 
     private static int CountTitleRequests(IReadOnlyList<LlmRequest> requests) =>
@@ -481,7 +560,7 @@ public sealed class RunProtocolTests
             (_, _) => llm);
         using var output = new StringWriter();
 
-        var result = await application.ExecuteAsync(new RunRequest { Input = "say hello" }, output);
+        var result = await application.ExecuteAsync(new RunRequest { Input = "say hello", PermissionPolicy = PermissionPolicy.FullAccess }, output);
 
         Assert.Equal(ExitCodes.Success, result.ExitCode);
         var lines = output.ToString().Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries);
@@ -496,7 +575,7 @@ public sealed class RunProtocolTests
         await storage.UpdateSessionTitleAsync(result.SessionId!, "Renamed session");
         using var resumedOutput = new StringWriter();
         await application.ExecuteAsync(
-            new RunRequest { Input = "again", SessionId = result.SessionId }, resumedOutput);
+            new RunRequest { Input = "again", SessionId = result.SessionId, PermissionPolicy = PermissionPolicy.FullAccess }, resumedOutput);
 
         var resumedStarted = JsonDocument.Parse(resumedOutput.ToString()
             .Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries)[0]).RootElement;
@@ -506,7 +585,7 @@ public sealed class RunProtocolTests
     private static CliConfig CreateConfig()
     {
         var config = new CliConfig { PrimaryModel = "mock/test-model", ParallelToolExecution = false };
-        config.Models["mock/test-model"] = new ModelEntry { ModelId = "test-model", MaxTokens = 128, ContextWindow = 4096 };
+        config.Models["mock/test-model"] = new ModelEntry { ModelId = "test-model", MaxTokens = 128, ContextWindow = 32768 };
         return config;
     }
 
