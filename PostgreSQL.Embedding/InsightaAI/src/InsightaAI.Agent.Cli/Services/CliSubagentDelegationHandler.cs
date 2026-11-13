@@ -13,15 +13,22 @@ public sealed class CliSubagentDelegationHandler : IAgentDelegationHandler
     private readonly ISubagentCatalog _catalog;
     private readonly SubagentDispatcher _dispatcher;
     private readonly string _userId;
+    private readonly ISubagentHostTemplate _hostTemplate;
 
-    public CliSubagentDelegationHandler(ISubagentCatalog catalog, SubagentDispatcher dispatcher, string userId)
+    public CliSubagentDelegationHandler(
+        ISubagentCatalog catalog,
+        SubagentDispatcher dispatcher,
+        string userId,
+        ISubagentHostTemplate hostTemplate)
     {
         ArgumentNullException.ThrowIfNull(catalog);
         ArgumentNullException.ThrowIfNull(dispatcher);
         ArgumentException.ThrowIfNullOrWhiteSpace(userId);
+        ArgumentNullException.ThrowIfNull(hostTemplate);
         _catalog = catalog;
         _dispatcher = dispatcher;
         _userId = userId;
+        _hostTemplate = hostTemplate;
     }
 
     public async Task<ToolResult> DelegateAsync(AgentDelegationRequest request, CancellationToken cancellationToken = default)
@@ -41,7 +48,9 @@ public sealed class CliSubagentDelegationHandler : IAgentDelegationHandler
                 InvocationId = invocationId,
                 UserId = _userId,
                 ParentSessionId = request.ParentContext.SessionId,
-                ParentInvocationId = request.ParentContext.ToolCallId
+                ParentInvocationId = request.ParentContext.ToolCallId,
+                // per-assembly 模板经请求传递（adapter 单例化，基座设计 §3.0）：adapter 不再持实例态
+                HostTemplate = _hostTemplate
             },
             Progress = new ParentToolProgressReporter(request.ParentContext.Progress)
         }, cancellationToken);

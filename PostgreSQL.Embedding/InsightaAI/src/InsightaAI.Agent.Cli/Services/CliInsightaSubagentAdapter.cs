@@ -21,23 +21,26 @@ public sealed class CliInsightaSubagentAdapter : ISubagentAdapter
 
     private readonly IAgentFactory _agentFactory;
     private readonly IMessageStorage _storage;
-    private readonly AgentCreationOptions _template;
     private readonly InsightaAI.LLM.LlmClientFactory _llmClientFactory;
 
+    /// <summary>
+    /// Runtime-lifetime singleton: holds only app-level services. The per-assembly parent
+    /// template rides <see cref="SubagentInvocationContext.HostTemplate"/> per invocation
+    /// (foundation design §3.0 adapter singletonization) — stateless, so safe under the
+    /// parallel delegations of delegate_batch. A true application singleton is blocked only
+    /// by IAgentFactory's Scoped lifetime; it upgrades losslessly once that changes.
+    /// </summary>
     public CliInsightaSubagentAdapter(
         IAgentFactory agentFactory,
         IMessageStorage storage,
-        InsightaAI.LLM.LlmClientFactory llmClientFactory,
-        AgentCreationOptions template)
+        InsightaAI.LLM.LlmClientFactory llmClientFactory)
     {
         ArgumentNullException.ThrowIfNull(agentFactory);
         ArgumentNullException.ThrowIfNull(storage);
         ArgumentNullException.ThrowIfNull(llmClientFactory);
-        ArgumentNullException.ThrowIfNull(template);
         _agentFactory = agentFactory;
         _storage = storage;
         _llmClientFactory = llmClientFactory;
-        _template = template;
     }
 
     public bool CanInvoke(SubagentDefinition definition) => definition is InsightaSubagentDefinition;
@@ -53,16 +56,19 @@ public sealed class CliInsightaSubagentAdapter : ISubagentAdapter
             throw new InvalidOperationException("CLI subagent invocations require a host-validated user ID.");
         if (string.IsNullOrWhiteSpace(request.Context.InvocationId))
             throw new InvalidOperationException("CLI subagent invocations require a host-generated invocation ID.");
+        var hostTemplate = request.Context.HostTemplate as CliHostTemplate
+            ?? throw new InvalidOperationException("CLI subagent invocations require a host template.");
+        var template = hostTemplate.Template;
 
         cancellationToken.ThrowIfCancellationRequested();
-        var model = ResolveModel(definition);
-        var profile = CreateProfile(definition, model);
-        var tools = CreateRestrictedToolRegistry(definition, request.AllowedToolNames);
+        var model = ResolveModel(definition, template);
+        var profile = CreateProfile(definition, model, template);
+        var tools = CreateRestrictedToolRegistry(definition, template, request.AllowedToolNames);
         var session = await GetOrCreateSessionAsync(request, model, cancellationToken);
         var history = (await _storage.GetMessagesAsync(session.Id))
             .Select(record => record.ToLlmMessage())
             .ToList();
-        var options = _template with
+        var options = template with
         {
             LlmClient = model.Client,
             Model = model.Entry,
@@ -74,7 +80,7 @@ public sealed class CliInsightaSubagentAdapter : ISubagentAdapter
             // Definition 的请求语义（Enable*=true 意为"我要用"）映射为授予语义，
             // 并按 host 池实际暴露过滤——请求了池中没有的组保持关闭而非事后报错
             CapabilityOptions = AgentCapabilityOptions.FromSubagentRequest(
-                definition.Capabilities, _template.ToolRegistry)
+                definition.Capabilities, template.ToolRegistry)
         };
 
         using var agent = await _agentFactory.CreateAsync(options, cancellationToken);
@@ -249,20 +255,20 @@ public sealed class CliInsightaSubagentAdapter : ISubagentAdapter
             invocationId: request.Context.InvocationId);
     }
 
-    private ResolvedSubagentModel ResolveModel(InsightaSubagentDefinition definition)
+    private ResolvedSubagentModel ResolveModel(InsightaSubagentDefinition definition, AgentCreationOptions template)
     {
         // A missing descriptor value deliberately means the configured primary model, not the
         // potentially session-switched model held by the parent AgentCreationOptions template.
-        var modelReference = definition.Model ?? _template.Config.PrimaryModel;
+        var modelReference = definition.Model ?? template.Config.PrimaryModel;
         CliConfig.ParseModelReference(modelReference);
-        var model = _template.Config.GetModel(modelReference);
-        var client = LlmClientFactory.Create(_llmClientFactory, _template.Auth, _template.Config, modelReference);
+        var model = template.Config.GetModel(modelReference);
+        var client = LlmClientFactory.Create(_llmClientFactory, template.Auth, template.Config, modelReference);
         return new ResolvedSubagentModel(modelReference, model, client);
     }
 
-    private AgentConfig CreateProfile(InsightaSubagentDefinition definition, ResolvedSubagentModel model)
+    private AgentConfig CreateProfile(InsightaSubagentDefinition definition, ResolvedSubagentModel model, AgentCreationOptions template)
     {
-        var capabilities = AgentCapabilityOptions.FromSubagentRequest(definition.Capabilities, _template.ToolRegistry);
+        var capabilities = AgentCapabilityOptions.FromSubagentRequest(definition.Capabilities, template.ToolRegistry);
         return new AgentConfig
         {
             Id = definition.Id,
@@ -304,6 +310,7 @@ public sealed class CliInsightaSubagentAdapter : ISubagentAdapter
 
     private ToolRegistry CreateRestrictedToolRegistry(
         InsightaSubagentDefinition definition,
+        AgentCreationOptions template,
         IReadOnlyList<string>? requestToolNames)
     {
         // 正向投影统一入口（设计 §4）：委派族结构性消失，池缺失按交集静默丢弃。
@@ -312,7 +319,7 @@ public sealed class CliInsightaSubagentAdapter : ISubagentAdapter
         var registry = CliAgentRuntime.CreateSubagentToolPool(
             definition.Id,
             definition.ToolNames,
-            _template.ToolRegistry,
+            template.ToolRegistry,
             requestToolNames);
         if (definition.ToolNames is { Count: > 0 } && definition.ToolNames.Contains("ask_user", StringComparer.Ordinal))
             registry.Register(new AskUserTool((_, _, _) => Task.FromResult(CliAgentRuntime.NoOpAskAnswer)));

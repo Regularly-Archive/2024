@@ -12,4 +12,11 @@ public sealed record SubagentInvocationContext
     public string? SessionId { get; init; }
     public string? ParentSessionId { get; init; }
     public string? ParentInvocationId { get; init; }
+
+    /// <summary>
+    /// Host template for this invocation (opaque to this package; see
+    /// <see cref="ISubagentHostTemplate"/>). Carries the parent-assembly state that
+    /// singleton adapters no longer hold as instance data.
+    /// </summary>
+    public ISubagentHostTemplate? HostTemplate { get; init; }
 }

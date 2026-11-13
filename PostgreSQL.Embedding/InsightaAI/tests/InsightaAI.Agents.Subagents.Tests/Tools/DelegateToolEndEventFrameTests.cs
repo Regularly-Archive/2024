@@ -1,4 +1,4 @@
-﻿using System.Text.Json;
+using System.Text.Json;
 using InsightaAI.Agent.Abstractions;
 using InsightaAI.Agent.Cli.Run;
 using InsightaAI.Agent.Cli.Services;
@@ -38,7 +38,7 @@ public sealed class DelegateToolEndEventFrameTests
                 sessionReference: ChildSessionFile,
                 artifactsDir: ChildArtifactsDir,
                 usage: new TokenUsage { InputTokens = 12345, OutputTokens = 678, CacheHitTokens = 400 })]),
-            "host-user")));
+            "host-user", new BareHostTemplate())));
 
         var services = new ServiceCollection();
         services.AddSingleton(toolRegistry);
@@ -112,7 +112,7 @@ public sealed class DelegateToolEndEventFrameTests
                 new FailingAdapter("rate limit", usage: new TokenUsage { InputTokens = 2100, OutputTokens = 90 },
                     serveId: "reviewer")
             ]),
-            "host-user")));
+            "host-user", new BareHostTemplate())));
 
         var services = new ServiceCollection();
         services.AddSingleton(toolRegistry);

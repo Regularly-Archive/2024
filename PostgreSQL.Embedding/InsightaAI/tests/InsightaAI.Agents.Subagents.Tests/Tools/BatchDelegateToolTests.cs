@@ -1,4 +1,4 @@
-﻿using System.Diagnostics;
+using System.Diagnostics;
 using System.Text.Json;
 using InsightaAI.Agent.Abstractions;
 using InsightaAI.Agent.Cli.Services;
@@ -144,7 +144,7 @@ public sealed class BatchDelegateToolTests
         // Depth-1 exclusion lists are built from DelegationToolNames.All; this guards against a
         // delegation-family tool drifting away from the constant (the escape tests cannot catch).
         var handler = new CliSubagentDelegationHandler(
-            new FixedCatalog(), new SubagentDispatcher([new BatchRecordingAdapter()]), "host-user");
+            new FixedCatalog(), new SubagentDispatcher([new BatchRecordingAdapter()]), "host-user", new BareHostTemplate());
         var names = new[] { new DelegateTool(handler).Name, new BatchDelegateTool(handler).Name };
 
         Assert.Equal(DelegationToolNames.All, names);
@@ -162,7 +162,7 @@ public sealed class BatchDelegateToolTests
         var adapter = new GateRecordingAdapter();
         var registry = new ToolRegistry();
         registry.Register(new BatchDelegateTool(
-            new CliSubagentDelegationHandler(new FixedCatalog(definitions), new SubagentDispatcher([adapter]), "host-user"),
+            new CliSubagentDelegationHandler(new FixedCatalog(definitions), new SubagentDispatcher([adapter]), "host-user", new BareHostTemplate()),
             maxConcurrency: 2));
 
         var delegations = string.Join(",", ids.Select(id => $$"""{ "agent_id": "{{id}}", "task": "T" }"""));
@@ -178,7 +178,7 @@ public sealed class BatchDelegateToolTests
     public void Constructor_RejectsNonPositiveConcurrency()
     {
         var handler = new CliSubagentDelegationHandler(
-            new FixedCatalog(), new SubagentDispatcher([]), "host-user");
+            new FixedCatalog(), new SubagentDispatcher([]), "host-user", new BareHostTemplate());
 
         Assert.Throws<ArgumentOutOfRangeException>(() => new BatchDelegateTool(handler, maxConcurrency: 0));
     }
@@ -191,7 +191,7 @@ public sealed class BatchDelegateToolTests
         var adapter = new BatchRecordingAdapter { ExpectedCount = agentIds.Length };
         var registry = new ToolRegistry();
         registry.Register(new BatchDelegateTool(new CliSubagentDelegationHandler(
-            new FixedCatalog(definitions), new SubagentDispatcher([adapter]), "host-user")));
+            new FixedCatalog(definitions), new SubagentDispatcher([adapter]), "host-user", new BareHostTemplate())));
         return (adapter, registry);
     }
 

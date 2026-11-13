@@ -19,7 +19,7 @@ public sealed class DelegateToolTests
         var adapter = new RecordingAdapter();
         var registry = new ToolRegistry();
         registry.Register(new DelegateTool(new CliSubagentDelegationHandler(
-            catalog, new SubagentDispatcher([adapter]), "host-user")));
+            catalog, new SubagentDispatcher([adapter]), "host-user", new BareHostTemplate())));
 
         var result = await ExecuteAsync(registry, """{ "agent_id": "reviewer", "task": "Review this change" }""");
 
@@ -37,7 +37,7 @@ public sealed class DelegateToolTests
     {
         var registry = new ToolRegistry();
         registry.Register(new DelegateTool(new CliSubagentDelegationHandler(
-            new FixedCatalog(null), new SubagentDispatcher([new RecordingAdapter()]), "host-user")));
+            new FixedCatalog(null), new SubagentDispatcher([new RecordingAdapter()]), "host-user", new BareHostTemplate())));
 
         var result = await ExecuteAsync(registry, """{ "agent_id": "missing", "task": "Review this change" }""");
 
@@ -52,7 +52,7 @@ public sealed class DelegateToolTests
         var definition = new InsightaSubagentDefinition { Id = "reviewer", Name = "Reviewer" };
         var registry = new ToolRegistry();
         registry.Register(new DelegateTool(new CliSubagentDelegationHandler(
-            new FixedCatalog(definition), new SubagentDispatcher([new RecordingAdapter(output)]), "host-user")));
+            new FixedCatalog(definition), new SubagentDispatcher([new RecordingAdapter(output)]), "host-user", new BareHostTemplate())));
 
         var result = await ExecuteAsync(registry, """{ "agent_id": "reviewer", "task": "Review this change" }""");
 
@@ -65,7 +65,7 @@ public sealed class DelegateToolTests
         var definition = new InsightaSubagentDefinition { Id = "reviewer", Name = "Reviewer" };
         var registry = new ToolRegistry();
         registry.Register(new DelegateTool(new CliSubagentDelegationHandler(
-            new FixedCatalog(definition), new SubagentDispatcher([new RecordingAdapter()]), "host-user")));
+            new FixedCatalog(definition), new SubagentDispatcher([new RecordingAdapter()]), "host-user", new BareHostTemplate())));
 
         var result = await ExecuteAsync(registry, """{ "agent_id": "reviewer", "task": "Review this change" }""");
 
@@ -83,7 +83,7 @@ public sealed class DelegateToolTests
         var registry = new ToolRegistry();
         registry.Register(new DelegateTool(new CliSubagentDelegationHandler(
             new FixedCatalog(definition),
-            new SubagentDispatcher([new RecordingAdapter("reviewed", sessionReference)]), "host-user")));
+            new SubagentDispatcher([new RecordingAdapter("reviewed", sessionReference)]), "host-user", new BareHostTemplate())));
 
         var result = await ExecuteAsync(registry, """{ "agent_id": "reviewer", "task": "Review this change" }""");
 
@@ -103,7 +103,7 @@ public sealed class DelegateToolTests
                 InputTokens = 100,
                 OutputTokens = 20,
                 CacheHitTokens = 40
-            })]), "host-user")));
+            })]), "host-user", new BareHostTemplate())));
 
         var result = await ExecuteAsync(registry, """{ "agent_id": "reviewer", "task": "Review this change" }""");
 
@@ -121,7 +121,7 @@ public sealed class DelegateToolTests
         var definition = new InsightaSubagentDefinition { Id = "reviewer", Name = "Reviewer" };
         var registry = new ToolRegistry();
         registry.Register(new DelegateTool(new CliSubagentDelegationHandler(
-            new FixedCatalog(definition), new SubagentDispatcher([new RecordingAdapter()]), "host-user")));
+            new FixedCatalog(definition), new SubagentDispatcher([new RecordingAdapter()]), "host-user", new BareHostTemplate())));
 
         var result = await ExecuteAsync(registry, """{ "agent_id": "reviewer", "task": "Review this change" }""");
 

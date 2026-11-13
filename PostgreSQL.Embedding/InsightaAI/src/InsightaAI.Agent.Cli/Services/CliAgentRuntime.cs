@@ -124,12 +124,16 @@ public sealed class CliAgentRuntime
 
 
     /// <summary>
-    /// 委派链装配（chat / run 单份）：adapter + dispatcher + handler + 两个委派工具
+    /// 委派链装配（chat / run 单份）：dispatcher + handler + 两个委派工具
     /// （DelegateTool / BatchDelegateTool，即 <see cref="DelegationToolNames"/> 全族）。
     /// 子代理模板取独立新建的完整 host 池——静态预授权（descriptor 显式声明 toolNames
-    /// 才授予）与主 Agent 的工具裁剪正交，非交互裁剪名单不得牵连子代理
-    /// （explorer / researcher / reviewer 等模板依赖被裁的 web_fetch / bash）。
+    /// 才授予）与主 Agent 的工具裁剪正交，实例隔离决策保持不变。
+    /// adapter 是 runtime 级单例（基座设计 §3.0 单例化）：只持应用级服务，per-assembly
+    /// 模板经 <see cref="SubagentInvocationContext.HostTemplate"/> 随请求传递。
     /// </summary>
+    private CliInsightaSubagentAdapter? _insightaAdapter;
+    private CliPiSubagentAdapter? _piAdapter;
+
     public void AttachDelegationTools(ToolRegistry target, AgentCreationOptions template)
     {
         var delegationTemplate = template with
@@ -138,11 +142,13 @@ public sealed class CliAgentRuntime
             UserId = template.UserId ?? AgentFactory.GetOrCreateUserId()
         };
 
-        var adapter = new CliInsightaSubagentAdapter(_agentFactory, _storage, _llmClientFactory, delegationTemplate);
-        var piAdapter = new CliPiSubagentAdapter(storage: _storage);
-        var dispatcher = new SubagentDispatcher([adapter, piAdapter]);
+        _insightaAdapter ??= new CliInsightaSubagentAdapter(_agentFactory, _storage, _llmClientFactory);
+        // pi adapter 同样无应用级以外的状态（options + storage），一并 runtime 级缓存
+        _piAdapter ??= new CliPiSubagentAdapter(storage: _storage);
+        var dispatcher = new SubagentDispatcher([_insightaAdapter, _piAdapter]);
         var catalog = new LocalSubagentDefinitionStore();
-        var handler = new CliSubagentDelegationHandler(catalog, dispatcher, delegationTemplate.UserId!);
+        var handler = new CliSubagentDelegationHandler(
+            catalog, dispatcher, delegationTemplate.UserId!, new CliHostTemplate(delegationTemplate));
         target.Register(new DelegateTool(handler));
         target.Register(new BatchDelegateTool(handler));
     }
