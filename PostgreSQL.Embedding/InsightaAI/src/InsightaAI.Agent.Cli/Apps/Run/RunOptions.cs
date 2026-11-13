@@ -21,13 +21,12 @@ public sealed record RunRequest
     /// <summary>Temporary narrowing for a profile. It can only remove tools from the profile.</summary>
     public IReadOnlyList<string>? AllowedToolNames { get; init; }
 
-    /// <summary>Where tool-approval decisions come from. Defaults to the legacy restrictive behavior.</summary>
-    public RunPermissionMode Permission { get; init; } = RunPermissionMode.None;
-
     /// <summary>
-    /// Tool permission policy override. Null falls back to config permission_policy;
-    /// an explicit value wins over config (docs/architecture/permission-policy-design.md §4.5).
-    /// Ignored with a subagent profile, which is statically preauthorized.
+    /// Tool permission policy. Null resolves to <see cref="Models.PermissionPolicy.Default"/>:
+    /// the chain is "--permission-policy > Default" only. The policy is session/task-scoped and
+    /// deliberately not a config.json key (see PermissionPolicy.cs).
+    /// A subagent profile implies FullAccess (statically preauthorized); passing Default
+    /// alongside --profile is a usage error.
     /// </summary>
     public PermissionPolicy? PermissionPolicy { get; init; }
 
