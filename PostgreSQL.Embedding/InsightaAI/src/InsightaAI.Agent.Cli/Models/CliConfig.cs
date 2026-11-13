@@ -376,6 +376,10 @@ public class CliConfig
     [JsonPropertyName("parallel_tool_execution")]
     public bool ParallelToolExecution { get; set; } = true;
 
+    // 权限策略（PermissionPolicy）刻意不入 config：它是「一次会话或任务」的策略，
+    // 只经 --permission-policy 显式指定；full_access 的风险自担语义要求每次可见的
+    // 显式决策，而非可被遗忘的常驻配置（2026-11-13 元培拍板）。
+
     /// <summary>
     /// 解析 primary_model，返回 (ProviderName, ModelKey)
     /// </summary>

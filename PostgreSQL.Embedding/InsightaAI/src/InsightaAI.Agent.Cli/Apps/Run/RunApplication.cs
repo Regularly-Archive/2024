@@ -33,14 +33,7 @@ public sealed class RunApplication
     private static readonly string[] MemoryToolNames =
         ["save_memory", "update_memory", "delete_memory", "search_memory", "get_user_profile"];
     private static readonly string[] TodoToolNames = InsightaAI.Agent.Tools.BuiltIn.TodoToolNames.All.ToArray();
-    private static readonly string[] NonInteractiveDefaultDeniedTools =
-    [
-        "ask_user", /*.. DelegationToolNames.All,*/ "bash", "write_file", "edit_file", "web_fetch", "web_search",
-        .. SkillToolNames,
-        .. McpToolNames,
-        .. MemoryToolNames,
-        .. TodoToolNames
-    ];
+    // 裁剪名单已迁移 CliAgentRuntime.NonInteractiveDeniedTools（含放行档豁免，设计 §2.1）
 
     // 项目注册表（~/.insighta/projects.json）：新建会话时按归一化 workdir upsert 并记录 ProjectId
     private static readonly InsightaAI.Agent.Cli.Services.JsonProjectStore ProjectStore = new();
@@ -107,6 +100,10 @@ public sealed class RunApplication
 
             AgentCreationOptions options;
             ChatSession session;
+            // Permission policy (permission-policy-design.md): session/task-scoped, explicit
+            // --permission-policy only — deliberately NOT a config.json key (the risk-yourself
+            // semantics of full_access demand a visible per-run decision). Omitted → Default.
+            var resolvedPolicy = request.PermissionPolicy ?? PermissionPolicy.Default;
             if (!string.IsNullOrWhiteSpace(request.ProfileId))
             {
                 var resolved = await ResolveProfileAsync(request, _auth, cancellationToken).ConfigureAwait(false);
@@ -126,11 +123,20 @@ public sealed class RunApplication
             {
                 var toolRegistry = request.Permission == RunPermissionMode.Ipc
                     ? _runtime.CreateHostToolPool()
-                    : CreateDefaultRunToolRegistry();
+                    : _runtime.CreateNonInteractiveRunToolRegistry();
                 if (request.Permission == RunPermissionMode.Ipc)
                 {
-                    ipcAsk = new IpcAskChannel(writer, IpcPermissionTimeout);
-                    toolRegistry.Register(new AskUserTool(ipcAsk.AskAsync));
+                    if (resolvedPolicy == PermissionPolicy.Default)
+                    {
+                        ipcAsk = new IpcAskChannel(writer, IpcPermissionTimeout);
+                        toolRegistry.Register(new AskUserTool(ipcAsk.AskAsync));
+                    }
+                    else
+                    {
+                        // FullAccess: no blocking wait-points — no-op ask keeps the tool
+                        // callable so the model gets an explicit signal instead of an error.
+                        toolRegistry.Register(_runtime.CreateNoOpAskUser());
+                    }
                 }
 
                 // 会话级模型变更（设计 §6.2 v2，验收 P1/P2；thinking 对称落盘见交接 A-1/M2）：
@@ -199,7 +205,8 @@ public sealed class RunApplication
                     EnableInteractiveToolPermission = false,
                     ThinkingPreference = primaryThinking,
                     VisionModelOverride = visionRef,
-                    SessionId = session.SessionId
+                    SessionId = session.SessionId,
+                    PermissionPolicy = resolvedPolicy
                 };
 
                 _runtime.AttachDelegationTools(toolRegistry, options);
@@ -213,8 +220,18 @@ public sealed class RunApplication
 
             agent = await _agentFactory.CreateAsync(options, cancellationToken).ConfigureAwait(false);
 
-            if (request.Permission == RunPermissionMode.Ipc)
+            // FullAccess removes every approval layer except deny_list. An empty deny_list
+            // therefore means zero safety lines — warn on stderr (JSONL stdout stays clean).
+            if (resolvedPolicy == PermissionPolicy.FullAccess && options.Config.Security.DenyList.Count == 0)
             {
+                Console.Error.WriteLine(
+                    "Warning: permission policy is full-access and security.deny_list is empty — no safety rules are active for this run.");
+            }
+
+            if (request.Permission == RunPermissionMode.Ipc && resolvedPolicy == PermissionPolicy.Default)
+            {
+                // FullAccess skips the approval hook entirely (permission-policy-design.md §5.6):
+                // tools execute directly, only SecurityPolicyHook (deny_list) remains.
                 ipcHook = new IpcPermissionHook(writer, IpcPermissionTimeout);
                 agent.AddHook(ipcHook);
                 // Console.In.ReadLineAsync() is sync-under-the-covers (SyncTextReader →
@@ -505,13 +522,6 @@ public sealed class RunApplication
         return _config.Models.FirstOrDefault(pair =>
             string.Equals(pair.Value.ModelId, modelId, StringComparison.Ordinal)).Key
             ?? throw new InvalidOperationException($"Model '{modelId}' is not configured.");
-    }
-
-    private ToolRegistry CreateDefaultRunToolRegistry()
-    {
-        // 非交互默认裁剪（run 过渡态语义；Phase 2 收束后此路径随 RunPermissionMode 一并删除）
-        var registry = _runtime.CreateHostToolPool();
-        return registry.Exclude(NonInteractiveDefaultDeniedTools);
     }
 
     private static ToolRegistry CreateProfileToolRegistry(

@@ -894,6 +894,19 @@ CliConfig (config.json) ←最终配置链路─ AgentFactory 映射 → AgentCo
 
 ---
 
+### 39. Anthropic 端点推理强度旋钮的协议形状分裂（2026-11-13，备忘）
+
+- 背景：千问 AI 平台同一模型在不同协议下强度字段位置不同——OpenAI Chat Completions 用顶层 `reasoning_effort`，Anthropic Messages 用 `output_config.effort`，且 `thinking.budget_tokens` 已标注**即将废弃**（新接入建议 effort）。
+- 现状：`AnthropicAdapter` 的 Effort 分支发 `thinking:{type:"enabled"}` + **顶层 `reasoning_effort`**（当初为智谱 GLM-5.3 端点实测验证的形状），仓库内无 `output_config` 支持。本机 `qwen` provider 正是 `adapter=anthropic`（`token-plan.maas.qianwenaiapi.com/apps/anthropic`），所以 qwen 系列目前拿不到强度档位。
+- 已落地（方案 A，纯数据）：能力目录新增 `anthropic/qwen4-max-preview`、`anthropic/qwen3.8-max`、`anthropic/qwen3.8-flash`，`strategy: none` + `supported: [default, off]` + `off → thinkingDisabled`。依据：三者均混合思考模式、默认开启，可 `thinking:{type:"disabled"}` 关闭。`glm-5.3` / `glm-5.3-flash` 现有 `low/high/max` 且无 off 的映射与文档一致，未改动。
+- 验证（2026-11-13）：JSON 只读校验通过（15 条，三条 `anthropic/qwen*` 形状正确）；CLI 项目构建 0 警告 0 错误，asset 已复制到 `bin`；逐条比对 `ModelReasoningResolver.Validate` 规则均满足（`strategy: none` 只映射 off、anthropic 仅接受 `thinkingDisabled`）。**未做**：全量测试（`Cli.Tests` 被并行 AgentFactory 重构遗留的 `CliAgentRuntimeTests.cs:24` CS7036 阻塞，与本次改动无关；`LLM.Tests` 按元培指示中止）、`--thinking off` 端到端实弹。元培实机反馈千问模型运行正常。
+- [ ] 方案 B：给 `AnthropicAdapter` 增加 `output_config.effort` 形状，并与智谱顶层 `reasoning_effort` 区分（capability 加 wire 标记或按 provider 判定；**不得按模型名推断**，违反既定设计）。映射建议 `fast→low`、`balance→medium`、`deep→xhigh`；`fast` 不能用 `minimal`（Anthropic 侧枚举只有 `high/max/low/medium/xhigh`），`max`/`high` 平台会映射为 `xhigh`。
+- [ ] 可选前置探针：对 `qwen3.8-flash` 实弹发顶层 `reasoning_effort`，确认端点是否两种形状都收；若收则 B 可省一次适配器改造。
+- 关联：开启思考时平台要求 `max_tokens > thinking.budget_tokens`（这三个模型的 `max_tokens` 含思维链），与 #21 的 budget / max_tokens 协调属同一类问题。
+- 文档来源：[thinking 指南](https://platform.qianwenai.com/docs/developer-guides/text-generation/thinking)、[Anthropic Messages API 参考](https://platform.qianwenai.com/docs/api-reference/chat/anthropic)
+
+---
+
 ## 当前优先级
 
 已完成：Dashboard 拆分与 Anthropic 归一化（#17），MCP Telemetry tag 命名分层与去重（#12），delegate_batch 并行委托（#36），pi 外部子代理派发形态（#37，RPC 明确不做），todo 工具与桌面任务面板（#35，验收全过 2026-11-12）。#34 S1 的 SessionId / SessionReference 契约已落地，desktop 接线（Metadata 组装 + SubagentRunCard）仍在待办。后续可观测性工作保留 Agent Dashboard 的 Turn 指标、低基数行为指标评估和 Jaeger Trace Drilldown；见 `observability/observability-design.md` §8。

@@ -2,6 +2,7 @@
 
 - 状态：**草案**
 - 日期：2026-10-28
+- **变更（2026-11-13，元培拍板）**：§4.4 全局配置（config.json `permission_policy`）**作废**——策略是「一次会话或任务」的显式决策，只经 `--permission-policy` 指定，省略即 Default；不入 config.json。理由：full_access 的风险自担语义要求每次可见的显式决策，常驻配置会让「开了就忘」的无人值守状态被掩盖。§4.5 解析链随之简化为 `--permission-policy > Default`。snake_case JSON 契约（default / full_access）保留，供 desktop IPC 帧与未来会话级持久化槽位使用。
 - 范围：`InsightaAI.Agent.Cli`（AgentCreationOptions / AgentFactory / RunApplication / RunOptions / CliConfig）、`InsightaAI.Agent`（IToolHook 体系）、桌面对接契约
 - 决策来源：2026-10-28 与元培讨论——权限交互方式（CLI/IPC）与权限策略（是否审批）是正交维度，不应混在同一枚举里
 

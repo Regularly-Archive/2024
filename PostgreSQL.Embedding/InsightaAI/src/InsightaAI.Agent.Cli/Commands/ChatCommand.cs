@@ -1,4 +1,5 @@
 using InsightaAI.Agent.Cli.Localization;
+using InsightaAI.Agent.Cli.Models;
 using InsightaAI.Agent.Cli.Services;
 using Microsoft.Extensions.DependencyInjection;
 using System.CommandLine;
@@ -19,14 +20,18 @@ public static class ChatCommand
         var sessionOption = new Option<string?>("--session", CliStrings.ChatSessionOption);
         var continueOption = new Option<bool>(new[] { "-c", "--continue" }, CliStrings.ChatContinueOption);
         var workdirOption = new Option<string?>("--workdir", CliStrings.ChatWorkdirOption);
+        var policyOption = new Option<string?>("--permission-policy",
+            "Tool permission policy: default (per-call approval) or full-access (unattended, deny_list still applies).");
         command.AddOption(sessionOption);
         command.AddOption(continueOption);
         command.AddOption(workdirOption);
+        command.AddOption(policyOption);
         command.SetHandler(
-            (sessionId, continueLast, workDir) => ExecuteInScopeAsync(scopeFactory, sessionId, continueLast, workDir),
+            (sessionId, continueLast, workDir, policyValue) => ExecuteInScopeAsync(scopeFactory, sessionId, continueLast, workDir, policyValue),
             sessionOption,
             continueOption,
-            workdirOption);
+            workdirOption,
+            policyOption);
         return command;
     }
 
@@ -34,10 +39,17 @@ public static class ChatCommand
         IServiceScopeFactory scopeFactory,
         string? sessionId,
         bool continueLast,
-        string? workDir)
+        string? workDir,
+        string? policyValue)
     {
+        if (!PermissionPolicyParser.TryParse(policyValue, out var policyOverride))
+        {
+            Console.Error.WriteLine($"Unknown --permission-policy '{policyValue}'. Expected default or full-access.");
+            return 2;
+        }
+
         await using var scope = scopeFactory.CreateAsyncScope();
         var application = scope.ServiceProvider.GetRequiredService<IChatApplication>();
-        return await application.RunAsync(sessionId, continueLast, workDir);
+        return await application.RunAsync(sessionId, continueLast, workDir, policyOverride);
     }
 }

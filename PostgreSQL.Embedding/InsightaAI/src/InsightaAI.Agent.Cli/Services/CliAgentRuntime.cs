@@ -68,6 +68,51 @@ public sealed class CliAgentRuntime
     }
 
     /// <summary>
+    /// Main-agent projection for the run non-interactive transitional mode (pre-Phase-2):
+    /// host pool minus the denial list. The 放行档 (AgentOwnToolNames) must never be
+    /// trimmed here — gating a bookkeeping tool burns an approval round without
+    /// protecting anything (design §2.1).
+    /// Phase 2 removes this path along with RunPermissionMode.
+    /// </summary>
+    public ToolRegistry CreateNonInteractiveRunToolRegistry()
+    {
+        var registry = CreateHostToolPool();
+        return registry.Exclude(NonInteractiveDeniedTools);
+    }
+
+    // 分组名单须先于 NonInteractiveDeniedTools 声明：C# 静态字段按声明顺序初始化，
+    // 顺序颠倒会让后者的集合表达式引用尚未初始化的 null（cctor 崩溃）。
+    private static readonly string[] SkillToolNames = ["activate_skill", "list_skills"];
+    private static readonly string[] McpToolNames = ["list_mcp_tools", "activate_mcp_tool", "deactivate_mcp_tool"];
+    private static readonly string[] MemoryToolNames =
+        ["save_memory", "update_memory", "delete_memory", "search_memory", "get_user_profile"];
+
+    /// <summary>
+    /// Non-interactive denial list (run transitional mode only). Deliberately excludes
+    /// the 放行档: whereami / todo tools are agent-own bookkeeping with no external side
+    /// effects, and delegation tools are explicitly granted in run mode (design §1.3).
+    /// </summary>
+    public static readonly IReadOnlyList<string> NonInteractiveDeniedTools =
+    [
+        "ask_user", "bash", "write_file", "edit_file", "web_fetch", "web_search",
+        .. SkillToolNames,
+        .. McpToolNames,
+        .. MemoryToolNames
+    ];
+
+    /// <summary>
+    /// No-op ask_user for unattended policies (FullAccess): the LLM gets an explicit
+    /// "decide yourself" signal instead of a blocking wait or a missing-tool error
+    /// (permission-policy-design.md §5.2 option A).
+    /// </summary>
+    public AskUserTool CreateNoOpAskUser() => new((_, _, _) => Task.FromResult(NoOpAskAnswer));
+
+    /// <summary>Fixed answer returned by the no-op ask_user (LLM-facing, English by design).</summary>
+    public const string NoOpAskAnswer =
+        "Unattended environment: the user cannot be asked right now. Decide on your own with the information already available.";
+
+
+    /// <summary>
     /// 委派链装配（chat / run 单份）：adapter + dispatcher + handler + 两个委派工具
     /// （DelegateTool / BatchDelegateTool，即 <see cref="DelegationToolNames"/> 全族）。
     /// 子代理模板取独立新建的完整 host 池——静态预授权（descriptor 显式声明 toolNames

@@ -1,3 +1,4 @@
+using InsightaAI.Agent.Cli.Models;
 using InsightaAI.Agent.Cli.Run;
 using InsightaAI.LLM.Models;
 using Microsoft.Extensions.DependencyInjection;
@@ -27,6 +28,8 @@ public static class RunCommand
             "Comma-separated tool names to retain from the selected profile.");
         var permissionModeOption = new Option<string?>("--permission-mode",
             "Tool approval channel: none (default) or ipc. IPC answers approval requests on stdin, so <task> must be an argument.");
+        var permissionPolicyOption = new Option<string?>("--permission-policy",
+            "Tool permission policy: default (per-call approval) or full-access (unattended, deny_list still applies).");
         var thinkingOption = new Option<string?>("--thinking",
             "Thinking level: default, fast, off, balance, or deep. Ignored with --profile.");
         var workdirOption = new Option<string?>("--workdir",
@@ -44,6 +47,7 @@ public static class RunCommand
         command.AddOption(taskFileOption);
         command.AddOption(allowedToolsOption);
         command.AddOption(permissionModeOption);
+        command.AddOption(permissionPolicyOption);
         command.AddOption(thinkingOption);
         command.AddOption(workdirOption);
         command.AddOption(modelOption);
@@ -62,6 +66,7 @@ public static class RunCommand
                 pr.GetValueForOption(taskFileOption),
                 ParseAllowedTools(pr.GetValueForOption(allowedToolsOption)),
                 pr.GetValueForOption(permissionModeOption),
+                pr.GetValueForOption(permissionPolicyOption),
                 pr.GetValueForOption(thinkingOption),
                 pr.GetValueForOption(workdirOption),
                 pr.GetValueForOption(modelOption),
@@ -80,6 +85,7 @@ public static class RunCommand
         string? taskFile,
         IReadOnlyList<string>? allowedTools,
         string? permissionMode,
+        string? permissionPolicyValue,
         string? thinking,
         string? workDir,
         string? model,
@@ -90,6 +96,10 @@ public static class RunCommand
         if (permission is null)
             return await WriteUsageFailureAsync(
                 $"Unknown --permission-mode '{permissionMode}'. Expected none or ipc.");
+
+        if (!PermissionPolicyParser.TryParse(permissionPolicyValue, out var permissionPolicy))
+            return await WriteUsageFailureAsync(
+                $"Unknown --permission-policy '{permissionPolicyValue}'. Expected default or full-access.");
 
         if (!TryParseThinking(thinking, out var thinkingPreference))
             return await WriteUsageFailureAsync(
@@ -134,6 +144,7 @@ public static class RunCommand
             ProfileId = profileId,
             AllowedToolNames = allowedTools,
             Permission = permission.Value,
+            PermissionPolicy = permissionPolicy,
             Thinking = thinkingPreference,
             WorkDir = workDir,
             Model = model,

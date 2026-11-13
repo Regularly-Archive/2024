@@ -1,3 +1,5 @@
+using InsightaAI.Agent.Cli.Models;
+
 namespace InsightaAI.Agent.Cli.Services;
 
 /// <summary>
@@ -6,5 +8,8 @@ namespace InsightaAI.Agent.Cli.Services;
 /// </summary>
 public interface IChatApplication
 {
-    Task<int> RunAsync(string? sessionId, bool continueLast = false, string? workDir = null);
+    /// <param name="policyOverride">
+    /// Explicit --permission-policy value; null falls back to config permission_policy.
+    /// </param>
+    Task<int> RunAsync(string? sessionId, bool continueLast = false, string? workDir = null, PermissionPolicy? policyOverride = null);
 }

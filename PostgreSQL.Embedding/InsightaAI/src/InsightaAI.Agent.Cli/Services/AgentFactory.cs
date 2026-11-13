@@ -178,7 +178,10 @@ public sealed class AgentFactory : IAgentFactory
             .Build();
 
         agent.AddHook(new SecurityPolicyHook(agentConfig.DenyRules));
-        if (options.EnableInteractiveToolPermission)
+        // Permission policy answers "whether to ask at all" (permission-policy-design.md §5.1):
+        // the terminal approval hook only attaches when both a channel exists and the policy
+        // wants questions. SecurityPolicyHook above is unconditional — it is the safety floor.
+        if (options.EnableInteractiveToolPermission && options.PermissionPolicy == PermissionPolicy.Default)
         {
             agent.AddHook(new ToolPermissionHook("bash", "write_file", "read_file", "edit_file", "web_fetch", "capture_screen"));
         }

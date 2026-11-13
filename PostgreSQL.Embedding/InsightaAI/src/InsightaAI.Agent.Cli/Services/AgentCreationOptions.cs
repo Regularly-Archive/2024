@@ -42,6 +42,13 @@ public sealed record AgentCreationOptions
     /// </summary>
     public bool EnableInteractiveToolPermission { get; init; } = true;
     /// <summary>
+    /// Tool permission policy (permission-policy-design.md §4.2). Answers "whether to
+    /// ask at all" — orthogonal to <see cref="EnableInteractiveToolPermission"/> which
+    /// answers "whether a channel exists". FullAccess skips approval hooks entirely and
+    /// degrades ask_user to a no-op; SecurityPolicyHook (deny_list) still applies.
+    /// </summary>
+    public PermissionPolicy PermissionPolicy { get; init; } = PermissionPolicy.Default;
+    /// <summary>
     /// Host-validated child Agent profile. CLI-owned identity, security and working-directory values remain authoritative.
     /// </summary>
     public AgentConfig? AgentConfigOverride { get; init; }

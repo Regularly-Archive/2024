@@ -79,10 +79,13 @@ public sealed class ChatApplication : IChatApplication
     /// <summary>
     /// 执行命令
     /// </summary>
-    public async Task<int> ExecuteAsync(string? sessionId, bool continueLast = false, string? workDir = null)
+    public async Task<int> ExecuteAsync(string? sessionId, bool continueLast = false, string? workDir = null, PermissionPolicy? policyOverride = null)
     {
         var config = _config;
         var auth = AuthConfig.Load();
+        // 权限策略是会话级显式决策（2026-11-13 拍板：不入 config.json）——
+        // --permission-policy 指定，省略即 Default；full_access 的风险自担语义要求每次可见。
+        var permissionPolicy = policyOverride ?? PermissionPolicy.Default;
 
         if (!string.IsNullOrWhiteSpace(workDir))
         {
@@ -115,8 +118,9 @@ public sealed class ChatApplication : IChatApplication
         // 全局 provider 仅服务新建会话快照；resume 场景在会话获取后按 overrides 重新解析
         var (globalProvider, _) = config.ParsePrimaryModel();
 
-        // 创建工具注册表（ask_user 是宿主域交互工具，注册留在 chat 侧；底座池不含它）
-        var toolRegistry = CreateToolRegistry();
+        // 创建工具注册表（ask_user 是宿主域交互工具，注册留在 chat 侧；底座池不含它。
+        // FullAccess 时降级 no-op 版本，agent 无阻塞等待点）
+        var toolRegistry = CreateToolRegistry(permissionPolicy);
 
         // 创建 SkillRegistry
         var skillRegistry = _runtime.CreateSkillRegistry();
@@ -168,7 +172,8 @@ public sealed class ChatApplication : IChatApplication
             McpRegistry = mcpRegistry,
             SessionId = session.SessionId,
             UserId = userId,
-            ThinkingPreference = primaryThinking
+            ThinkingPreference = primaryThinking,
+            PermissionPolicy = permissionPolicy
         };
         _runtime.AttachDelegationTools(toolRegistry, agentOptions);
         var agent = await _agentFactory.CreateAsync(agentOptions);
@@ -178,7 +183,7 @@ public sealed class ChatApplication : IChatApplication
         _renderer.ShowHistory(session.Messages);
 
         // 运行对话循环
-        await RunChatLoopAsync(session, agent, summaryService, config, auth, toolRegistry, skillRegistry, mcpRegistry, userId);
+        await RunChatLoopAsync(session, agent, summaryService, config, auth, toolRegistry, skillRegistry, mcpRegistry, userId, permissionPolicy);
 
         _renderer.ShowInfo(CliStrings.Format("ChatSessionSavedFormat", session.SessionId));
         _renderer.ShowInfo(CliStrings.Format("ChatSessionResumeHintFormat", session.SessionId));
@@ -187,9 +192,9 @@ public sealed class ChatApplication : IChatApplication
     }
 
     /// <inheritdoc />
-    public Task<int> RunAsync(string? sessionId, bool continueLast = false, string? workDir = null)
+    public Task<int> RunAsync(string? sessionId, bool continueLast = false, string? workDir = null, PermissionPolicy? policyOverride = null)
     {
-        return ExecuteAsync(sessionId, continueLast, workDir);
+        return ExecuteAsync(sessionId, continueLast, workDir, policyOverride);
     }
 
     /// <summary>
@@ -245,7 +250,7 @@ public sealed class ChatApplication : IChatApplication
         }
     }
 
-    private async Task RunChatLoopAsync(ChatSession session, Agent agent, ISummaryService summaryService, CliConfig config, AuthConfig auth, ToolRegistry toolRegistry, SkillRegistry skillRegistry, McpRegistry? mcpRegistry, string userId)
+    private async Task RunChatLoopAsync(ChatSession session, Agent agent, ISummaryService summaryService, CliConfig config, AuthConfig auth, ToolRegistry toolRegistry, SkillRegistry skillRegistry, McpRegistry? mcpRegistry, string userId, PermissionPolicy permissionPolicy)
     {
         var currentAgent = agent;
 
@@ -295,7 +300,9 @@ public sealed class ChatApplication : IChatApplication
 
             if (userInput.StartsWith(CommandModel, StringComparison.OrdinalIgnoreCase))
             {
-                currentAgent = await HandleModelSwitchAsync(userInput, currentAgent, config, auth, session, summaryService, toolRegistry, skillRegistry, mcpRegistry, userId);
+                // 透传会话级策略（ExecuteAsync 解析一次，整条会话不变）：重建 Agent 必须显式
+                // 带上，否则 AgentCreationOptions 默认 Default 会把 FullAccess 会话静默改回审批制。
+                currentAgent = await HandleModelSwitchAsync(userInput, currentAgent, config, auth, session, summaryService, toolRegistry, skillRegistry, mcpRegistry, userId, permissionPolicy);
                 continue;
             }
 
@@ -318,7 +325,7 @@ public sealed class ChatApplication : IChatApplication
     /// <summary>
     /// 处理 /model 命令 - 会话内切换模型
     /// </summary>
-    private async Task<Agent> HandleModelSwitchAsync(string input, Agent currentAgent, CliConfig config, AuthConfig auth, ChatSession session, ISummaryService summaryService, ToolRegistry toolRegistry, SkillRegistry skillRegistry, McpRegistry? mcpRegistry, string userId)
+    private async Task<Agent> HandleModelSwitchAsync(string input, Agent currentAgent, CliConfig config, AuthConfig auth, ChatSession session, ISummaryService summaryService, ToolRegistry toolRegistry, SkillRegistry skillRegistry, McpRegistry? mcpRegistry, string userId, PermissionPolicy permissionPolicy)
     {
         // /model provider/modelId [thinking] — thinking 档位可选，缺省回落 default（清除会话 override）
         var parts = input.Split(' ', StringSplitOptions.RemoveEmptyEntries);
@@ -461,7 +468,8 @@ public sealed class ChatApplication : IChatApplication
             McpRegistry = mcpRegistry,
             SessionId = session.SessionId,
             UserId = userId,
-            ThinkingPreference = thinkingPreference
+            ThinkingPreference = thinkingPreference,
+            PermissionPolicy = permissionPolicy
         };
         _runtime.AttachDelegationTools(toolRegistry, agentOptions);
         var newAgent = await _agentFactory.CreateAsync(agentOptions);
@@ -572,15 +580,18 @@ public sealed class ChatApplication : IChatApplication
         }
     }
 
-    private ToolRegistry CreateToolRegistry()
+    private ToolRegistry CreateToolRegistry(PermissionPolicy permissionPolicy)
     {
         var registry = _runtime.CreateHostToolPool();
 
-        // 注册 ask_user 工具
-        registry.Register(new AskUserTool(async (question, choices, multipleSelect) =>
-        {
-            return PromptForUserAnswer(question, choices, multipleSelect);
-        }));
+        // ask_user 版本由策略派生（permission-policy-design.md §3 组合矩阵）：
+        // Default = 终端交互提问；FullAccess = no-op（无人值守无阻塞等待点）。
+        registry.Register(permissionPolicy == PermissionPolicy.FullAccess
+            ? _runtime.CreateNoOpAskUser()
+            : new AskUserTool(async (question, choices, multipleSelect) =>
+            {
+                return PromptForUserAnswer(question, choices, multipleSelect);
+            }));
 
         return registry;
     }

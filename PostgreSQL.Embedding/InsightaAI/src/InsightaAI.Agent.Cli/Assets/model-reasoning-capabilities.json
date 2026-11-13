@@ -238,5 +238,47 @@
         }
       }
     }
+  },
+  {
+    "adapter": "anthropic",
+    "model_id": "qwen4-max-preview",
+    "capability": {
+      "strategy": "none",
+      "supported": [ "default", "off" ],
+      "mappings": {
+        "off": {
+          "control": "off",
+          "offMode": "thinkingDisabled"
+        }
+      }
+    }
+  },
+  {
+    "adapter": "anthropic",
+    "model_id": "qwen3.8-max",
+    "capability": {
+      "strategy": "none",
+      "supported": [ "default", "off" ],
+      "mappings": {
+        "off": {
+          "control": "off",
+          "offMode": "thinkingDisabled"
+        }
+      }
+    }
+  },
+  {
+    "adapter": "anthropic",
+    "model_id": "qwen3.8-flash",
+    "capability": {
+      "strategy": "none",
+      "supported": [ "default", "off" ],
+      "mappings": {
+        "off": {
+          "control": "off",
+          "offMode": "thinkingDisabled"
+        }
+      }
+    }
   }
 ]

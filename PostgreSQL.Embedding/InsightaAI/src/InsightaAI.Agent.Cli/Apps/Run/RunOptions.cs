@@ -1,3 +1,4 @@
+using InsightaAI.Agent.Cli.Models;
 using InsightaAI.Agent.Models;
 using InsightaAI.LLM.Models;
 
@@ -22,6 +23,13 @@ public sealed record RunRequest
 
     /// <summary>Where tool-approval decisions come from. Defaults to the legacy restrictive behavior.</summary>
     public RunPermissionMode Permission { get; init; } = RunPermissionMode.None;
+
+    /// <summary>
+    /// Tool permission policy override. Null falls back to config permission_policy;
+    /// an explicit value wins over config (docs/architecture/permission-policy-design.md §4.5).
+    /// Ignored with a subagent profile, which is statically preauthorized.
+    /// </summary>
+    public PermissionPolicy? PermissionPolicy { get; init; }
 
     /// <summary>
     /// Thinking level for the main agent. Null keeps the model default behavior.
