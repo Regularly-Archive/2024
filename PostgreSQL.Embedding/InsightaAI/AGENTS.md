@@ -429,6 +429,15 @@ Percho fork 桌面工作台（`docs/architecture/percho-fork-design.md`，分支
 - **实弹三发现**：① 默认 run 模式排除 todo 是 1a7346f 有意决策（非交互安全默认），实时事件仅 IPC 模式可用；② 双通道竞争——回显（历史）与注入快照不一致时 glm-5.3-flash 锚定历史（探针实证 prompt 已含新清单），非缺陷，todos.json 才是权威；③ BOM 加固候选——UTF-8 BOM 会让 SessionTodoStore 静默回落"从未写过"（SessionToolPermissionStore 同族），建议读取前跳过 BOM。
 - **遗留**：desktop"从未写过"占位符态与 LAN 卡片视觉复核。chat 交互式实调已于 2026-11-12 完成（元培人工执行：审批弹出 + 回显 + 落盘 + allowAlways 全过，测试会话已按 CLI 清理）。
 
+### 千问模型推理能力条目（2026-11-13，方案 A 落地）
+
+- 起因：元培给出千问平台 thinking 文档，要求更新相关模型的推理强度映射。核对发现**文档协议与实际接线不一致**——文档讲的是 OpenAI 兼容协议，而本机 `qwen` provider 是 `adapter=anthropic`（`token-plan.maas.qianwenaiapi.com/apps/anthropic`）。能力目录按 `(adapter, model_id)` 建键，所以条目必须落 anthropic，OpenAI 那套 `enable_thinking` / 顶层 `reasoning_effort` 不适用。
+- 平台事实（Anthropic Messages）：强度旋钮是 `output_config.effort`，`thinking.budget_tokens` 已标注**即将废弃**；`qwen4-max-preview` / `qwen3.8-max` / `qwen3.8-flash` 默认 `xhigh`，可选 `xhigh`/`medium`/`low`，`max`/`high` 映射为 `xhigh`；三者均混合思考模式、默认开启，可 `thinking:{type:"disabled"}` 关闭。
+- 卡点：`AnthropicAdapter` 的 Effort 分支发 `thinking:{type:"enabled"}` + **顶层 `reasoning_effort`**（当初为智谱 GLM-5.3 端点实测验证的形状），仓库内无 `output_config` 支持 → 只加 effort 映射等于假映射。故拆成 A（纯数据）/ B（改适配器），元培拍板先 A、B 记备忘。
+- A 已落地：能力目录新增三条 `anthropic/qwen*`，`strategy: none` + `supported: [default, off]` + `off → thinkingDisabled`。`off` 可用，`fast/balance/deep` 仍显式报错不静默降级。`glm-5.3` / `glm-5.3-flash` 现有 `low/high/max` 且无 off 的映射与文档一致，未改动。
+- B 见 `docs/TODO.md` #39（wire 形状区分方式、映射建议 `fast→low / balance→medium / deep→xhigh`、`minimal` 在 Anthropic 侧不可用、可选前置探针）。
+- **教训**：目录按 `(adapter, model_id)` 建键这步是对的，真正的雷区是适配器把 wire 形状硬编码成单一供应商形状。新增模型条目前必须先核对该 provider 实际使用的 adapter 与对应协议文档，不能拿同名模型的另一种协议文档直接套。
+
 ## 当前问题与改进方向
 
 ### 当前待办
@@ -446,6 +455,8 @@ Percho fork 桌面工作台（`docs/architecture/percho-fork-design.md`，分支
 Agent 服务生命周期已明确：当前 Agent 私有 Provider 只支持 Singleton 和 Transient，不支持 Scoped；约定见 `docs/architecture/agent-service-lifetime.md`。
 
 ## 最近验证
+
+- 2026-11-13：千问 qwen 系列推理能力条目（方案 A，纯数据）。已验：JSON 只读校验通过（15 条，三条 `anthropic/qwen*` 形状正确）、CLI 项目构建 0 警告 0 错误、asset 已复制到 `bin`、逐条比对 `ModelReasoningResolver.Validate` 规则均满足（`strategy: none` 只映射 off，anthropic 仅接受 `thinkingDisabled`）。**未验**：全量测试（`Cli.Tests` 被并行 AgentFactory 重构遗留的 `CliAgentRuntimeTests.cs:24` CS7036 阻塞，与本次改动无关；`LLM.Tests` 按元培指示中止）、`--thinking off` 端到端实弹。元培实机反馈千问模型运行正常。B（`output_config.effort` 适配器形状）记为 `docs/TODO.md` #39 备忘。
 
 - 2026-11-12：markup 加固回归补修——扫描发现 `HandleCompactCommandAsync` 4 处 compaction 资源串调用点仍走 Show 家族（ChatCompacting/Compacted/NothingToCompact/CompactFailed），标签被 Escape 成字面文本（a47504a"扫存量调用点"漏网，compaction 少见故未实测到）。已改走 `ShowMarkup`；`ChatCompactFailedFormat` 的 `ex.Message` 插值按 ChatAskUserPrompt 金标准先 `Markup.Escape` 再插值。扫描工具固化为 `tools/scan-tagged-resx.py`（resx 带标签资源 × 全量调用点比对，8 个带标签资源全过）。Cli.Tests 167/167、Agent.Tests 478/478。
 
