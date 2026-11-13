@@ -357,8 +357,24 @@ public sealed class CliInsightaSubagentAdapterTests : IDisposable
         public Task<InsightaAI.Agent.Agent> CreateAsync(AgentCreationOptions options, CancellationToken cancellationToken = default)
         {
             Options = options;
+            // Mirror AgentFactory's capability enforcement (AgentFactory.cs:96-106). Agent's ctor
+            // calls Exclude() and THEN registers skill/mcp/memory tools into the shared registry,
+            // so without this merge the double would let switched-off groups leak and the whitelist
+            // assertions would measure a toolset production never produces.
+            var config = options.AgentConfigOverride!;
+            var capabilityExclusions = options.CapabilityOptions.ToExcludedToolNames();
+            if (capabilityExclusions.Count > 0)
+            {
+                config = config with
+                {
+                    ExcludedToolNames = config.ExcludedToolNames
+                        .Concat(capabilityExclusions)
+                        .Distinct(StringComparer.Ordinal)
+                        .ToArray()
+                };
+            }
             return Task.FromResult(new InsightaAI.Agent.Agent(
-                options.AgentConfigOverride!,
+                config,
                 llmClient ?? new MockLlmClient(response: "done"),
                 options.ToolRegistry,
                 options.SkillRegistry));

@@ -90,6 +90,26 @@ public sealed class AgentFactory : IAgentFactory
             agentConfig = agentConfig with { ParallelToolExecution = true };
         }
 
+        // Capability switches (§3.1): translate switched-off groups into tool exclusions
+        // appended AFTER profile/default merging — the single enforcement point for both
+        // paths. UseProjectInstructions applies on the default path only; subagent profiles
+        // keep their dedicated definition field (no double-write conflict).
+        var capabilityExclusions = options.CapabilityOptions.ToExcludedToolNames();
+        if (capabilityExclusions.Count > 0)
+        {
+            agentConfig = agentConfig with
+            {
+                ExcludedToolNames = agentConfig.ExcludedToolNames
+                    .Concat(capabilityExclusions)
+                    .Distinct(StringComparer.Ordinal)
+                    .ToArray()
+            };
+        }
+        if (!options.CapabilityOptions.UseProjectInstructions)
+        {
+            agentConfig = agentConfig with { IncludeProjectInstructions = false };
+        }
+
         agentConfig = agentConfig with
         {
             EnableOutputContinuation = environment.Get("INSIGHTA_OUTPUT_CONTINUATION") == "1"
@@ -124,11 +144,19 @@ public sealed class AgentFactory : IAgentFactory
         // Memory storage is an Agent service. Tool exclusions constrain access without
         // removing the service from an isolated subagent's DI container.
         var memoryManager = CreateMemoryManager();
+        // Capability switches empty out their registries (switched-off skills/mcp have no
+        // providers to enumerate, so Layer 4 prompt injection stays empty too).
+        var skillRegistry = options.CapabilityOptions.UseSkills
+            ? options.SkillRegistry
+            : new SkillRegistry();
+        var effectiveMcpRegistry = options.CapabilityOptions.UseMcp
+            ? mcpRegistry
+            : new McpRegistry(new SimpleMcpConnectionPool());
         var agent = new AgentBuilder(agentConfig)
             .WithLlm(options.LlmClient)
             .WithToolRegistry(options.ToolRegistry)
-            .WithSkillRegistry(options.SkillRegistry)
-            .WithMcpRegistry(mcpRegistry)
+            .WithSkillRegistry(skillRegistry)
+            .WithMcpRegistry(effectiveMcpRegistry)
             .WithContextManager(contextManager)
             .WithMemoryManager(memoryManager)
             .WithMessageStore(_messageStorage)

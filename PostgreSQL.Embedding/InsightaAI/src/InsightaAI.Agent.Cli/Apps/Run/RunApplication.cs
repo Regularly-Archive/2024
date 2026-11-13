@@ -28,11 +28,8 @@ namespace InsightaAI.Agent.Cli.Run;
 /// </summary>
 public sealed class RunApplication
 {
-    private static readonly string[] SkillToolNames = ["activate_skill", "list_skills"];
-    private static readonly string[] McpToolNames = ["list_mcp_tools", "activate_mcp_tool", "deactivate_mcp_tool"];
-    private static readonly string[] MemoryToolNames =
-        ["save_memory", "update_memory", "delete_memory", "search_memory", "get_user_profile"];
     private static readonly string[] TodoToolNames = InsightaAI.Agent.Tools.BuiltIn.TodoToolNames.All.ToArray();
+    // skills/mcp/memory 分组名单已迁移：AgentCapabilityOptions.ToExcludedToolNames（能力开关转译）
     // 裁剪名单已迁移 CliAgentRuntime.NonInteractiveDeniedTools（含放行档豁免，设计 §2.1）
 
     // 项目注册表（~/.insighta/projects.json）：新建会话时按归一化 workdir upsert 并记录 ProjectId
@@ -395,6 +392,7 @@ public sealed class RunApplication
             insightaDefinition,
             request.AllowedToolNames);
 
+        var capabilities = AgentCapabilityOptions.FromSubagentRequest(insightaDefinition.Capabilities, hostTools);
         var options = new AgentCreationOptions
         {
             Config = _config,
@@ -406,7 +404,8 @@ public sealed class RunApplication
             SummaryService = _runtime.CreateSummaryService(auth, modelReference),
             McpRegistry = _runtime.CreateMcpRegistry(),
             EnableInteractiveToolPermission = false,
-            AgentConfigOverride = CreateProfile(insightaDefinition, model)
+            CapabilityOptions = capabilities,
+            AgentConfigOverride = CreateProfile(insightaDefinition, model, capabilities)
         };
 
         return new ResolvedProfile(client, options);
@@ -556,59 +555,42 @@ public sealed class RunApplication
         return registry;
     }
 
-    private static AgentConfig CreateProfile(InsightaSubagentDefinition definition, ModelEntry model)
+    private static AgentConfig CreateProfile(
+        InsightaSubagentDefinition definition,
+        ModelEntry model,
+        AgentCapabilityOptions capabilities)
     {
-        var excludedToolNames = CreateExcludedToolNames(definition.Capabilities);
         return new AgentConfig
         {
             Id = definition.Id,
             Name = definition.Name,
             Model = model.ModelId,
-            CustomInstructions = AppendRuntimeConstraints(definition.Instructions, excludedToolNames),
+            CustomInstructions = AppendRuntimeConstraints(definition.Instructions, capabilities),
             MaxTokens = definition.MaxTokens,
             MaxToolRounds = definition.MaxToolRounds ?? 15,
             IncludeProjectInstructions = definition.IncludeProjectInstructions,
-            ExcludedToolNames = excludedToolNames
+            // 硬规则无条件排除：委派族（深度限 1）与 todo（子代理无会话清单语义）。
+            // capabilities 组的排除由 AgentFactory 统一追加（CapabilityOptions.ToExcludedToolNames）。
+            ExcludedToolNames = [.. DelegationToolNames.All, .. TodoToolNames]
         };
-    }
-
-    private static IReadOnlyList<string> CreateExcludedToolNames(InsightaSubagentCapabilities requested)
-    {
-        var excluded = new List<string>(DelegationToolNames.All);
-        AddGroupWhenUnavailable(excluded, requested.EnableSkills, SkillToolNames);
-        AddGroupWhenUnavailable(excluded, requested.EnableMcp, McpToolNames);
-        AddGroupWhenUnavailable(excluded, requested.EnableMemory, MemoryToolNames);
-        // todo 工具随会话语义走：子代理无会话清单语义，始终排除（与 CliInsightaSubagentAdapter 同源名单）
-        excluded.AddRange(TodoToolNames);
-        return excluded;
-    }
-
-    private static void AddGroupWhenUnavailable(
-        List<string> excluded,
-        bool requested,
-        IReadOnlyList<string> toolNames)
-    {
-        if (!requested)
-            excluded.AddRange(toolNames);
     }
 
     private static string AppendRuntimeConstraints(
         string instructions,
-        IReadOnlyList<string> excludedToolNames)
+        AgentCapabilityOptions capabilities)
     {
         var constraints = new List<string>
         {
             "This invocation cannot delegate work to another agent.",
             "This invocation is non-interactive; no tool approval prompt is available."
         };
-        if (IsGroupExcluded(excludedToolNames, SkillToolNames))
+        if (!capabilities.UseSkills)
             constraints.Add("Skill tools are unavailable. Do not attempt to list or activate skills.");
-        if (IsGroupExcluded(excludedToolNames, McpToolNames))
+        if (!capabilities.UseMcp)
             constraints.Add("MCP tools are unavailable. Do not attempt to discover or activate MCP tools.");
-        if (IsGroupExcluded(excludedToolNames, MemoryToolNames))
+        if (!capabilities.UseMemory)
             constraints.Add("Memory tools are unavailable. Do not attempt to search or change memories.");
-        if (IsGroupExcluded(excludedToolNames, TodoToolNames))
-            constraints.Add("Todo tools are unavailable. Do not attempt to read or write the session task list.");
+        constraints.Add("Todo tools are unavailable. Do not attempt to read or write the session task list.");
         constraints.Add("Use only the tools exposed in this invocation.");
 
         var section = "### Runtime constraints\n" +
@@ -616,13 +598,6 @@ public sealed class RunApplication
         return string.IsNullOrWhiteSpace(instructions)
             ? section
             : $"{instructions.TrimEnd()}\n\n{section}";
-    }
-
-    private static bool IsGroupExcluded(
-        IReadOnlyList<string> excludedToolNames,
-        IReadOnlyList<string> group)
-    {
-        return group.All(excludedToolNames.Contains);
     }
 
     private void ValidateConfig()

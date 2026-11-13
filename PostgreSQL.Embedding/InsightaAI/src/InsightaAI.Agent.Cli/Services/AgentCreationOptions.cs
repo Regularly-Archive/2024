@@ -49,6 +49,13 @@ public sealed record AgentCreationOptions
     /// </summary>
     public PermissionPolicy PermissionPolicy { get; init; } = PermissionPolicy.Default;
     /// <summary>
+    /// Capability switches (skills/mcp/memory/planning/AGENTS.md), grant semantics with
+    /// everything on by default — construct with reductions for subagent token trimming
+    /// (cli-runtime-foundation-design.md §3.1). AgentFactory translates switched-off
+    /// groups into AgentConfig.ExcludedToolNames and empty registries.
+    /// </summary>
+    public AgentCapabilityOptions CapabilityOptions { get; init; } = AgentCapabilityOptions.Full;
+    /// <summary>
     /// Host-validated child Agent profile. CLI-owned identity, security and working-directory values remain authoritative.
     /// </summary>
     public AgentConfig? AgentConfigOverride { get; init; }
