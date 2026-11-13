@@ -272,9 +272,10 @@ public sealed class CliInsightaSubagentAdapter : ISubagentAdapter
             MaxTokens = definition.MaxTokens,
             MaxToolRounds = definition.MaxToolRounds ?? 15,
             IncludeProjectInstructions = definition.IncludeProjectInstructions,
-            // 硬规则无条件排除：委派族（深度限 1）与 todo（父会话状态，子会话清单对父不可见）。
+            // 硬规则无条件排除：todo（父会话状态，子会话清单对父不可见）。委派族已由
+            // 正向投影结构性移出子代理 registry（设计 §4），黑名单不再承担该职责；
             // capabilities 组的排除由 AgentFactory 统一追加（CapabilityOptions.ToExcludedToolNames）。
-            ExcludedToolNames = [.. DelegationToolNames.All, .. TodoToolNames]
+            ExcludedToolNames = [.. TodoToolNames]
         };
     }
 
@@ -305,29 +306,16 @@ public sealed class CliInsightaSubagentAdapter : ISubagentAdapter
         InsightaSubagentDefinition definition,
         IReadOnlyList<string>? requestToolNames)
     {
-        var permittedNames = (definition.ToolNames ?? []).AsEnumerable();
-        if (requestToolNames is not null)
-        {
-            var requestedNames = requestToolNames.Distinct(StringComparer.Ordinal).ToArray();
-            var unknownNames = requestedNames.Except(definition.ToolNames ?? [], StringComparer.Ordinal).ToArray();
-            if (unknownNames.Length > 0)
-            {
-                throw new InvalidOperationException(
-                    $"Subagent definition '{definition.Id}' does not allow requested tool(s): " +
-                    string.Join(", ", unknownNames.Select(name => $"'{name}'")));
-            }
-
-            permittedNames = permittedNames.Where(requestedNames.Contains);
-        }
-
-        var registry = new ToolRegistry();
-        foreach (var toolName in permittedNames.Distinct(StringComparer.Ordinal))
-        {
-            var tool = _template.ToolRegistry.GetExecutor(toolName)
-                ?? throw new InvalidOperationException(
-                    $"Subagent definition '{definition.Id}' requests tool '{toolName}', but the CLI host has not registered it.");
-            registry.Register(tool);
-        }
+        // 正向投影统一入口（设计 §4）：委派族结构性消失，池缺失按交集静默丢弃。
+        // descriptor 声明的 ask_user 以 no-op 承接（D6）——子代理无人值守语义与
+        // run profile 投影一致，也避免旧 descriptor 声明 ask_user 时静默丢失询问能力。
+        var registry = CliAgentRuntime.CreateSubagentToolPool(
+            definition.Id,
+            definition.ToolNames,
+            _template.ToolRegistry,
+            requestToolNames);
+        if (definition.ToolNames is { Count: > 0 } && definition.ToolNames.Contains("ask_user", StringComparer.Ordinal))
+            registry.Register(new AskUserTool((_, _, _) => Task.FromResult(CliAgentRuntime.NoOpAskAnswer)));
         return registry;
     }
 

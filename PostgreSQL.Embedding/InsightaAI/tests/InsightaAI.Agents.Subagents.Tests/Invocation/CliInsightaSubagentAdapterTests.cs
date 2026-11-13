@@ -147,11 +147,14 @@ public sealed class CliInsightaSubagentAdapterTests : IDisposable
     }
 
     [Fact]
-    public async Task InvokeAsync_MissingDescriptorTool_FailsBeforeCreatingChildSession()
+    public async Task InvokeAsync_MissingDescriptorTool_IsDroppedByIntersection()
     {
-        var storage = new JsonlMessageStorage(_storagePath);
+        // 正向投影交集语义（设计 §4）：descriptor 列了池中不存在的工具 → 静默丢弃
+        // 而非报错（委派族同机制结构性消失）；越界 allowed-tools 仍显式报错
+        //（见 Rejects_Requested_Tool_Outside_Definition，先于建子会话失败的不变式由其保留）。
+        var factory = new RecordingAgentFactory();
         var adapter = new CliInsightaSubagentAdapter(
-            new RecordingAgentFactory(), storage, CreateLlmFactory(), CreateTemplate(new ToolRegistry()));
+            factory, new JsonlMessageStorage(_storagePath), CreateLlmFactory(), CreateTemplate(new ToolRegistry()));
         var definition = new InsightaSubagentDefinition
         {
             Id = "reviewer",
@@ -159,12 +162,12 @@ public sealed class CliInsightaSubagentAdapterTests : IDisposable
             ToolNames = ["write_file"]
         };
 
-        var exception = await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            adapter.InvokeAsync(CreateRequest(definition)));
+        var result = await adapter.InvokeAsync(CreateRequest(definition));
 
-        Assert.Contains("reviewer", exception.Message, StringComparison.Ordinal);
-        Assert.Contains("write_file", exception.Message, StringComparison.Ordinal);
-        Assert.Empty(await storage.GetSessionsAsync());
+        Assert.Equal(SubagentInvocationStatus.Completed, result.Status);
+        Assert.NotNull(factory.Options);
+        Assert.Null(factory.Options!.ToolRegistry.GetExecutor("write_file"));
+        Assert.Empty(factory.Options.ToolRegistry.GetDefinitions());
     }
 
     [Fact]

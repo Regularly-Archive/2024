@@ -53,6 +53,41 @@ public sealed class CliAgentRuntimeTests
     }
 
     [Fact]
+    public void CreateSubagentToolPool_DropsDelegationFamilyStructurally()
+    {
+        // 正向投影（设计 §4）：descriptor 即便声明委派族也不进子代理 registry，
+        // 深度限 1 由结构保证，ExcludedToolNames 黑名单不再承担该职责。
+        var runtime = CreateRuntime();
+        var pool = runtime.CreateHostToolPool();
+        var registry = CliAgentRuntime.CreateSubagentToolPool(
+            "probe",
+            ["read_file", .. DelegationToolNames.All],
+            pool);
+        var names = registry.GetDefinitions().Select(d => d.Name).ToHashSet(StringComparer.Ordinal);
+
+        Assert.Contains("read_file", names);
+        foreach (var delegation in DelegationToolNames.All)
+            Assert.DoesNotContain(delegation, names);
+    }
+
+    [Fact]
+    public void CreateSubagentToolPool_AllowedToolsOnlyNarrow_AndRejectsOutOfRange()
+    {
+        var runtime = CreateRuntime();
+        var pool = runtime.CreateHostToolPool();
+
+        var registry = CliAgentRuntime.CreateSubagentToolPool(
+            "probe", ["read_file", "grep"], pool, ["read_file"]);
+        var names = registry.GetDefinitions().Select(d => d.Name).ToHashSet(StringComparer.Ordinal);
+        Assert.Contains("read_file", names);
+        Assert.DoesNotContain("grep", names);
+
+        // 越界请求（descriptor 未声明）显式报错
+        Assert.Throws<InvalidOperationException>(() =>
+            CliAgentRuntime.CreateSubagentToolPool("probe", ["read_file"], pool, ["grep"]));
+    }
+
+    [Fact]
     public void CreateHostToolPool_RespectsEnableBuiltInToolsSwitch()
     {
         var disabled = CreateRuntime(new CliConfig { EnableBuiltInTools = false });

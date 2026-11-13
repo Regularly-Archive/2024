@@ -551,40 +551,18 @@ public sealed class RunApplication
             ?? throw new InvalidOperationException($"Model '{modelId}' is not configured.");
     }
 
-    private static ToolRegistry CreateProfileToolRegistry(
+    private ToolRegistry CreateProfileToolRegistry(
         ToolRegistry hostTools,
         InsightaSubagentDefinition definition,
         IReadOnlyList<string>? allowedToolNames)
     {
-        var permitted = definition.ToolNames.AsEnumerable();
-        if (allowedToolNames is not null)
-        {
-            var allowed = allowedToolNames.Distinct(StringComparer.Ordinal).ToArray();
-            var unknown = allowed.Except(definition.ToolNames, StringComparer.Ordinal).ToArray();
-            if (unknown.Length > 0)
-            {
-                throw new InvalidOperationException(
-                    $"--allowed-tools includes {string.Join(", ", unknown.Select(name => $"'{name}'"))}, " +
-                    $"but profile '{definition.Id}' does not allow it.");
-            }
-
-            permitted = permitted.Where(allowed.Contains);
-        }
-
-        var registry = new ToolRegistry();
-        foreach (var toolName in permitted.Distinct(StringComparer.Ordinal))
-        {
-            // ask_user 不在宿主池（AddBuiltInTools 不含交互工具）：descriptor 声明的 ask_user
-            // 由 ResolveProfileAsync 以 no-op ask 承接（D6，profile 恒 FullAccess），此处跳过宿主查找。
-            if (string.Equals(toolName, "ask_user", StringComparison.Ordinal))
-                continue;
-            var tool = hostTools.GetExecutor(toolName)
-                ?? throw new InvalidOperationException(
-                    $"Subagent profile '{definition.Id}' requests unavailable tool '{toolName}'.");
-            registry.Register(tool);
-        }
-
-        return registry;
+        // 正向投影统一入口（设计 §4）：委派族结构性消失，池缺失按交集静默丢弃。
+        // descriptor 声明的 ask_user 由 ResolveProfileAsync 以 no-op 承接（D6）。
+        return CliAgentRuntime.CreateSubagentToolPool(
+            definition.Id,
+            definition.ToolNames,
+            hostTools,
+            allowedToolNames);
     }
 
     private static AgentConfig CreateProfile(
@@ -601,9 +579,10 @@ public sealed class RunApplication
             MaxTokens = definition.MaxTokens,
             MaxToolRounds = definition.MaxToolRounds ?? 15,
             IncludeProjectInstructions = definition.IncludeProjectInstructions,
-            // 硬规则无条件排除：委派族（深度限 1）与 todo（子代理无会话清单语义）。
+            // 硬规则无条件排除：todo（子代理无会话清单语义）。委派族已由正向投影结构性
+            // 移出子代理 registry（设计 §4），黑名单不再承担该职责；
             // capabilities 组的排除由 AgentFactory 统一追加（CapabilityOptions.ToExcludedToolNames）。
-            ExcludedToolNames = [.. DelegationToolNames.All, .. TodoToolNames]
+            ExcludedToolNames = [.. TodoToolNames]
         };
     }
 
