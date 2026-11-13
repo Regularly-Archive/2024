@@ -57,6 +57,7 @@ public sealed class ChatApplication : IChatApplication
     private readonly InsightaAI.LLM.LlmClientFactory _llmClientFactory;
     private readonly CliConfig _config;
     private readonly CliBootstrap _bootstrap;
+    private readonly CliAgentRuntime _runtime;
     private readonly ChatRenderer _renderer = new();
 
     public ChatApplication(
@@ -64,13 +65,15 @@ public sealed class ChatApplication : IChatApplication
         IAgentFactory agentFactory,
         InsightaAI.LLM.LlmClientFactory llmClientFactory,
         CliConfig config,
-        CliBootstrap bootstrap)
+        CliBootstrap bootstrap,
+        CliAgentRuntime? runtime = null)
     {
         _storage = storage;
         _agentFactory = agentFactory;
         _llmClientFactory = llmClientFactory;
         _config = config;
         _bootstrap = bootstrap;
+        _runtime = runtime ?? new CliAgentRuntime(config, storage, agentFactory, llmClientFactory);
     }
 
     /// <summary>
@@ -112,15 +115,15 @@ public sealed class ChatApplication : IChatApplication
         // 全局 provider 仅服务新建会话快照；resume 场景在会话获取后按 overrides 重新解析
         var (globalProvider, _) = config.ParsePrimaryModel();
 
-        // 创建工具注册表
+        // 创建工具注册表（ask_user 是宿主域交互工具，注册留在 chat 侧；底座池不含它）
         var toolRegistry = CreateToolRegistry();
 
         // 创建 SkillRegistry
-        var skillRegistry = CreateSkillRegistry();
+        var skillRegistry = _runtime.CreateSkillRegistry();
         var availableSkills = await skillRegistry.ListAllSkillsAsync();
 
         // 创建 McpRegistry
-        var mcpRegistry = CreateMcpRegistry();
+        var mcpRegistry = _runtime.CreateMcpRegistry();
 
         // 获取或创建会话（先获取 sessionId）
         var session = await GetOrCreateSessionAsync(sessionId, continueLast, config, globalProvider);
@@ -149,7 +152,7 @@ public sealed class ChatApplication : IChatApplication
             return 1;
         }
 
-        var summaryService = CreateSummaryService(config, auth, _llmClientFactory);
+        var summaryService = _runtime.CreateSummaryService(auth);
         var userId = AgentFactory.GetOrCreateUserId();
 
         // 创建 Agent（传入 sessionId 以注册会话记忆钩子）
@@ -167,7 +170,7 @@ public sealed class ChatApplication : IChatApplication
             UserId = userId,
             ThinkingPreference = primaryThinking
         };
-        RegisterDelegationTool(toolRegistry, agentOptions);
+        _runtime.AttachDelegationTools(toolRegistry, agentOptions);
         var agent = await _agentFactory.CreateAsync(agentOptions);
 
         // 显示欢迎信息（thinking 归一化为小写档位，null = 模型默认 → default）
@@ -460,7 +463,7 @@ public sealed class ChatApplication : IChatApplication
             UserId = userId,
             ThinkingPreference = thinkingPreference
         };
-        RegisterDelegationTool(toolRegistry, agentOptions);
+        _runtime.AttachDelegationTools(toolRegistry, agentOptions);
         var newAgent = await _agentFactory.CreateAsync(agentOptions);
 
         // 落盘切换（设计 §7）：overrides 固化基准（§6.5 旧会话）+ 新主模型；兼容字段由 UpdateModelOverridesAsync 同步。
@@ -571,8 +574,7 @@ public sealed class ChatApplication : IChatApplication
 
     private ToolRegistry CreateToolRegistry()
     {
-        var registry = new ToolRegistry();
-        registry.AddBuiltInTools(parallelToolExecution: _config.ParallelToolExecution);
+        var registry = _runtime.CreateHostToolPool();
 
         // 注册 ask_user 工具
         registry.Register(new AskUserTool(async (question, choices, multipleSelect) =>
@@ -616,49 +618,6 @@ public sealed class ChatApplication : IChatApplication
 
                 return selected;
             }
-    }
-
-    private void RegisterDelegationTool(ToolRegistry toolRegistry, AgentCreationOptions template)
-    {
-        var adapter = new CliInsightaSubagentAdapter(_agentFactory, _storage, _llmClientFactory, template);
-        var piAdapter = new CliPiSubagentAdapter(storage: _storage);
-        var dispatcher = new SubagentDispatcher([adapter, piAdapter]);
-        var catalog = new LocalSubagentDefinitionStore();
-        var handler = new CliSubagentDelegationHandler(catalog, dispatcher, template.UserId!);
-        toolRegistry.Register(new DelegateTool(handler));
-        toolRegistry.Register(new BatchDelegateTool(handler));
-    }
-
-    private static ISummaryService CreateSummaryService(
-        CliConfig config,
-        AuthConfig auth,
-        InsightaAI.LLM.LlmClientFactory llmClientFactory)
-    {
-        Func<string, ILlmClient> clientFactory = modelRef => LlmClientFactory.Create(llmClientFactory, auth, config, modelRef);
-        return new SummaryService(new SummaryOptions
-        {
-            Model = config.SecondaryModel ?? config.PrimaryModel,
-            ClientFactory = clientFactory
-        });
-    }
-
-    private static SkillRegistry CreateSkillRegistry()
-    {
-        var registry = new SkillRegistry();
-
-        // 就近原则：项目级 Skills 先注册，同名时项目生效、全局被遮蔽
-        if (Directory.Exists(CliConfig.ProjectSkillsDir))
-        {
-            registry.RegisterProvider(new LocalSkillProvider(CliConfig.ProjectSkillsDir));
-        }
-
-        // 全局 Skills 后注册
-        if (Directory.Exists(CliConfig.GlobalSkillsDir))
-        {
-            registry.RegisterProvider(new LocalSkillProvider(CliConfig.GlobalSkillsDir));
-        }
-
-        return registry;
     }
 
     private async Task<ChatSession?> GetOrCreateSessionAsync(string? sessionId, bool continueLast, CliConfig config, string providerName)
@@ -712,41 +671,6 @@ public sealed class ChatApplication : IChatApplication
         {
             _renderer.ShowWarning(CliStrings.Format("ChatWorkDirMissingFormat", workDir ?? string.Empty));
         }
-    }
-
-    private static McpRegistry? CreateMcpRegistry()
-    {
-        var globalConfigPath = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
-            ".agents",
-            "mcp.json");
-        var projectConfigPath = Path.Combine(
-            Directory.GetCurrentDirectory(),
-            ".agents",
-            "mcp.json");
-
-        var globalExists = File.Exists(globalConfigPath);
-        var projectExists = File.Exists(projectConfigPath);
-
-        if (!globalExists && !projectExists)
-        {
-            return null;
-        }
-
-        var pool = new SimpleMcpConnectionPool();
-        var registry = new McpRegistry(pool);
-
-        if (globalExists)
-        {
-            registry.RegisterProvider(new JsonMcpServerProvider(globalConfigPath));
-        }
-
-        if (projectExists)
-        {
-            registry.RegisterProvider(new JsonMcpServerProvider(projectConfigPath));
-        }
-
-        return registry;
     }
 
     /// <summary>

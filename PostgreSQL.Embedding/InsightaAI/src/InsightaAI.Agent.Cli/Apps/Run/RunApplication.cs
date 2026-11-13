@@ -52,6 +52,7 @@ public sealed class RunApplication
     private readonly AuthConfig _auth;
     private readonly Func<AuthConfig, string?, ILlmClient> _clientFactory;
     private readonly Func<string, CancellationToken, ValueTask<SubagentDefinition?>> _profileResolver;
+    private readonly CliAgentRuntime _runtime;
 
     public RunApplication(
         IMessageStorage storage,
@@ -76,6 +77,8 @@ public sealed class RunApplication
             : Services.LlmClientFactory.Create(llmClientFactory, credentials, _config, modelReference));
         _profileResolver = profileResolver ?? ((profileId, cancellationToken) =>
             new LocalSubagentDefinitionStore().FindAsync(profileId, cancellationToken));
+        // 装配底座（chat/run 共用，设计 §3）：clientFactory 覆盖透传，保留测试 fake 客户端装配面
+        _runtime = new CliAgentRuntime(_config, _storage, _agentFactory, llmClientFactory, clientFactory);
     }
 
     public async Task<RunExecutionResult> ExecuteAsync(
@@ -122,7 +125,7 @@ public sealed class RunApplication
             else
             {
                 var toolRegistry = request.Permission == RunPermissionMode.Ipc
-                    ? CreateHostToolRegistry()
+                    ? _runtime.CreateHostToolPool()
                     : CreateDefaultRunToolRegistry();
                 if (request.Permission == RunPermissionMode.Ipc)
                 {
@@ -190,16 +193,16 @@ public sealed class RunApplication
                     LlmClient = client,
                     Model = primaryEntry,
                     ToolRegistry = toolRegistry,
-                    SkillRegistry = CreateSkillRegistry(),
-                    SummaryService = CreateSummaryService(_auth, modelReference: secondaryRef),
-                    McpRegistry = CreateMcpRegistry(),
+                    SkillRegistry = _runtime.CreateSkillRegistry(),
+                    SummaryService = _runtime.CreateSummaryService(_auth, modelReference: secondaryRef),
+                    McpRegistry = _runtime.CreateMcpRegistry(),
                     EnableInteractiveToolPermission = false,
                     ThinkingPreference = primaryThinking,
                     VisionModelOverride = visionRef,
                     SessionId = session.SessionId
                 };
 
-                RegisterDelegationTool(toolRegistry, options);
+                _runtime.AttachDelegationTools(toolRegistry, options);
             }
 
             // The host (desktop) refreshes its session list as soon as the run completes, so
@@ -369,7 +372,7 @@ public sealed class RunApplication
         var model = _config.GetModel(modelReference);
         var client = _clientFactory(auth, modelReference);
 
-        var hostTools = CreateHostToolRegistry();
+        var hostTools = _runtime.CreateHostToolPool();
         var toolRegistry = CreateProfileToolRegistry(
             hostTools,
             insightaDefinition,
@@ -382,9 +385,9 @@ public sealed class RunApplication
             LlmClient = client,
             Model = model,
             ToolRegistry = toolRegistry,
-            SkillRegistry = CreateSkillRegistry(),
-            SummaryService = CreateSummaryService(auth, modelReference),
-            McpRegistry = CreateMcpRegistry(),
+            SkillRegistry = _runtime.CreateSkillRegistry(),
+            SummaryService = _runtime.CreateSummaryService(auth, modelReference),
+            McpRegistry = _runtime.CreateMcpRegistry(),
             EnableInteractiveToolPermission = false,
             AgentConfigOverride = CreateProfile(insightaDefinition, model)
         };
@@ -506,25 +509,9 @@ public sealed class RunApplication
 
     private ToolRegistry CreateDefaultRunToolRegistry()
     {
-        var registry = new ToolRegistry();
-        if (_config.EnableBuiltInTools)
-            registry.AddBuiltInTools(parallelToolExecution: _config.ParallelToolExecution);
-
+        // 非交互默认裁剪（run 过渡态语义；Phase 2 收束后此路径随 RunPermissionMode 一并删除）
+        var registry = _runtime.CreateHostToolPool();
         return registry.Exclude(NonInteractiveDefaultDeniedTools);
-    }
-
-    private ToolRegistry CreateHostToolRegistry()
-    {
-        var registry = new ToolRegistry();
-        if (_config.EnableBuiltInTools)
-            registry.AddBuiltInTools(parallelToolExecution: _config.ParallelToolExecution);
-
-        // ask_user is intentionally not excluded: it is not part of AddBuiltInTools, and IPC mode
-        // registers it explicitly with an IPC-backed handler. Excluded names also reject later
-        // Register() calls, so keeping it here would block the IPC registration.
-        // 这里取消了对 delegate 以及 delegate_batch 的限制处理
-        return registry;
-        //return registry.Exclude(DelegationToolNames.All);
     }
 
     private static ToolRegistry CreateProfileToolRegistry(
@@ -628,49 +615,6 @@ public sealed class RunApplication
         return group.All(excludedToolNames.Contains);
     }
 
-    private static SkillRegistry CreateSkillRegistry()
-    {
-        var registry = new SkillRegistry();
-        // 就近原则：项目级 Skills 先注册，同名时项目生效、全局被遮蔽
-        if (Directory.Exists(CliConfig.ProjectSkillsDir))
-            registry.RegisterProvider(new InsightaAI.Agent.Skills.Local.LocalSkillProvider(CliConfig.ProjectSkillsDir));
-        if (Directory.Exists(CliConfig.GlobalSkillsDir))
-            registry.RegisterProvider(new InsightaAI.Agent.Skills.Local.LocalSkillProvider(CliConfig.GlobalSkillsDir));
-        return registry;
-    }
-
-    private static McpRegistry? CreateMcpRegistry()
-    {
-        var globalPath = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
-            ".agents", "mcp.json");
-        var projectPath = Path.Combine(Directory.GetCurrentDirectory(), ".agents", "mcp.json");
-        if (!File.Exists(globalPath) && !File.Exists(projectPath))
-            return null;
-
-        var registry = new McpRegistry(new SimpleMcpConnectionPool());
-        if (File.Exists(globalPath))
-            registry.RegisterProvider(new InsightaAI.Agent.Mcp.Local.JsonMcpServerProvider(globalPath));
-        if (File.Exists(projectPath))
-            registry.RegisterProvider(new InsightaAI.Agent.Mcp.Local.JsonMcpServerProvider(projectPath));
-        return registry;
-    }
-
-    private ISummaryService CreateSummaryService(
-        AuthConfig auth, string? modelReference = null, string? secondaryModel = null)
-    {
-        // secondaryModel 覆盖 config secondary_model：校验后仍以模型引用（provider/model key）传递
-        if (secondaryModel is not null && modelReference is null)
-            _config.EnsureModelUsable(auth, secondaryModel, "--secondary-model");
-
-        var model = modelReference ?? secondaryModel ?? _config.SecondaryModel ?? _config.PrimaryModel;
-        return new SummaryService(new SummaryOptions
-        {
-            Model = model,
-            ClientFactory = reference => _clientFactory(auth, reference)
-        });
-    }
-
     private void ValidateConfig()
     {
         if (string.IsNullOrWhiteSpace(_config.PrimaryModel))
@@ -728,24 +672,4 @@ public sealed class RunApplication
     }
 
     private sealed record ResolvedProfile(ILlmClient Client, AgentCreationOptions Options);
-
-    private void RegisterDelegationTool(ToolRegistry toolRegistry, AgentCreationOptions template)
-    {
-        // 委派基线（交接 §4 方案 A）：子代理是静态预授权——descriptor 显式声明 toolNames
-        // 才授予，不应继承主 Agent 的非交互裁剪名单；主 Agent registry 保持裁剪不动。
-        // 复用容器注入的 LlmClientFactory（共享 resilience HttpClient），与 chat 侧同源。
-        var delegationTemplate = template with
-        {
-            ToolRegistry = CreateHostToolRegistry(),
-            UserId = AgentFactory.GetOrCreateUserId()
-        };
-
-        var adapter = new CliInsightaSubagentAdapter(_agentFactory, _storage, _llmClientFactory, delegationTemplate);
-        var piAdapter = new CliPiSubagentAdapter(storage: _storage);
-        var dispatcher = new SubagentDispatcher([adapter, piAdapter]);
-        var catalog = new LocalSubagentDefinitionStore();
-        var handler = new CliSubagentDelegationHandler(catalog, dispatcher, delegationTemplate.UserId!);
-        toolRegistry.Register(new DelegateTool(handler));
-        toolRegistry.Register(new BatchDelegateTool(handler));
-    }
 }

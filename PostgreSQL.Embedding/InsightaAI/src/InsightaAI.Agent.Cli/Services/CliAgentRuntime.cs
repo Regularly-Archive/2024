@@ -1,0 +1,153 @@
+﻿using InsightaAI.Agent.Abstractions;
+using InsightaAI.Agent.Context.Summary;
+using InsightaAI.Agent.Cli.Models;
+using InsightaAI.Agent.Extensions;
+using InsightaAI.Agent.Mcp;
+using InsightaAI.Agent.Mcp.Local;
+using InsightaAI.Agent.Skills;
+using InsightaAI.Agent.Skills.Local;
+using InsightaAI.Agent.Storage;
+using InsightaAI.Agent.Tools;
+using InsightaAI.Agents.Subagents.Invocation;
+using InsightaAI.LLM.Abstractions;
+
+namespace InsightaAI.Agent.Cli.Services;
+
+/// <summary>
+/// CLI Agent 运行时底座：chat / run 共用的装配内核
+/// （docs/architecture/cli-runtime-foundation-design.md §3）。
+/// 消除两个 Application 的抄写——委派装配、Skill/Mcp registry、SummaryService、
+/// host 工具池各只有一份。交互设施（审批 hook、ask_user）按（通道 × 策略）派生，
+/// 于 Step 2 落地；本类只收敛无策略维度的装配。
+/// </summary>
+/// <remarks>
+/// 依赖注入边界（设计 §3.0）：本类经 Program.cs 注册为 Scoped（跟随 Scoped
+/// IAgentFactory）；测试路径可通过构造直接实例化。<paramref name="clientFactory"/>
+/// 可选注入保留 RunProtocolTests 的 fake 客户端装配面。
+/// </remarks>
+public sealed class CliAgentRuntime
+{
+    private readonly CliConfig _config;
+    private readonly IMessageStorage _storage;
+    private readonly IAgentFactory _agentFactory;
+    private readonly InsightaAI.LLM.LlmClientFactory _llmClientFactory;
+    private readonly Func<AuthConfig, string?, ILlmClient>? _clientFactory;
+
+    public CliAgentRuntime(
+        CliConfig config,
+        IMessageStorage storage,
+        IAgentFactory agentFactory,
+        InsightaAI.LLM.LlmClientFactory llmClientFactory,
+        Func<AuthConfig, string?, ILlmClient>? clientFactory = null)
+    {
+        ArgumentNullException.ThrowIfNull(config);
+        ArgumentNullException.ThrowIfNull(storage);
+        ArgumentNullException.ThrowIfNull(agentFactory);
+        ArgumentNullException.ThrowIfNull(llmClientFactory);
+        _config = config;
+        _storage = storage;
+        _agentFactory = agentFactory;
+        _llmClientFactory = llmClientFactory;
+        _clientFactory = clientFactory;
+    }
+
+    /// <summary>
+    /// 全量工具池。**每次调用返回独立实例**（含独立的 FileReadState 等工具内状态）：
+    /// 主 Agent 与子代理不共享工具实例；委派链为每次装配再取新池。
+    /// 依据：子代理是独立会话与独立上下文，共享可变工具状态会引入隐式耦合
+    /// （如 edit_file 读到另一会话留下的过期缓存）；独立池完全隔离、可推理，
+    /// 代价仅为每次 12 个工具实例的构造，可忽略。
+    /// </summary>
+    public ToolRegistry CreateHostToolPool()
+    {
+        var registry = new ToolRegistry();
+        if (_config.EnableBuiltInTools)
+            registry.AddBuiltInTools(parallelToolExecution: _config.ParallelToolExecution);
+
+        return registry;
+    }
+
+    /// <summary>
+    /// 委派链装配（chat / run 单份）：adapter + dispatcher + handler + 两个委派工具
+    /// （DelegateTool / BatchDelegateTool，即 <see cref="DelegationToolNames"/> 全族）。
+    /// 子代理模板取独立新建的完整 host 池——静态预授权（descriptor 显式声明 toolNames
+    /// 才授予）与主 Agent 的工具裁剪正交，非交互裁剪名单不得牵连子代理
+    /// （explorer / researcher / reviewer 等模板依赖被裁的 web_fetch / bash）。
+    /// </summary>
+    public void AttachDelegationTools(ToolRegistry target, AgentCreationOptions template)
+    {
+        var delegationTemplate = template with
+        {
+            ToolRegistry = CreateHostToolPool(),
+            UserId = template.UserId ?? AgentFactory.GetOrCreateUserId()
+        };
+
+        var adapter = new CliInsightaSubagentAdapter(_agentFactory, _storage, _llmClientFactory, delegationTemplate);
+        var piAdapter = new CliPiSubagentAdapter(storage: _storage);
+        var dispatcher = new SubagentDispatcher([adapter, piAdapter]);
+        var catalog = new LocalSubagentDefinitionStore();
+        var handler = new CliSubagentDelegationHandler(catalog, dispatcher, delegationTemplate.UserId!);
+        target.Register(new DelegateTool(handler));
+        target.Register(new BatchDelegateTool(handler));
+    }
+
+    /// <summary>
+    /// Skill 注册表：就近原则——项目级 Skills 先注册，同名时项目生效、全局被遮蔽。
+    /// </summary>
+    public SkillRegistry CreateSkillRegistry()
+    {
+        var registry = new SkillRegistry();
+        if (Directory.Exists(CliConfig.ProjectSkillsDir))
+            registry.RegisterProvider(new LocalSkillProvider(CliConfig.ProjectSkillsDir));
+        if (Directory.Exists(CliConfig.GlobalSkillsDir))
+            registry.RegisterProvider(new LocalSkillProvider(CliConfig.GlobalSkillsDir));
+        return registry;
+    }
+
+    /// <summary>
+    /// MCP 注册表：全局 ~/.agents/mcp.json + 项目 .agents/mcp.json；两处均不存在时返回 null。
+    /// </summary>
+    public McpRegistry? CreateMcpRegistry()
+    {
+        var globalConfigPath = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+            ".agents",
+            "mcp.json");
+        var projectConfigPath = Path.Combine(Directory.GetCurrentDirectory(), ".agents", "mcp.json");
+        if (!File.Exists(globalConfigPath) && !File.Exists(projectConfigPath))
+            return null;
+
+        var registry = new McpRegistry(new SimpleMcpConnectionPool());
+        if (File.Exists(globalConfigPath))
+            registry.RegisterProvider(new JsonMcpServerProvider(globalConfigPath));
+        if (File.Exists(projectConfigPath))
+            registry.RegisterProvider(new JsonMcpServerProvider(projectConfigPath));
+        return registry;
+    }
+
+    /// <summary>
+    /// 摘要服务：模型解析链 modelReference &gt; secondaryModel &gt; 全局 secondary_model &gt; primary_model。
+    /// clientFactory 默认走容器注入的 LlmClientFactory（共享 resilience HttpClient）；
+    /// 构造函数注入的 clientFactory 覆盖保留测试装配面（RunProtocolTests fake 客户端）。
+    /// </summary>
+    public ISummaryService CreateSummaryService(
+        AuthConfig auth,
+        string? modelReference = null,
+        string? secondaryModel = null)
+    {
+        // secondaryModel 覆盖 config secondary_model：校验后仍以模型引用（provider/model key）传递
+        if (secondaryModel is not null && modelReference is null)
+            _config.EnsureModelUsable(auth, secondaryModel, "--secondary-model");
+
+        var model = modelReference ?? secondaryModel ?? _config.SecondaryModel ?? _config.PrimaryModel;
+        var clientFactory = _clientFactory
+            ?? ((credentials, reference) => reference is null
+                ? LlmClientFactory.Create(_llmClientFactory, credentials, _config)
+                : LlmClientFactory.Create(_llmClientFactory, credentials, _config, reference));
+        return new SummaryService(new SummaryOptions
+        {
+            Model = model,
+            ClientFactory = reference => clientFactory(auth, reference)
+        });
+    }
+}
