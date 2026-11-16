@@ -9,6 +9,15 @@ public sealed record SubagentProgressUpdate
     public SubagentOutputStream? Stream { get; init; }
     public int? Round { get; init; }
     public string? ToolName { get; init; }
+
+    /// <summary>子会话消息文件绝对路径（创建后即回填，运行中可点开）。</summary>
+    public string? SessionFile { get; init; }
+
+    /// <summary>子会话 id（desktop replay 入口）。</summary>
+    public string? ChildSessionId { get; init; }
+
+    /// <summary>运行状态快照（queued/running/done/failed/aborted），状态迁移时携带。</summary>
+    public string? Status { get; init; }
 }
 
 public enum SubagentProgressKind

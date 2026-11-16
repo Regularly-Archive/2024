@@ -1,5 +1,7 @@
 namespace InsightaAI.LLM.Models;
 
+using System.Text.Json.Serialization;
+
 /// <summary>
 /// 对话消息
 /// </summary>
@@ -22,6 +24,16 @@ public sealed record Message
 
     /// <summary>工具结果的结构化生命周期状态。</summary>
     public ToolResultState? ToolResultState { get; init; }
+
+    /// <summary>
+    /// 结构化 UI 载荷（如 delegate 的子代理运行明细）。与 ToolResultState 同族——非 Content
+    /// 属性，不参与 LLM 请求序列化（适配器只取 Role+Content）。生命周期随 Message：压缩
+    /// with 表达式 / 原引用保留时 Details 保留，消息被丢弃/替代时随之销毁。
+    /// 落盘经 ToMessageRecord → MessageRecord.Details；读回经 ToLlmMessage → 此属性。
+    /// [JsonIgnore] 纵深防御：即使 naive 全对象序列化也不泄漏到 LLM 请求。
+    /// </summary>
+    [JsonIgnore]
+    public object? Details { get; init; }
 
     /// <summary>时间戳</summary>
     public DateTimeOffset Timestamp { get; init; } = DateTimeOffset.UtcNow;

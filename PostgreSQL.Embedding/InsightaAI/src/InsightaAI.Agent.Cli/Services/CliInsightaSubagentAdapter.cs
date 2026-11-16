@@ -107,7 +107,10 @@ public sealed class CliInsightaSubagentAdapter : ISubagentAdapter
         await ReportProgressAsync(request.Progress, new SubagentProgressUpdate
         {
             Kind = SubagentProgressKind.Started,
-            Message = $"{definition.Name} started."
+            Message = $"{definition.Name} started.",
+            ChildSessionId = session.Id,
+            SessionFile = BuildSessionFilePath(session.Id),
+            Status = SubagentRunStatus.Running
         }, cancellationToken);
 
         AgentResult? result = null;
@@ -176,6 +179,24 @@ public sealed class CliInsightaSubagentAdapter : ISubagentAdapter
         if (string.IsNullOrEmpty(output))
             output = streamedOutput.ToString();
 
+        var invocationStatus = result.Status switch
+        {
+            AgentStatus.Completed => SubagentInvocationStatus.Completed,
+            _ => SubagentInvocationStatus.Failed
+        };
+
+        // 终态快照：让 progress 通道在 end 事件之前即携带最终状态（desktop 卡片实时定格）
+        await ReportProgressAsync(request.Progress, new SubagentProgressUpdate
+        {
+            Kind = SubagentProgressKind.Status,
+            Message = $"{definition.Name} {invocationStatus.ToString().ToLowerInvariant()}.",
+            ChildSessionId = session.Id,
+            SessionFile = BuildSessionFilePath(session.Id),
+            Status = invocationStatus == SubagentInvocationStatus.Completed
+                ? SubagentRunStatus.Done
+                : SubagentRunStatus.Failed
+        }, cancellationToken);
+
         return new SubagentInvocationResult
         {
             InvocationId = request.Context.InvocationId,
@@ -184,11 +205,7 @@ public sealed class CliInsightaSubagentAdapter : ISubagentAdapter
             Model = model.Entry.ModelId,
             ArtifactsDir = BuildArtifactsDirectory(session.Id),
             Usage = result.Usage,
-            Status = result.Status switch
-            {
-                AgentStatus.Completed => SubagentInvocationStatus.Completed,
-                _ => SubagentInvocationStatus.Failed
-            },
+            Status = invocationStatus,
             Output = output,
             Error = result.Error
         };

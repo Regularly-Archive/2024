@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Text;
 using InsightaAI.Agent.Storage;
+using InsightaAI.Agent.Tools;
 using InsightaAI.Agents.Subagents.Definitions;
 using InsightaAI.Agents.Subagents.Invocation;
 using InsightaAI.LLM.Models;
@@ -112,7 +113,8 @@ public sealed class CliPiSubagentAdapter : ISubagentAdapter
             await ReportProgressAsync(request.Progress, new SubagentProgressUpdate
             {
                 Kind = SubagentProgressKind.Started,
-                Message = $"{definition.Name} started."
+                Message = $"{definition.Name} started.",
+                Status = SubagentRunStatus.Running
             }, cancellationToken);
 
             var aborted = await ReadEventStreamAsync(process, request, definition, lastAssistantText, usageAccumulator, timeoutCts.Token);
@@ -149,7 +151,19 @@ public sealed class CliPiSubagentAdapter : ISubagentAdapter
         await stderrTask;
 
         var sessionFile = FindSessionFile(sessionDirectory);
-        return process.ExitCode == 0
+        var succeeded = process.ExitCode == 0;
+
+        // 终态快照（pi 会话文件在进程退出后才确定，此处回填）
+        await ReportProgressAsync(request.Progress, new SubagentProgressUpdate
+        {
+            Kind = SubagentProgressKind.Status,
+            Message = $"{definition.Name} {(succeeded ? "done" : "failed")}.",
+            SessionFile = sessionFile,
+            ChildSessionId = ExtractSessionId(sessionFile),
+            Status = succeeded ? SubagentRunStatus.Done : SubagentRunStatus.Failed
+        }, cancellationToken);
+
+        return succeeded
             ? new SubagentInvocationResult
             {
                 InvocationId = invocationId,

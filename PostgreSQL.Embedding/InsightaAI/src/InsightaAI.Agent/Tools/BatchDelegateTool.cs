@@ -33,11 +33,25 @@ public sealed record DelegationOutcome
         Metadata = result.Metadata
     };
 
-    public static DelegationOutcome Failure(string agentId, string error) => new()
+    public static DelegationOutcome Failure(string agentId, string task, string error) => new()
     {
         AgentId = agentId,
         Succeeded = false,
-        Text = error
+        Text = error,
+        Details = new SubagentToolResultDetails
+        {
+            Results =
+            [
+                new SubagentRunDetail
+                {
+                    Agent = agentId,
+                    Task = task,
+                    Status = SubagentRunStatus.Failed,
+                    ExitCode = 1,
+                    Error = error
+                }
+            ]
+        }
     };
 
     private static string FirstText(ToolResult result) =>
@@ -127,17 +141,25 @@ public sealed class BatchDelegateTool : ITool, IToolResultProjector
 
     public async Task<ToolResult> ExecuteAsync(IDictionary<string, object> args, ToolExecutionContext context)
     {
+        BatchProgressEmitter? emitter = null;
         try
         {
             var arguments = new ToolArgumentReader(Definition.Schema, args);
             var delegations = ReadDelegations(arguments);
 
-            var outcomes = await Task.WhenAll(delegations.Select(item => InvokeGatedAsync(item, context)));
+            emitter = new BatchProgressEmitter(context.Progress, delegations);
+            await emitter.EmitInitialAsync(context.CancellationToken);
+
+            var outcomes = await Task.WhenAll(
+                delegations.Select((item, slot) => InvokeGatedAsync(item, slot, context, emitter)));
 
             return Aggregate(delegations.Select(d => d.AgentId), outcomes);
         }
         catch (OperationCanceledException) when (context.CancellationToken.IsCancellationRequested)
         {
+            // best-effort 终态快照：非终态槽标 aborted（token 已取消，emitter 内部用 None）
+            if (emitter is not null)
+                await emitter.MarkAbortedAsync();
             throw;
         }
         catch (Exception ex)
@@ -184,14 +206,16 @@ public sealed class BatchDelegateTool : ITool, IToolResultProjector
     }
 
     /// <summary>
-    /// 并发闸门包装：超闸门的委托排队等待，失败隔离语义不变。
+    /// 并发闸门包装：超闸门的委托排队等待（queued 态可见），获取后标记 running。
     /// </summary>
-    private async Task<DelegationOutcome> InvokeGatedAsync(BatchDelegationItem item, ToolExecutionContext context)
+    private async Task<DelegationOutcome> InvokeGatedAsync(
+        BatchDelegationItem item, int slot, ToolExecutionContext context, BatchProgressEmitter emitter)
     {
         await _gate.WaitAsync(context.CancellationToken);
         try
         {
-            return await InvokeOneAsync(item, context);
+            await emitter.MarkRunningAsync(slot, context.CancellationToken);
+            return await InvokeOneAsync(item, slot, context, emitter);
         }
         finally
         {
@@ -199,11 +223,12 @@ public sealed class BatchDelegateTool : ITool, IToolResultProjector
         }
     }
 
-    private async Task<DelegationOutcome> InvokeOneAsync(BatchDelegationItem item, ToolExecutionContext context)
+    private async Task<DelegationOutcome> InvokeOneAsync(
+        BatchDelegationItem item, int slot, ToolExecutionContext context, BatchProgressEmitter emitter)
     {
         var childContext = context with
         {
-            Progress = new PrefixedProgressReporter(item.AgentId, context.Progress)
+            Progress = emitter.ForSlot(slot, item.AgentId)
         };
 
         try
@@ -223,7 +248,8 @@ public sealed class BatchDelegateTool : ITool, IToolResultProjector
         }
         catch (Exception ex)
         {
-            return DelegationOutcome.Failure(item.AgentId, ex.Message);
+            await emitter.MarkFailedAsync(slot, ex.Message, CancellationToken.None);
+            return DelegationOutcome.Failure(item.AgentId, item.Task, ex.Message);
         }
     }
 
@@ -257,10 +283,11 @@ public sealed class BatchDelegateTool : ITool, IToolResultProjector
             : ToolResult.FromText(text);
 
         // —— 结构化明细合并（ToolResult.Details，桌面事件通道）——
+        // Index = 1-based 槽位号（按请求顺序），消费端按位置匹配不做 agent 名模糊匹配。
         var runs = outcomes
-            .Select(o => o.Details)
-            .Where(d => d is not null)
-            .SelectMany(d => d!.Results)
+            .Select((o, i) => (Outcome: o, Slot: i + 1))
+            .Where(x => x.Outcome.Details is not null)
+            .SelectMany(x => x.Outcome.Details!.Results.Select(r => r with { Index = x.Slot }))
             .ToList();
         var details = runs.Count > 0
             ? new SubagentToolResultDetails { Results = runs }
@@ -308,19 +335,115 @@ public sealed class BatchDelegateTool : ITool, IToolResultProjector
         DefaultToolResultProjector.Instance.CreatePlaceholder(context);
 
     /// <summary>
-    /// Wraps the parent progress reporter so parallel subagent updates remain attributable:
-    /// output lines and status messages carry an "[agent_id] " prefix.
+    /// Batch full-snapshot emitter (#34 S1-P2, handoff §3.4): holds a request-ordered slot array,
+    /// merges each route's single-slot snapshot into a full ordered snapshot on every state
+    /// transition. Lock guarantees "state update + emit" atomicity and ordering across parallel
+    /// routes. Pure-text updates pass through with an "[agent_id] " prefix (terminal attribution);
+    /// structured snapshots carry no prefix (the agent field inside Details identifies the route).
     /// </summary>
-    private sealed class PrefixedProgressReporter(string agentId, IToolProgressReporter inner) : IToolProgressReporter
+    private sealed class BatchProgressEmitter(IToolProgressReporter inner, IReadOnlyList<BatchDelegationItem> items)
     {
-        public ValueTask ReportAsync(ToolProgressUpdate update, CancellationToken cancellationToken = default)
+        private readonly IToolProgressReporter _inner = inner;
+        private readonly SubagentRunDetail[] _slots = items.Select((item, i) => new SubagentRunDetail
         {
-            if (update.Kind == ToolProgressKind.Output && !string.IsNullOrEmpty(update.Text))
-                update = update with { Text = $"[{agentId}] {update.Text}" };
-            else if (update.Kind == ToolProgressKind.Status && !string.IsNullOrEmpty(update.Message))
-                update = update with { Message = $"[{agentId}] {update.Message}" };
+            Agent = item.AgentId,
+            Task = item.Task,
+            Status = SubagentRunStatus.Queued,
+            Index = i + 1
+        }).ToArray();
 
-            return inner.ReportAsync(update, cancellationToken);
+        private readonly object _lock = new();
+
+        /// <summary>Per-route wrapper: merges single-slot snapshots, prefixes pure text.</summary>
+        public IToolProgressReporter ForSlot(int slot, string agentId) => new SlotReporter(this, slot, agentId);
+
+        /// <summary>建槽即发全量 queued 快照（闸门排队可见）。</summary>
+        public ValueTask EmitInitialAsync(CancellationToken ct = default)
+        {
+            lock (_lock) { return EmitLocked(null, ct); }
+        }
+
+        /// <summary>闸门获取 → running（仅 queued 态迁移，不覆盖已回填的 session 事实）。</summary>
+        public ValueTask MarkRunningAsync(int slot, CancellationToken ct = default)
+        {
+            lock (_lock)
+            {
+                if (_slots[slot].Status == SubagentRunStatus.Queued)
+                    _slots[slot] = _slots[slot] with { Status = SubagentRunStatus.Running };
+                return EmitLocked(null, ct);
+            }
+        }
+
+        /// <summary>异常失败路终态（与 DelegationOutcome.Failure 的 end details 同形）。</summary>
+        public ValueTask MarkFailedAsync(int slot, string error, CancellationToken ct = default)
+        {
+            lock (_lock)
+            {
+                _slots[slot] = _slots[slot] with
+                {
+                    Status = SubagentRunStatus.Failed,
+                    ExitCode = 1,
+                    Error = error
+                };
+                return EmitLocked(null, ct);
+            }
+        }
+
+        /// <summary>取消路径 best-effort：所有非终态槽标 aborted（token 已取消，用 None 发射）。</summary>
+        public ValueTask MarkAbortedAsync()
+        {
+            lock (_lock)
+            {
+                for (var i = 0; i < _slots.Length; i++)
+                {
+                    var status = _slots[i].Status;
+                    if (status is SubagentRunStatus.Queued or SubagentRunStatus.Running)
+                        _slots[i] = _slots[i] with { Status = SubagentRunStatus.Aborted };
+                }
+                return EmitLocked(null, CancellationToken.None);
+            }
+        }
+
+        private void MergeSlot(int slot, SubagentRunDetail run, string? message, CancellationToken ct)
+        {
+            lock (_lock)
+            {
+                _slots[slot] = run with { Index = slot + 1 };
+                EmitLocked(message, ct);
+            }
+        }
+
+        private ValueTask EmitLocked(string? message, CancellationToken ct)
+        {
+            var snapshot = new SubagentToolResultDetails { Results = _slots.ToArray() };
+            return _inner.ReportAsync(new ToolProgressUpdate
+            {
+                Kind = ToolProgressKind.Status,
+                Message = message,
+                Details = snapshot
+            }, ct);
+        }
+
+        private sealed class SlotReporter(BatchProgressEmitter emitter, int slot, string agentId) : IToolProgressReporter
+        {
+            public ValueTask ReportAsync(ToolProgressUpdate update, CancellationToken cancellationToken = default)
+            {
+                if (update.Details is SubagentToolResultDetails { Results.Count: > 0 } single)
+                {
+                    // 单槽快照 → 合并为全量定序快照；Message 加前缀供终端归属
+                    var message = string.IsNullOrEmpty(update.Message) ? null : $"[{agentId}] {update.Message}";
+                    emitter.MergeSlot(slot, single.Results[0], message, cancellationToken);
+                    return ValueTask.CompletedTask;
+                }
+
+                // 纯文本：前缀透传（Output 行 / 无事实变化的 Status）
+                if (update.Kind == ToolProgressKind.Output && !string.IsNullOrEmpty(update.Text))
+                    update = update with { Text = $"[{agentId}] {update.Text}" };
+                else if (update.Kind == ToolProgressKind.Status && !string.IsNullOrEmpty(update.Message))
+                    update = update with { Message = $"[{agentId}] {update.Message}" };
+
+                return emitter._inner.ReportAsync(update, cancellationToken);
+            }
         }
     }
 }

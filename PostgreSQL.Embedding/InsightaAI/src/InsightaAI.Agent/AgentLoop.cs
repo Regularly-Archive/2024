@@ -318,7 +318,8 @@ public sealed class AgentLoop
                     ToolCallId = result.ToolCall.Id,
                     ToolName = result.ToolCall.Name,
                     Content = result.Result.Content,
-                    ToolResultState = result.State
+                    ToolResultState = result.State,
+                    Details = result.Result.Details
                 });
             }
         }

@@ -62,6 +62,7 @@ public static class MessageConverters
             ToolCallId = message.ToolCallId,
             ToolName = message.ToolName,
             ToolResultState = message.ToolResultState,
+            Details = message.Details,
             CreatedAt = message.Timestamp.UtcDateTime,
         };
     }
@@ -108,6 +109,7 @@ public static class MessageConverters
                 ToolName = record.ToolName,
                 Content = contentBlocks.ToArray(),
                 ToolResultState = record.ToolResultState,
+                Details = record.Details,
                 Timestamp = record.CreatedAt
             },
             _ => new Message { Id = record.Id, Role = MessageRole.User, Content = contentBlocks.ToArray(), Timestamp = record.CreatedAt }

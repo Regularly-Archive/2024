@@ -107,6 +107,16 @@ public class MessageRecord
     [JsonPropertyName("tool_result_state")]
     public ToolResultState? ToolResultState { get; set; }
 
+    /// <summary>
+    /// 结构化 UI 载荷（如 delegate 子代理运行明细），供 desktop 回放恢复终态卡片。
+    /// 与 ToolResultState 同族——MessageRecord 顶层字段，非 Content 块内部。
+    /// WhenWritingNull：其它工具 null 不写字段，messages.jsonl 逐字节不变。
+    /// </summary>
+    [SugarColumn(ColumnDataType = "jsonb", IsNullable = true)]
+    [JsonPropertyName("details")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public object? Details { get; set; }
+
     [JsonPropertyName("created_at")]
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 }
@@ -174,6 +184,15 @@ public record ToolResultContent : ContentItem
 
     [JsonPropertyName("is_error")]
     public bool IsError { get; init; }
+
+    /// <summary>
+    /// 结构化 UI 载荷（如 delegate 子代理运行明细），供 desktop 回放恢复终态卡片。
+    /// WhenWritingNull：其它工具 null 不写字段，messages.jsonl 逐字节不变。
+    /// 读回经 ToLlmMessage → Message.Details（不进 Content，不参与 LLM 请求）。
+    /// </summary>
+    [JsonPropertyName("details")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public object? Details { get; init; }
 }
 
 /// <summary>

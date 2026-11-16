@@ -7,6 +7,13 @@ public sealed record ToolProgressUpdate
     public string? Message { get; init; }
     public string? Text { get; init; }
     public ToolOutputStream? Stream { get; init; }
+
+    /// <summary>
+    /// 可选结构化载荷（UI-only，不进模型上下文、不落盘）。子代理槽位快照用
+    /// Kind=Status + Details 承载（SubagentToolResultDetails）；纯文本 Status/Output
+    /// 语义不变（终端渲染继续用 Message/Text）。其它工具不填则 null，消费端无感。
+    /// </summary>
+    public object? Details { get; init; }
 }
 
 public enum ToolProgressKind

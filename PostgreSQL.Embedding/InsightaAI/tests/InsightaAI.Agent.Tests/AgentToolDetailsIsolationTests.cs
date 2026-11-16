@@ -12,9 +12,10 @@ using Microsoft.Extensions.DependencyInjection;
 namespace InsightaAI.Agent.Tests;
 
 /// <summary>
-/// #34 S1 隔离不变量回归：ToolResult.Details 只走事件通道（AgentToolEndEvent.Details），
-/// **绝不进入 LLM 上下文或 messages.jsonl 持久化**——否则投影/脱敏/artifact 的降压机制被绕过。
-/// AgentLoop 的 LLM 三路径（当轮消息、持久化、回放投影）均为显式字段构造，本测试锁死该构造。
+/// #34 S1-P2 隔离不变量回归：ToolResult.Details 走事件通道（AgentToolEndEvent.Details）
+/// 且落盘到 MessageRecord.Details 顶层（供 desktop 回放），但**绝不进入 LLM 上下文**。
+/// Message.Details 与 ToolResultState 同族——非 Content 属性，适配器只序列化 Role+Content。
+/// 压缩 with 表达式 / 原引用保留时 Details 保留，消息被丢弃/替代时随之销毁。
 /// </summary>
 public sealed class AgentToolDetailsIsolationTests
 {
@@ -39,7 +40,7 @@ public sealed class AgentToolDetailsIsolationTests
     }
 
     [Fact]
-    public async Task ToolDetails_Should_RideEvent_But_Never_Enter_LlmContext_Or_Persistence()
+    public async Task ToolDetails_Should_RideEvent_And_Persist_But_Never_Enter_LlmContext()
     {
         var storageDir = Path.Combine(Path.GetTempPath(), $"insighta-details-{Guid.NewGuid():N}");
         try
@@ -89,7 +90,7 @@ public sealed class AgentToolDetailsIsolationTests
             var toolEnd = Assert.Single(events.OfType<AgentToolEndEvent>());
             Assert.NotNull(toolEnd.Details);
 
-            // 隔离不变量 1：两轮 LLM 请求（含系统提示/工具结果消息）均不含 Details
+            // 隔离不变量 1：LLM 请求（含系统提示/工具结果消息）均不含 Details
             Assert.True(mock.Requests.Count >= 2);
             foreach (var request in mock.Requests)
             {
@@ -98,19 +99,29 @@ public sealed class AgentToolDetailsIsolationTests
                 Assert.DoesNotContain("secretPath", payload, StringComparison.Ordinal);
             }
 
-            // 隔离不变量 2：messages.jsonl 持久化记录不含 Details
+            // 落盘正向断言：MessageRecord.Details 顶层携带载荷（desktop 回放数据源）
             var records = await storage.GetMessagesAsync(session.Id);
-            foreach (var record in records)
-            {
-                var payload = JsonSerializer.Serialize(record);
-                Assert.DoesNotContain(DetailsMarker, payload, StringComparison.Ordinal);
-                Assert.DoesNotContain("secretPath", payload, StringComparison.Ordinal);
-            }
+            var toolRecord = Assert.Single(records, r => r.Role == "tool");
+            Assert.NotNull(toolRecord.Details);
+            var persistedJson = JsonSerializer.Serialize(toolRecord.Details);
+            Assert.Contains(DetailsMarker, persistedJson, StringComparison.Ordinal);
+
+            // 隔离不变量 2：读回后 Details 在 Message.Details 上，但不在 Content 里
+            var restored = toolRecord.ToLlmMessage();
+            Assert.NotNull(restored.Details);
+            var contentJson = JsonSerializer.Serialize(restored.Content);
+            Assert.DoesNotContain(DetailsMarker, contentJson, StringComparison.Ordinal);
+            Assert.DoesNotContain("secretPath", contentJson, StringComparison.Ordinal);
 
             // 隔离不变量 3（正向）：模型看到的是投影正文
-            var toolRecord = Assert.Single(records, r => r.Role == "tool");
-            var toolText = string.Join("\n", toolRecord.ToLlmMessage().Content.OfType<TextBlock>().Select(b => b.Text));
+            var toolText = string.Join("\n", restored.Content.OfType<TextBlock>().Select(b => b.Text));
             Assert.Contains("model-visible content only", toolText, StringComparison.Ordinal);
+
+            // 其它工具消息无 Details（WhenWritingNull 生效）
+            foreach (var record in records.Where(r => r.Role != "tool"))
+            {
+                Assert.Null(record.Details);
+            }
         }
         finally
         {

@@ -36,7 +36,31 @@ public sealed class CliSubagentDelegationHandler : IAgentDelegationHandler
         ArgumentNullException.ThrowIfNull(request);
         var definition = await _catalog.FindAsync(request.AgentId, cancellationToken);
         if (definition == null)
-            return ToolResult.FromError($"Subagent '{request.AgentId}' was not found in the local catalog.");
+        {
+            // not-found 也是终态：补 failed 明细 + progress 快照，桌面卡片不缺槽
+            var error = $"Subagent '{request.AgentId}' was not found in the local catalog.";
+            var details = new SubagentToolResultDetails
+            {
+                Results =
+                [
+                    new SubagentRunDetail
+                    {
+                        Agent = request.AgentId,
+                        Task = request.Task,
+                        Status = SubagentRunStatus.Failed,
+                        ExitCode = 1,
+                        Error = error
+                    }
+                ]
+            };
+            await request.ParentContext.Progress.ReportAsync(new ToolProgressUpdate
+            {
+                Kind = ToolProgressKind.Status,
+                Message = error,
+                Details = details
+            }, cancellationToken);
+            return ToolResult.FromError(error) with { Details = details };
+        }
 
         var invocationId = Guid.NewGuid().ToString("N");
         var result = await _dispatcher.InvokeAsync(new SubagentInvocationRequest
@@ -52,7 +76,13 @@ public sealed class CliSubagentDelegationHandler : IAgentDelegationHandler
                 // per-assembly 模板经请求传递（adapter 单例化，基座设计 §3.0）：adapter 不再持实例态
                 HostTemplate = _hostTemplate
             },
-            Progress = new ParentToolProgressReporter(request.ParentContext.Progress)
+            Progress = new ParentToolProgressReporter(
+                request.ParentContext.Progress,
+                definition.Id,
+                request.Task,
+                definition.AdapterKey == InsightaSubagentDefinition.Adapter
+                    ? SubagentType.Internal
+                    : SubagentType.External)
         }, cancellationToken);
 
         if (result.Status != SubagentInvocationStatus.Completed)
@@ -79,11 +109,17 @@ public sealed class CliSubagentDelegationHandler : IAgentDelegationHandler
 
     /// <summary>
     /// 子代理运行明细（ToolResult.Details，桌面 SubagentRunCard 数据源）。形状契约见
-    /// SubagentToolResultDetails；失败路 exitCode=1 + error 文本进卡片，免点开子会话。
+    /// SubagentToolResultDetails；Status 显式携带（done/failed/aborted），桌面不再靠 exitCode 猜。
     /// </summary>
     private static SubagentToolResultDetails BuildDetails(AgentDelegationRequest request, SubagentInvocationResult result, SubagentDefinition subagentDefinition)
     {
         var succeeded = result.Status == SubagentInvocationStatus.Completed;
+        var status = result.Status switch
+        {
+            SubagentInvocationStatus.Completed => SubagentRunStatus.Done,
+            SubagentInvocationStatus.Cancelled => SubagentRunStatus.Aborted,
+            _ => SubagentRunStatus.Failed
+        };
         return new SubagentToolResultDetails
         {
             Results =
@@ -92,6 +128,7 @@ public sealed class CliSubagentDelegationHandler : IAgentDelegationHandler
                 {
                     Agent = subagentDefinition.Id,
                     Task = request.Task,
+                    Status = status,
                     Model = result.Model,
                     Usage = result.Usage,
                     ExitCode = succeeded ? 0 : 1,
@@ -102,7 +139,6 @@ public sealed class CliSubagentDelegationHandler : IAgentDelegationHandler
                     SubagentType = subagentDefinition.AdapterKey == InsightaSubagentDefinition.Adapter
                         ? SubagentType.Internal
                         : SubagentType.External
-
                 }
             ],
             ArtifactsDir = succeeded ? result.ArtifactsDir : null
@@ -125,12 +161,22 @@ public sealed class CliSubagentDelegationHandler : IAgentDelegationHandler
             }
             : null;
 
-    private sealed class ParentToolProgressReporter(IToolProgressReporter parentProgress) : ISubagentProgressReporter
+    private sealed class ParentToolProgressReporter(
+        IToolProgressReporter parentProgress,
+        string agentId,
+        string task,
+        SubagentType subagentType) : ISubagentProgressReporter
     {
+        private string? _sessionFile;
+        private string? _childSessionId;
+        private string _status = SubagentRunStatus.Running;
+
         public ValueTask ReportAsync(SubagentProgressUpdate update, CancellationToken cancellationToken = default)
         {
-            var progress = update.Kind == SubagentProgressKind.Output
-                ? new ToolProgressUpdate
+            // Output 流：纯文本透传（终端渲染），不携带 Details
+            if (update.Kind == SubagentProgressKind.Output)
+            {
+                return parentProgress.ReportAsync(new ToolProgressUpdate
                 {
                     Kind = ToolProgressKind.Output,
                     Text = update.Text,
@@ -139,13 +185,50 @@ public sealed class CliSubagentDelegationHandler : IAgentDelegationHandler
                         SubagentOutputStream.Stderr => ToolOutputStream.Stderr,
                         _ => ToolOutputStream.Stdout
                     }
-                }
-                : new ToolProgressUpdate
+                }, cancellationToken);
+            }
+
+            // Started / Status：吸收结构化事实，仅在事实变化时发射快照（状态迁移不节流，
+            // 无变化的 round/tool 中间 Status 纯文本透传，避免快照洪泛）
+            var factsChanged = update.Kind == SubagentProgressKind.Started;
+            if (update.SessionFile is not null && update.SessionFile != _sessionFile)
+            { _sessionFile = update.SessionFile; factsChanged = true; }
+            if (update.ChildSessionId is not null && update.ChildSessionId != _childSessionId)
+            { _childSessionId = update.ChildSessionId; factsChanged = true; }
+            if (update.Status is not null && update.Status != _status)
+            { _status = update.Status; factsChanged = true; }
+
+            if (!factsChanged)
+            {
+                return parentProgress.ReportAsync(new ToolProgressUpdate
                 {
                     Kind = ToolProgressKind.Status,
                     Message = update.Message
-                };
-            return parentProgress.ReportAsync(progress, cancellationToken);
+                }, cancellationToken);
+            }
+
+            var snapshot = new SubagentToolResultDetails
+            {
+                Results =
+                [
+                    new SubagentRunDetail
+                    {
+                        Agent = agentId,
+                        Task = task,
+                        Status = _status,
+                        SessionFile = _sessionFile,
+                        ChildSessionId = _childSessionId,
+                        SubagentType = subagentType
+                    }
+                ]
+            };
+
+            return parentProgress.ReportAsync(new ToolProgressUpdate
+            {
+                Kind = ToolProgressKind.Status,
+                Message = update.Message,
+                Details = snapshot
+            }, cancellationToken);
         }
     }
 }

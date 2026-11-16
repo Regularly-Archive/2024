@@ -228,7 +228,8 @@ public class ToolCallExecutor
             var progress = update with
             {
                 Message = update.Message is null ? null : _redactor.Redact(update.Message, context).Content,
-                Text = update.Text is null ? null : _redactor.Redact(update.Text, context).Content
+                Text = update.Text is null ? null : _redactor.Redact(update.Text, context).Content,
+                Details = RedactDetails(update.Details, context)
             };
             _writer.TryWrite(new AgentToolProgressEvent
             {
@@ -238,6 +239,24 @@ public class ToolCallExecutor
                 Progress = progress
             });
             return ValueTask.CompletedTask;
+        }
+
+        /// <summary>
+        /// 结构化 Details 脱敏（handoff §3.4）：序列化为 JSON → redactor 同等策略 → JsonElement。
+        /// task/error 文本可能含敏感串；路径类字段按现行预览脱敏口径。
+        /// 序列化选项与事件通道同形（camelCase enum converter），保证 progress 快照字段形状一致。
+        /// </summary>
+        private static readonly System.Text.Json.JsonSerializerOptions DetailsJsonOptions = new()
+        {
+            Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter(System.Text.Json.JsonNamingPolicy.CamelCase) }
+        };
+
+        private object? RedactDetails(object? details, RedactionContext context)
+        {
+            if (details is null) return null;
+            var json = System.Text.Json.JsonSerializer.Serialize(details, DetailsJsonOptions);
+            var redacted = _redactor.Redact(json, context).Content;
+            return System.Text.Json.JsonSerializer.Deserialize<System.Text.Json.JsonElement>(redacted);
         }
     }
 
