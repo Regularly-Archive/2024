@@ -118,6 +118,112 @@ subagent.sessionReference  // 对应 SessionReference，仅可打开
 
 核心层只负责如实传递键值，不解释其语义；键名常量的归属见 `SubagentResultMetadataKeys`（契约层，待实现）。
 
+## 实时状态通道与 Details 持久化（2026-11-16 设计定稿）
+
+> 实施依据：desktop 交接文档 `InsightaAI.Agent.Desktop/docs/subagent-live-status-handoff.md`（§3 线上契约为唯一事实源）。
+> 本节记录主库侧设计决策与交叉验证结论；desktop 侧配套（§5）另库另 PR。
+
+### 通道选择：不加专用事件
+
+子代理实时状态快照走**现有** `AgentToolProgressEvent`，载荷为 `ToolProgressUpdate.Details`（object?，新增可选字段）。不新增 `SubagentProgressUpdatedEvent` 专用事件。理由：
+
+1. progress 是 UI-only 旁路通道，`AgentToolProgressEvent` 已是唯一出口；专用事件等于同一通道开第二条路，消费端分流无收益。
+2. core 不感知 subagent 领域——`ToolProgressUpdate.Details` 是通用载荷槽，`SubagentToolResultDetails`（core 已有类型）作为内容填入，分层不变。
+3. 单路（CLI handler）与 batch（core BatchDelegateTool）发射点不同，但消费端不应关心发射点；统一出口共用脱敏/节流纪律。
+4. 未来其它工具（bash、todo）上报结构化 progress 天然复用，专用事件是死路。
+
+`SubagentProgressUpdate`（CLI adapter 领域类型）按需加结构化字段（SessionFile/ChildSessionId/Status），`ParentToolProgressReporter` 桥接时透传为 `ToolProgressUpdate.Details`。batch 的 `PrefixedProgressReporter` 文本前缀保留给终端 Output 流；结构化快照不加前缀（agent 字段已标识）。
+
+### 快照语义（与 handoff §3.4 对齐）
+
+- 全量、定序：每次发射携带全部槽位、按请求顺序；消费端按位置匹配。
+- 发射时机：建槽 → 每路开跑 → sessionFile/childSessionId 就绪回填 → 每路终态。
+- 节流：仅 tokens 变化 ≥1s 节流；状态迁移不节流。
+- 单路 delegate = 单元素数组，语义与 batch 一致。
+- progress 不落盘、不进模型上下文；终态 details 走 end 事件 + 落盘双出口。
+- 脱敏：Details 经 `ToolCallProgressReporter` 既有 redactor 同等策略处理。
+
+### Details 持久化：挂在 Message 上，生命周期随消息
+
+**决策（元培 2026-11-16 拍板）：** `Message` 新增 `Details`（object?）属性，与 `ToolResultState` 同族——非 Content 属性，不参与 LLM 请求序列化。Details 生命周期 = Message 生命周期：消息保留则 Details 保留，消息被压缩丢弃/替代则 Details 随之销毁。不做独立持久化保障。
+
+**为何不在 ToolResultBlock（ContentBlock）上：** `ToolResultBlock` 是 LLM 上下文块，加 Details 会破坏类型隔离（编译期就不可能进 LLM 的保证）。Message 层已有 `ToolResultState` 先例，Details 走同一路线。
+
+**落盘链路：**
+
+```
+AgentLoop 落盘：result.Result.Details → Message.Details
+  → OnMessageAddedAsync → msg.ToMessageRecord()
+    → ToolResultContent.Details（[JsonPropertyName("details")]，WhenWritingNull）
+      → messages.jsonl tool_result 块
+
+压缩写回：Agent.cs AgentContextCompactedEvent 分支
+  → ClearMessagesAsync + 逐条 msg.ToMessageRecord()
+    → Message.Details 若仍在（with/原引用保留）则写入；若消息已丢弃则不存在
+```
+
+**读取链路：**
+
+```
+messages.jsonl → ToolResultContent.Details
+  → MessageConverters.ToLlmMessage：读回 Message.Details（不进 Content）
+    → LLM 适配器只序列化 Role + Content → Details 不参与请求
+  → desktop 回放：直读 messages.jsonl tool_result 块的 details 字段
+```
+
+ToLlmMessage 读回 Message.Details 的理由：resume 后内存 Message 带 Details，MicroCompact `with` 保留它，压缩写回时不丢。不读回则 resume + 压缩后 Details 消失——MicroCompact 降级场景消息还在，Details 丢了反而不一致。
+
+### 压缩交互验证（三策略全核，2026-11-16）
+
+| 策略 | 保留消息方式 | Details 命运 |
+|---|---|---|
+| MicroCompact | `toolResultMessage with { Content=…, ToolResultState=… }` | `with` 自动保留 Details ✓ |
+| SessionMemoryCompact | `AddRange(recentMessages)` — 原 Message 引用 | 保留消息 Details 在 ✓；旧消息丢弃 → 销毁 ✓ |
+| TraditionalCompact | 同上原引用；旧消息经摘要替代 | 保留消息 Details 在 ✓；被替代消息 Details 销毁 ✓ |
+
+关键：SessionMemory/Traditional 的 `recentMessages` 是原对象引用（`Skip().ToList()` 只复制列表壳），不是 `with` 新建——Details 天然跟着对象走。`StripImages` 只作用于 oldMessages（摘要输入），不影响最终输出。
+
+**压缩写回是既有设计**（Agent.cs:750-760）：压缩后 ClearMessages + 重写，messages.jsonl 不再是原始完整历史而是压缩后历史。Details 随消息同命运，不特殊对待。
+
+### LLM 隔离三道保证
+
+1. **Details 不在 Content 里**：`Message.Details` 是独立属性，`Content`（ContentBlock[]）不含它。
+2. **适配器显式字段构造**：OpenAI/Anthropic/Gemini 序列化只取 Role + Content，不序列化整个 Message 对象。
+3. **ToLlmMessage 不进 Content**：存储→上下文方向，`ToolResultContent.Details` 读回 `Message.Details` 但不放入 `ToolResultBlock`。
+
+### 序列化纪律
+
+- `ToolResultContent.Details`：`[JsonPropertyName("details")]` + `[JsonIgnore(Condition = WhenWritingNull)]`——其它工具 null 不写字段，messages.jsonl 逐字节不变。
+- `SubagentToolResultDetails` / `SubagentRunDetail`：所有字段加显式 `[JsonPropertyName("…")]` camelCase 命名。原因：存储通道（JsonlMessageStorage.JsonOptions）无 camelCase policy，靠显式命名；事件通道（RunJsonlWriter）有 camelCase policy——显式名优先于 policy，两通道形状统一。
+- 旧数据兼容：无 details 字段 → 反序列化默认 null。
+
+### 影响面锁定
+
+- 填充方只有 delegate/delegate_batch；其它工具 `ToolResult.Details` 恒 null → 存储/事件/压缩/LLM 零变化。
+- `ToolProgressUpdate.Details` 是通用可选字段，其它工具不填则 null，终端渲染/事件消费无感。
+- 压缩策略无需任何适配（with/原引用天然保留）。
+
+### Desktop 消费链路核对（2026-11-16 交叉验证）
+
+`agentToolProgress` 当前被 desktop event-mapper 完全丢弃（default 分支零产出，event-mapper.ts:335）。升级后的消费分两层：
+
+- **event-mapper**：按 `progress.details` 是否存在过滤（结构检测），**不判工具名**。存在 → 映射 `tool_execution_update`（`partialResult.details`）；纯文本（bash 逐行输出、web_search 结果行等，只填 Text 不填 Details）→ 本次维持丢弃（工具输出流式展示为独立后续项，见 TODO #19）。只有 delegate/delegate_batch 的槽位快照发射器填 Details，天然过滤。
+- **reducer start**：**需要判工具名**（`delegate` / `delegate_batch`），从 arguments 解析槽位数建占位、设 `subagentByToolCallId[toolCallId]` placement。当前只认 `subagent`（reducer.ts:372），§5 改为认 delegate 族。
+- **reducer update**：不判工具名，靠 placement 门控。有 placement → `extractSubagentRuns` → 逐槽全量替换；无 placement → 通用工具输出，不建卡片。即使 mapper 误映非委派工具的 details，reducer 也安全忽略。
+
+### 交叉验证发现（desktop §5 范围，主库不动）
+
+desktop `extractSubagentRuns`（shared/src/subagent.ts）当前字段形状与 C# 序列化不匹配：
+- artifactsDir：extractor 读顶层 `d.artifacts.dir`（pi 风格），C# 序列化为顶层 `artifactsDir` 字符串 + 条目级 `artifactsDir`——对不上。
+- tokens：extractor 取值链 `usage.totalTokens.tokens` / `usage.tokens` / `usage.input+output`，C# `TokenUsage` 序列化为 `inputTokens`/`outputTokens`/`totalTokens`（数字）——全落空。
+- 不读 `childSessionId`、不读显式 `status`、不读 `index`。
+
+这些属于 desktop §5 重写范围（extractor 按 §3 新契约升级）。主库保持 `TokenUsage` 原样序列化（单一事实源），desktop 重写时按 `usage.totalTokens` 数字口径取。
+
+### 后续方向
+
+当前 Details 随 Message 生命周期是务实折中。根治方案是 Session 重设计为时间流（event-sourcing / append-only 事件流，上下文是投影）——类似 DeepSeek Harness 的设计：存储与上下文彻底分离，压缩只影响投影不影响存储，Details 作为事件事实永久保留。该重设计不在本次范围，待后续独立评估。
+
 ## 后续顺序
 
 1. 再根据真实的外部 Agent 协议评估 adapter。
