@@ -440,21 +440,53 @@ Percho fork 桌面工作台（`docs/architecture/percho-fork-design.md`，分支
 
 ## 当前问题与改进方向
 
+### run 通道 × 策略收束（Step 3，f034d1f，2026-11-13）
+
+- `RunPermissionMode` 枚举删除无替代：通道是入口固有属性（chat=Terminal / run=Stdio）不可选；策略（Default/FullAccess）驱动审批；工具可用性归 profile/capability——三轴正交。
+- run 恒全量 host 池，ask_user 按策略二选一（Default 真 IPC ask / FullAccess no-op）；过渡态裁剪名单 `NonInteractiveDeniedTools`（16 个）整体删除，"安全只读批处理"由现有 explorer/researcher 模板表达（选项 A 拍板，不新增 reader 模板）。
+- Default 且无宿主（stdin 未重定向）启动即快速失败；stdin-task 允许性按策略换键（FullAccess 保留管道传 task，显式 UTF-8 解码保留）。
+- profile 隐含 FullAccess，仅与显式 `--permission-policy default` 互斥；permissions.json AllowAlways 跨档位继承（SecurityPolicyHook deny 仍每次评估）。
+- 策略解析链两级 `--permission-policy > Default`，刻意不入 config.json（full_access 风险自担语义要求每次显式决策）。
+- 决策细节 D1-D8 见 `docs/architecture/run-channel-policy-convergence-design.md`；desktop 侧已接线 `--permission-policy`（2026-11-16 确认）。
+
+### Subagent 正向投影与 adapter 单例化（①②，55ca548 / 2e43b62，2026-11-13/16）
+
+- ① 正向投影：`CliAgentRuntime.CreateSubagentToolPool(definitionId, toolNames, hostPool, allowedToolNames)` = `toolNames ∩ hostPool − DelegationToolNames.All`，adapter 与 run profile 投影共用。委派族在子 registry 结构性消失，深度限 1 由结构保证而非黑名单；`ExcludedToolNames` 委派族条目随之删除；null toolNames 按空白名单防御。
+- ② adapter 单例化：core 增不透明标记 `ISubagentHostTemplate`，`SubagentInvocationContext.HostTemplate` 携带 per-assembly 模板；CLI `CliHostTemplate(AgentCreationOptions)` 类型化解包。`CliInsightaSubagentAdapter` 只持应用级服务（runtime 级 `??=` 缓存），无状态、delegate_batch 并行安全；真应用单例仅被 IAgentFactory Scoped 生命周期阻塞，可无损升级。
+- 实例隔离决策不变：`CreateHostToolPool()` 每次返回独立实例（含 FileReadState），父子不共享可变工具状态。
+
+### Subagent 审批透传（③，da31aec，2026-11-16）
+
+第三阶段最后一块。`SubagentApprovalPolicy`（Silent/Passthrough，core Subagents 包）让子代理工具审批与 ask_user 经父代理交互通道透传，用户最终决策；Silent 默认零变化。设计与 D1-D7 拍板记录见 `docs/architecture/subagent-approval-policy-design.md`。
+
+- **D2 config 继承**：`CliConfig.subagent_approval`（silent/passthrough，JsonStringEnumConverter camelCase），无 run flag、无 RunRequest 字段——子代理治理是 Insighta 内部控制策略，非宿主任务级授权。与 PermissionPolicy 不同待遇的原则：后者入 config 可能静默放宽安全姿态（宿主忘传→full-access），前者基线是 Silent（静态预授权），config 只能从基线收紧，无静默放宽方向。
+- **通道与注入**：`ISubagentInteractionChannel`（CLI 层）+ `StdioSubagentChannel` 包装父 run 的 `IpcPermissionHook`/`IpcAskChannel` 共享实例——pending 按 id 键控、writer 有写锁，stdin 路由与 CancelAll 零改动天然覆盖子请求。通道实体搭 `CliHostTemplate(Template, Channel)` 可选位，core 契约不动。`SubagentPassthroughHook` 由 adapter 创建后 AddHook 注入（AgentFactory 零改动）；`EnableInteractiveToolPermission` 保持 false 不翻转。
+- **协议**：`permission.request`/`ask.request` 增可选 `source`（`subagent:<definitionId>`）+ `invocationId`（区分同 definition 并行实例），主代理帧字节级不变；应答帧不变（Guid id 路由）。`IpcAskChannel` 用重载而非可选参——方法组绑定 `AskUserTool(ipcAsk.AskAsync)` 不考虑可选参数。
+- **D5=b chat 留后续**：子代理审批是嵌套冲突（发生在 delegate 工具调用内部，进度 Live 正合法活跃），串行边界只解决顺序冲突、管不到"工具内部"；chat 完整支持需 Live 暂停 + 全局提示锁，且既有串行+Live 组合本身未完成实机回归，风险复利。v1 chat 不建终端通道，走降级。
+- **降级与安全**：Passthrough 无通道 → Silent + stderr Warning（run FullAccess / chat / profile run）；相对用户期望是放宽，但 Silent 是静态预授权基线，非权限放大。SecurityPolicyHook 无条件、deny 不可绕过；pi adapter 恒 Silent（外部引擎无钩子注入面）。
+- **D6 AllowAlways**：自然落子会话 permissions.json（复用 factory seeding/持久化，同会话同授权身份）；**D7**：run.started 不加 subagentApproval 字段（config 继承后漏传陷阱消失）。
+- **sequence 竞态修复**（desktop E2E 中 explorer 子代理发现，同 commit 修复）：帧序号分配从 CreateEnvelope（锁外 Interlocked.Increment）移入 WriteAsync 写锁（`++_sequence`），分配与落盘同临界区，并发发射流程序号单调无空洞；CreateEnvelope 留占位保 wire 字段序。RunJsonlWriterTests 2 项锁定（64 路并发）。
+- **ask_user 双形态**：descriptor 声明的 ask_user 在 Passthrough 激活时经父通道透传，否则 no-op；未声明者不获得询问能力（白名单语义不变）。
+- 验证：14 项新测试，Cli 207 / Subagents 82 / Orchestrator 51 / Agent 479 全绿；三轮实弹见最近验证。后续：run 级自动化集成测试、chat 侧透传、config 命令面（元培手动）、desktop source 身份展示。
+
 ### 当前待办
 
-1. **Subagent 可观察闭环（#34 S1）** — SessionId / SessionReference 契约已落地（两类 adapter 共享，脚注透出）；剩余：组装 `ToolResult.Metadata`（agent / model / tokens）→ desktop SubagentRunCard 点亮；子会话检视 Insighta 走 childSessionId + session replay，pi 走 SessionReference 文件回查。
-2. **todo 工具（#35）** — T1/T2 完成、验收全部通过（含 chat 实调 2026-11-12）；剩余小项：desktop 占位符态复核、BOM 读取加固（待拍板）。
-3. **Subagent 权限补齐（#34 S2）** — per-agent deny patterns、拒绝原因枚举化、`insighta subagents` 命令面查漏。
-4. **Memory 自动注入校准** — 用本地候选筛选日志和真实会话调整初始覆盖门槛。
-5. **Hook 事件契约** — 细化取消/中止场景（`DoneReason.Aborted`、`OperationCanceledException`）。
-6. **Telemetry** — 继续补充 Agent 行为指标（每 Turn 工具链长度、AskUser 频率、context compaction）；MCP tag 命名清理已完成。Dashboard 拆分（Agent/LLM）与 Anthropic 归一化已完成，遗留：Agent Dashboard 补 Turn 指标、Jaeger Trace Drilldown。
-7. **运行时用量** — 区分流式模型未返回 token usage 与真实的 0。
-8. **L3 Orchestrator** — 继续开发编排能力。
-9. **WasTruncated 消费者** — `AgentResult.WasTruncated` 已生产未消费（`docs/TODO.md` #24）：候选 EventRenderer 截断提示、telemetry `insighta.turn.truncated` 指标。
+1. **Subagent 可观察闭环（#34 S1）** — SessionId / SessionReference 契约已落地；剩余：预览加宽 → `ToolResult.Metadata` 组装（agent / model / tokens）→ 事件结构化透出 → desktop SubagentRunCard 点亮；子会话检视 Insighta 走 childSessionId + session replay，pi 走 SessionReference 文件回查。
+2. **Subagent 权限补齐（#34 S2）** — per-agent deny patterns、拒绝原因枚举化、`insighta subagents` 命令面查漏。审批透传 v1 已落地（#41），chat 侧透传与 run 级集成测试是其后续。
+3. **审批透传后续（#41）** — run 级自动化集成测试（RunProtocolTests 锁实弹路径）；chat 侧 Passthrough（先补既有串行+Live 实机回归，再 Live 暂停 + 提示锁 + TerminalSubagentChannel）；config 命令面（元培手动）；desktop source 身份展示。
+4. **CLI 命令面与健壮性** — #40 根 --help 子命令清单；#38 sessions delete 文件锁友好提示；#29 遗留 chat 管道 stdin crash；#35 遗留 BOM 读取加固（待拍板）。
+5. **Memory 自动注入校准** — 用本地候选筛选日志和真实会话调整初始覆盖门槛。
+6. **Hook 事件契约** — 细化取消/中止场景（`DoneReason.Aborted`、`OperationCanceledException`）。
+7. **Telemetry** — Agent Dashboard 补 Turn 指标、Jaeger Trace Drilldown；低基数行为指标（工具链长度、AskUser 频率、compaction）确认语义后新增。
+8. **运行时用量** — 区分流式模型未返回 token usage 与真实的 0。
+9. **L3 Orchestrator** — 继续开发编排能力。
+10. **WasTruncated 消费者** — `AgentResult.WasTruncated` 已生产未消费（`docs/TODO.md` #24）：候选 EventRenderer 截断提示、telemetry 指标。
 
 Agent 服务生命周期已明确：当前 Agent 私有 Provider 只支持 Singleton 和 Transient，不支持 Scoped；约定见 `docs/architecture/agent-service-lifetime.md`。
 
 ## 最近验证
+
+- 2026-11-16：子代理审批透传（③，da31aec）三轮实弹全过。CLI run IPC（workbuddy/auto）：父 delegate → explorer 子 glob，标记帧 source=subagent:explorer + invocationId 正确、父帧无标记、应答路由命中、run.completed（驱动 `tools/verify-subagent-passthrough.py`）。desktop 单子代理：glob 审批弹窗正常弹出，AllowAlways 落子会话 permissions.json，会话链接 parent_invocation_id=父 delegate 调用 id。desktop delegate_batch 并行（reviewer 计数 + explorer sequence review）：两子会话 created_at 差 33.6μs，三份 permissions.json（父/reviewer/explorer）互不污染，explorer 二次 read_file 0s 短路（首次 2s 等审批），交错审批按 id 路由零串扰；explorer 发现 _sequence 锁外分配真实竞态，同 commit 修复（移入写锁）+ 64 路并发回归。14 项新测试；Cli 207 / Subagents 82 / Orchestrator 51 / Agent 479 全绿。同日补记 Step 3 收束（f034d1f）与 ①②（55ca548 / 2e43b62）架构记录；超时测试稳定化（c50fc34）与 #40 条目（d3d24b2）单独提交。
 
 - 2026-11-13：千问 qwen 系列推理能力条目（方案 A，纯数据）。已验：JSON 只读校验通过（15 条，三条 `anthropic/qwen*` 形状正确）、CLI 项目构建 0 警告 0 错误、asset 已复制到 `bin`、逐条比对 `ModelReasoningResolver.Validate` 规则均满足（`strategy: none` 只映射 off，anthropic 仅接受 `thinkingDisabled`）。**未验**：全量测试（`Cli.Tests` 被并行 AgentFactory 重构遗留的 `CliAgentRuntimeTests.cs:24` CS7036 阻塞，与本次改动无关；`LLM.Tests` 按元培指示中止）、`--thinking off` 端到端实弹。元培实机反馈千问模型运行正常。B（`output_config.effort` 适配器形状）记为 `docs/TODO.md` #39 备忘。
 
@@ -510,6 +542,8 @@ Agent 服务生命周期已明确：当前 Agent 私有 Provider 只支持 Singl
 | LLM 思考控制交接 | `docs/architecture/llm-reasoning-control-handoff.md` |
 | 上下文用量事件设计 | `docs/architecture/context-usage-event-design.md` |
 | 模型选择交接 | `docs/insighta-model-selection-handoff.md` |
+| run 通道策略收束 | `docs/architecture/run-channel-policy-convergence-design.md` |
+| Subagent 审批透传 | `docs/architecture/subagent-approval-policy-design.md` |
 | Core Instructions | `src/InsightaAI.Agent/Prompts/core-instructions.txt` |
 | CLI 国际化资源清单 | `docs/i18n/` |
 

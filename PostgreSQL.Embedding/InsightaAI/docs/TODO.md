@@ -287,7 +287,7 @@ OpenTelemetry 插桩代码存在防御性不足和指标维度不一致问题。
 
 ---
 
-### 9. -c/--continue 恢复最近会话（优先级：中）
+### 9. -c/--continue 恢复最近会话（已完成）
 
 **问题描述：**
 用户希望快速恢复当前工作目录的最近一次会话，无需手动查找 session ID。
@@ -784,6 +784,8 @@ CliConfig (config.json) ←最终配置链路─ AgentFactory 映射 → AgentCo
 
 **背景：** delegate 核心（静态预授权 + 独立子会话 + artifact 落盘 + 深度 1）已建成并实机验证，缺的是可观察性——数据全在，宿主看不见。调研依据见 `docs/references/percho-subagent-analysis.md`（Percho/Pi/pi-subagents/Codex/DSH 五方对照，15 节）；路线前身是 `percho-fork-design.md` §4 拍板（delegate 主路径 / run --profile 大门）。
 
+**2026-11-16 更新：** 子代理审批透传 v1（run 侧）已落地，见 #41（da31aec）——S2 的权限语义有了"透传审批 + AllowAlways 自然持久化"的运行时基础；per-agent deny patterns 与拒绝原因枚举化未动。chat 侧透传的嵌套冲突分析（D5=b）见 `subagent-approval-policy-design.md` §6。
+
 **S1 桌面可观察闭环（最高优先，约 2-3 天）：**
 
 **2026-11-12 双侧代码核查修正**（实证见 `percho-subagent-analysis.md` §13.1）：S1 实际是**两个独立缺口**——① `AgentToolEndEvent.ResultPreview` 硬截 100 字符（`ToolCallExecutor.cs:172`），实时流"看不到返回值"的根因是事件带宽而非缺 Metadata；回放链路（`session-messages.ts` 读 messages.jsonl tool_result 块）本就完整，正文可见性与结构化通道正交。② `AgentToolEndEvent` 无结构化字段，Metadata 走不进 `extractSubagentRuns` 检测路径。实施顺序：加宽预览 → Metadata 组装 → 事件结构化透出 → desktop 检测点亮。
@@ -916,17 +918,38 @@ CliConfig (config.json) ←最终配置链路─ AgentFactory 映射 → AgentCo
 
 ---
 
+### 41. Subagent 审批透传（SubagentApprovalPolicy）— v1 run 侧已完成（2026-11-16）
+
+**设计与决策：** `docs/architecture/subagent-approval-policy-design.md`（D1-D7 全拍板）。第三阶段 ③，承接 ① 正向投影（55ca548）与 ② adapter 单例化（2e43b62）；提交 da31aec（含 sequence 修复）。
+
+- [x] core 枚举 `SubagentApprovalPolicy`（Silent/Passthrough，Subagents 包）；config 继承 `CliConfig.subagent_approval`（D2 修订：无 run flag——子代理治理是内部控制策略；与 PermissionPolicy 不同，只能从 Silent 基线收紧，无静默放宽方向）
+- [x] IPC source 感知面：`permission.request`/`ask.request` 可选 `source`（subagent:<definitionId>）+ `invocationId`；主代理帧字节级不变；`IpcPermissionHook.RequestAsync` 提取、`IpcAskChannel` 重载保方法组兼容
+- [x] `ISubagentInteractionChannel` + `StdioSubagentChannel`（共享父 IPC 实例，id 路由 / CancelAll / stdin reader 零改动）+ `SubagentPassthroughHook`（adapter 创建后注入，AgentFactory 零改动）
+- [x] `CliHostTemplate` 通道位 + `AttachDelegationTools` 可选参 + RunApplication 时序重排（ipcHook 创建上移）
+- [x] adapter：ask_user 双形态（透传 / no-op）、无通道降级 Silent + stderr Warning（D5=b：chat v1 不建终端通道）
+- [x] AllowAlways 自然落子会话 permissions.json（D6，复用现有基础设施）；D7：run.started 不加 subagentApproval 字段
+- [x] sequence 竞态修复（desktop E2E 中 explorer 子代理发现）：帧序号分配从 CreateEnvelope（锁外）移入 WriteAsync 写锁，占位保 wire 字段序；RunJsonlWriterTests 2 项（64 路并发流程序号单调无空洞）
+- [x] 验证：14 项新测试；Cli 207 / Subagents 82 / Orchestrator 51 / Agent 479 全绿；三轮实弹全过——CLI run IPC（标记帧/路由）、desktop 单子代理（弹窗 + AllowAlways 落盘）、desktop delegate_batch 并行（33.6μs 双启动、三份授权隔离、二次 read_file 0s 短路）
+
+**后续（详见设计文档 §6/§9/§10）：**
+- [ ] run 级自动化集成测试：把实弹路径锁进 RunProtocolTests 防回归
+- [ ] chat 侧 Passthrough（D5=b 后续）：先补既有串行 + Live + SelectionPrompt 组合实机回归 → Live 暂停机制 + 全局提示锁 + TerminalSubagentChannel + chat flag；嵌套冲突分析见设计文档 §6
+- [ ] config 命令面：subagent_approval get/set 白名单 + CliStrings 双语资源 + ConfigJsonItem 投影（元培手动；当前直编 config.json 已可用）
+- [ ] desktop：source 身份展示（弹窗/卡片显示子代理来源；帧已带字段，旧 desktop 忽略未知字段向后兼容）
+
+---
+
 ## 当前优先级
 
-已完成：Dashboard 拆分与 Anthropic 归一化（#17），MCP Telemetry tag 命名分层与去重（#12），delegate_batch 并行委托（#36），pi 外部子代理派发形态（#37，RPC 明确不做），todo 工具与桌面任务面板（#35，验收全过 2026-11-12）。#34 S1 的 SessionId / SessionReference 契约已落地，desktop 接线（Metadata 组装 + SubagentRunCard）仍在待办。后续可观测性工作保留 Agent Dashboard 的 Turn 指标、低基数行为指标评估和 Jaeger Trace Drilldown；见 `observability/observability-design.md` §8。
+已完成：Dashboard 拆分与 Anthropic 归一化（#17），MCP Telemetry tag 命名分层与去重（#12），delegate_batch 并行委托（#36），pi 外部子代理派发形态（#37，RPC 明确不做），todo 工具与桌面任务面板（#35，验收全过 2026-11-12），run 通道 × 策略收束（Step 3，f034d1f），subagent 正向投影与 adapter 单例化（55ca548 / 2e43b62），**subagent 审批透传 v1 run 侧（#41，da31aec，三轮实弹全过 2026-11-16）**。#34 S1 的 SessionId / SessionReference 契约已落地，desktop 接线（预览加宽 + Metadata 组装 + SubagentRunCard）仍在待办。后续可观测性工作保留 Agent Dashboard 的 Turn 指标、低基数行为指标评估和 Jaeger Trace Drilldown；见 `observability/observability-design.md` §8。
 
-1. Subagent 可观察闭环（#34 S1）：delegate 结果 Metadata 透出 → desktop SubagentRunCard 点亮；子会话检视走 childSessionId + session replay。
-2. todo 工具（#35）：已完成（T1/T2 + 验收全过，2026-11-12）；剩余小项 desktop 占位符态复核与 BOM 读取加固见条目。
-3. Subagent 权限补齐（#34 S2）：per-agent deny patterns + 拒绝原因枚举化 + `insighta subagents` 命令面查漏。
-4. Agent 安全增强（#14）：优先完成 Phase 2 L1 敏感路径保护——按 `SecurityConfig.SensitivePaths` 拦截 `read_file` / `grep` / `write_file` 等结构化工具；L3 结果脱敏已完成。
-2. 运行时用量：区分流式模型未返回 token usage 与真实的 0，并继续推进 #16 的用户、会话与模型用量审计设计。
-3. 可观测性：补充 Agent Dashboard 的 Turn 指标与 Jaeger Trace Drilldown；context compaction、每 Turn 工具链长度、AskUser 频率仅在确认语义后新增低基数指标。
-4. Memory 自动注入校准：基于已记录的候选与入选/淘汰原因，根据真实会话调整门槛与身份查询兜底策略。
-5. Hook：明确取消/中止场景的 Agent 事件契约。
+1. Subagent 可观察闭环（#34 S1）：预览加宽 → Metadata 组装 → 事件结构化透出 → desktop SubagentRunCard 点亮；子会话检视走 childSessionId + session replay。
+2. Subagent 权限补齐（#34 S2）：per-agent deny patterns + 拒绝原因枚举化 + `insighta subagents` 命令面查漏；审批透传 v1 已落地（#41），chat 侧与 run 级集成测试是其后续。
+3. Agent 安全增强（#14）：优先完成 Phase 2 L1 敏感路径保护——按 `SecurityConfig.SensitivePaths` 拦截 `read_file` / `grep` / `write_file` 等结构化工具；L3 结果脱敏已完成。
+4. CLI 命令面与健壮性：#40 根 --help 子命令清单、#38 sessions delete 文件锁友好提示、#29 遗留 chat 管道 stdin crash、#35 遗留 BOM 读取加固（待拍板）。
+5. 运行时用量：区分流式模型未返回 token usage 与真实的 0，并继续推进 #16 的用户、会话与模型用量审计设计。
+6. 可观测性：补充 Agent Dashboard 的 Turn 指标与 Jaeger Trace Drilldown；context compaction、每 Turn 工具链长度、AskUser 频率仅在确认语义后新增低基数指标。
+7. Memory 自动注入校准：基于已记录的候选与入选/淘汰原因，根据真实会话调整门槛与身份查询兜底策略。
+8. Hook：明确取消/中止场景的 Agent 事件契约。
 
 Agent 服务生命周期已完成当前阶段决策：私有 Provider 支持 Singleton/Transient，不支持 Scoped；见 `architecture/agent-service-lifetime.md`。
