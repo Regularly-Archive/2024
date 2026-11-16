@@ -469,11 +469,24 @@ Percho fork 桌面工作台（`docs/architecture/percho-fork-design.md`，分支
 - **ask_user 双形态**：descriptor 声明的 ask_user 在 Passthrough 激活时经父通道透传，否则 no-op；未声明者不获得询问能力（白名单语义不变）。
 - 验证：14 项新测试，Cli 207 / Subagents 82 / Orchestrator 51 / Agent 479 全绿；三轮实弹见最近验证。后续：run 级自动化集成测试、chat 侧透传、config 命令面（元培手动）、desktop source 身份展示。
 
+### Subagent 实时状态通道 + Details 落盘（#34 S1-P2，d60002a，2026-11-16）
+
+- **通道选择**：不加专用事件，走 `ToolProgressUpdate.Details`(object?) + 现有 `AgentToolProgressEvent`。core 不感知 subagent 领域，通用载荷槽；未来其它工具结构化 progress 天然复用。
+- **契约**：`SubagentRunDetail` +Status(required, queued/running/done/failed/aborted)/Index(optional, 1-based)；`SubagentRunStatus` 五态常量；全字段显式 `[JsonPropertyName]` camelCase（存储通道无 naming policy）；`TokenUsage` 显式命名保证双通道同形。
+- **batch 发射器**：`BatchProgressEmitter` 持有请求序槽位数组（初始全 queued），lock 保证「状态更新+发射」原子有序；闸门获取→running；异常路 MarkFailed；取消路径 MarkAborted best-effort（CancellationToken.None）。`SlotReporter` 合并单槽→全量定序快照，纯文本加 [agentId] 前缀，结构化快照不加前缀。
+- **单路桥接**：`ParentToolProgressReporter` 事实变化驱动（SessionFile/ChildSessionId/Status 迁移才发快照，round/tool 中间 Status 纯文本透传防洪泛）。adapter 双路（Insighta/pi）Started 携 session 事实 + 终态快照。
+- **Details 落盘**：`Message.Details` [JsonIgnore]（纵深防御，naive 序列化不泄漏）→ `MessageRecord.Details` 顶层（WhenWritingNull，与 ToolResultState 同族）→ messages.jsonl。AgentLoop 从 `result.Result.Details` 填入；`ToLlmMessage` 读回 Message.Details 不进 Content。压缩 with/原引用自然保留，消息丢弃/替代时随之销毁。**冒烟修复**：落盘位置从 ToolResultContent 块内（tool 消息 Content 是 TextBlock[]，该分支永不触发）改为 MessageRecord 顶层。
+- **脱敏**：`ToolCallProgressReporter.RedactDetails` 序列化→redactor→JsonElement；带 JsonStringEnumConverter(CamelCase) 保证 subagentType 输出字符串非整数。
+- **LLM 隔离三道保证**：Details 不在 Content 里；适配器只序列化 Role+Content；[JsonIgnore] 兜底。压缩策略无需适配（MicroCompact with 保留、SessionMemory/Traditional 原引用保留）。
+- **desktop 消费链路**：mapper 按 details 存在性过滤不判工具名；reducer start 判 delegate/delegate_batch 建槽设 placement；update 靠 placement 门控逐槽替换。纯文本 progress（bash 等）本次维持丢弃，流式展示为独立后续项（TODO #19）。
+- 验证：隔离测试更新为新契约 + 9 项新增；全量 777 绿（Agent 488 / Subagents 82 / Cli 207）；实弹 delegate_batch 双路成功 + 失败路覆盖（`smoke-review.jsonl` 保留）。desktop §5 已具备接入条件，无阻塞。
+- 设计文档：`agent-invocation-design.md`「实时状态通道与 Details 持久化」节；desktop handoff `subagent-live-status-handoff.md` §3 为线上契约唯一事实源。
+
 ### 当前待办
 
-1. **Subagent 可观察闭环（#34 S1）** — SessionId / SessionReference 契约已落地；剩余：预览加宽 → `ToolResult.Metadata` 组装（agent / model / tokens）→ 事件结构化透出 → desktop SubagentRunCard 点亮；子会话检视 Insighta 走 childSessionId + session replay，pi 走 SessionReference 文件回查。
-2. **Subagent 权限补齐（#34 S2）** — per-agent deny patterns、拒绝原因枚举化、`insighta subagents` 命令面查漏。审批透传 v1 已落地（#41），chat 侧透传与 run 级集成测试是其后续。
-3. **审批透传后续（#41）** — run 级自动化集成测试（RunProtocolTests 锁实弹路径）；chat 侧 Passthrough（先补既有串行+Live 实机回归，再 Live 暂停 + 提示锁 + TerminalSubagentChannel）；config 命令面（元培手动）；desktop source 身份展示。
+1. **Subagent 权限补齐（#34 S2）** — per-agent deny patterns、拒绝原因枚举化、`insighta subagents` 命令面查漏。审批透传 v1 已落地（#41），chat 侧透传与 run 级集成测试是其后续。
+2. **审批透传后续（#41）** — run 级自动化集成测试（RunProtocolTests 锁实弹路径）；chat 侧 Passthrough（先补既有串行+Live 实机回归，再 Live 暂停 + 提示锁 + TerminalSubagentChannel）；config 命令面（元培手动）；desktop source 身份展示。
+3. **desktop §5 接线（另库）** — event-mapper 补 details 透传 + agentToolProgress 映射；reducer 认 delegate 族 + 全快照逐槽替换；extractor 形状对齐（artifactsDir 顶层字符串 / usage.totalTokens 数字 / 补读 status/index/childSessionId）；回放消费落盘 details。主库无阻塞。
 4. **CLI 命令面与健壮性** — #40 根 --help 子命令清单；#38 sessions delete 文件锁友好提示；#29 遗留 chat 管道 stdin crash；#35 遗留 BOM 读取加固（待拍板）。
 5. **Memory 自动注入校准** — 用本地候选筛选日志和真实会话调整初始覆盖门槛。
 6. **Hook 事件契约** — 细化取消/中止场景（`DoneReason.Aborted`、`OperationCanceledException`）。
@@ -485,6 +498,8 @@ Percho fork 桌面工作台（`docs/architecture/percho-fork-design.md`，分支
 Agent 服务生命周期已明确：当前 Agent 私有 Provider 只支持 Singleton 和 Transient，不支持 Scoped；约定见 `docs/architecture/agent-service-lifetime.md`。
 
 ## 最近验证
+
+- 2026-11-16：Subagent 实时状态通道 + Details 落盘（#34 S1-P2，d60002a）。实弹 delegate_batch 双路（explorer×2）：progress 快照全量定序（queued→running→session 回填→done/failed），end details 含 status/usage/childSessionId/artifactsDir，messages.jsonl 顶层 details 落盘，其它工具 hasDetails=False（WhenWritingNull）。失败路（安全策略拒绝）携带终态明细。冒烟修复两处：Details 落盘位置（ToolResultContent 块内→MessageRecord 顶层）、RedactDetails enum 序列化（整数→字符串）。隔离测试更新为新契约 + 9 项新增；全量 777 绿（Agent 488 / Subagents 82 / Cli 207）。`smoke-review.jsonl` 保留供 desktop 对照。desktop §5 已具备接入条件。
 
 - 2026-11-16：子代理审批透传（③，da31aec）三轮实弹全过。CLI run IPC（workbuddy/auto）：父 delegate → explorer 子 glob，标记帧 source=subagent:explorer + invocationId 正确、父帧无标记、应答路由命中、run.completed（驱动 `tools/verify-subagent-passthrough.py`）。desktop 单子代理：glob 审批弹窗正常弹出，AllowAlways 落子会话 permissions.json，会话链接 parent_invocation_id=父 delegate 调用 id。desktop delegate_batch 并行（reviewer 计数 + explorer sequence review）：两子会话 created_at 差 33.6μs，三份 permissions.json（父/reviewer/explorer）互不污染，explorer 二次 read_file 0s 短路（首次 2s 等审批），交错审批按 id 路由零串扰；explorer 发现 _sequence 锁外分配真实竞态，同 commit 修复（移入写锁）+ 64 路并发回归。14 项新测试；Cli 207 / Subagents 82 / Orchestrator 51 / Agent 479 全绿。同日补记 Step 3 收束（f034d1f）与 ①②（55ca548 / 2e43b62）架构记录；超时测试稳定化（c50fc34）与 #40 条目（d3d24b2）单独提交。
 

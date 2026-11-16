@@ -799,15 +799,15 @@ CliConfig (config.json) ←最终配置链路─ AgentFactory 映射 → AgentCo
 - [ ] desktop：event-mapper 补 `details` 契约透传 → `extractSubagentRuns` 检测 → SubagentRunCard 点亮（P1 终态，desktop §5 另库；当前 TS 契约只声明 resultPreview，未消费 details）
 - [~] 子会话只读检视（2026-11-11 拍板）：**Insighta 子会话复用现成 session replay**（childSessionId → messages.jsonl，零新工作）；**pi 子会话不做 desktop 回放**（私有格式，为其写第二套 replay 解析器投资比例不对；模型侧回查已由 SessionReference 脚注 + read_file 覆盖）。SubagentRunCard 上 pi run 仍显示 SessionReference 路径文本（可复制），仅无回放入口。实施注意：子会话是独立 session，会出现在 desktop sessions list——需加 Subagent 标记/分组，防主会话列表被污染（T2 顺带）
 
-**S1-P2 实时状态 + 回放恢复（handoff §4，2026-11-16 设计定稿）：**
+**S1-P2 实时状态 + 回放恢复（handoff §4，2026-11-16 设计定稿，d60002a 已落地）：**
 
-- [ ] 契约字段：`SubagentRunDetail` 加 `Status`（必填，queued/running/done/failed/aborted）与 `Index`（可选，1-based 槽位号）；`BuildDetails` 与 batch 聚合同步填；显式 `[JsonPropertyName]` camelCase 命名（存储通道无 policy）
-- [ ] progress 结构化：`ToolProgressUpdate` 加 `Details`（object?）；`SubagentProgressUpdate` 加结构化字段（SessionFile/ChildSessionId/Status）；`ParentToolProgressReporter` 桥接透传
-- [ ] 槽位快照发射器：单路 `CliSubagentDelegationHandler` 维护单槽快照；batch `BatchDelegateTool` 持有槽位数组，每路状态迁移发全量快照（定序、不加文本前缀）
-- [ ] Details 落盘：`Message.Details`（object?）+ `ToolResultContent.Details`（WhenWritingNull）；AgentLoop 从 `result.Result.Details` 填入；`ToMessageRecord` 写入；`ToLlmMessage` 读回 Message.Details 不进 Content；压缩写回自然保留（with/原引用）
-- [ ] 测试：快照形状/定序/时机回归；end details 既有测试不回归；落盘 round-trip（含 details）；上下文投影无 details 泄漏断言；序列化 camelCase 两通道同形
-- [ ] 实弹验收：`delegate_batch` ≥2 路抓 run JSONL——progress 快照定序全量、end details 含 status、messages.jsonl tool_result 带 details
-- [ ] desktop（§5，另库另 PR）：event-mapper 补 details 透传 + agentToolProgress 映射；shared 契约吸收五态+index；reducer 认 delegate/delegate_batch + 全快照逐槽替换；回放消费落盘 details；extractor artifactsDir/usage 形状对齐
+- [x] 契约字段：`SubagentRunDetail` +Status(required)/Index(optional) + `SubagentRunStatus` 五态常量；全字段显式 `[JsonPropertyName]` camelCase；`TokenUsage` 显式命名（双通道同形）；BuildDetails 映射 done/failed/aborted；batch stamp Index
+- [x] progress 结构化：`ToolProgressUpdate.Details`(object?)；`SubagentProgressUpdate` +SessionFile/ChildSessionId/Status；`ParentToolProgressReporter` 事实变化驱动（防洪泛）；`RedactDetails` 带 JsonStringEnumConverter(CamelCase)
+- [x] 槽位快照发射器：`BatchProgressEmitter` 槽位数组（queued→running 闸门迁移→终态）+ lock 原子有序 + 取消路径 MarkAborted best-effort；单路桥接器 Started/终态发射；adapter 双路填充 session 事实
+- [x] Details 落盘：`Message.Details` [JsonIgnore]（纵深防御）→ `MessageRecord.Details` 顶层（WhenWritingNull）→ messages.jsonl；AgentLoop 从 result.Result.Details 填入；ToLlmMessage 读回不进 Content；压缩 with/原引用自然保留。**冒烟修复**：落盘位置从 ToolResultContent 块内（永不触发）改为 MessageRecord 顶层（与 ToolResultState 同族）
+- [x] 测试：隔离测试更新为新契约（落盘正向断言 + LLM 隔离保留）；9 项新增（两通道同形/round-trip/旧数据兼容/快照定序/enum 字符串/JsonIgnore/状态常量）；全量 777 绿（Agent 488 / Subagents 82 / Cli 207）
+- [x] 实弹验收：delegate_batch 双路成功 + 失败路覆盖；progress 快照定序全量（queued→running→session 回填→done/failed）；end details 含 status/usage/childSessionId；messages.jsonl 顶层 details；其它工具 hasDetails=False；`smoke-review.jsonl` 保留供 desktop 对照
+- [ ] desktop（§5，另库另 PR）：event-mapper 补 details 透传 + agentToolProgress 映射；shared 契约吸收五态+index；reducer 认 delegate/delegate_batch + 全快照逐槽替换；回放消费落盘 details；extractor artifactsDir/usage 形状对齐。**主库已具备接入条件，无阻塞项**
 
 **S2 定义与权限补齐（约 2-3 天）：**
 
@@ -955,10 +955,10 @@ CliConfig (config.json) ←最终配置链路─ AgentFactory 映射 → AgentCo
 
 ## 当前优先级
 
-已完成：Dashboard 拆分与 Anthropic 归一化（#17），MCP Telemetry tag 命名分层与去重（#12），delegate_batch 并行委托（#36），pi 外部子代理派发形态（#37，RPC 明确不做），todo 工具与桌面任务面板（#35，验收全过 2026-11-12），run 通道 × 策略收束（Step 3，f034d1f），subagent 正向投影与 adapter 单例化（55ca548 / 2e43b62），**subagent 审批透传 v1 run 侧（#41，da31aec，三轮实弹全过 2026-11-16）**。#34 S1 主库侧已全部落地（预览加宽 + Details 组装 + 事件结构化透出 + SessionId/SessionReference 契约）；剩余为 S1-P2 实时状态通道 + Details 落盘（设计定稿 2026-11-16，见 agent-invocation-design.md）与 desktop 侧接线（另库）。后续可观测性工作保留 Agent Dashboard 的 Turn 指标、低基数行为指标评估和 Jaeger Trace Drilldown；见 `observability/observability-design.md` §8。
+已完成：Dashboard 拆分与 Anthropic 归一化（#17），MCP Telemetry tag 命名分层与去重（#12），delegate_batch 并行委托（#36），pi 外部子代理派发形态（#37，RPC 明确不做），todo 工具与桌面任务面板（#35，验收全过 2026-11-12），run 通道 × 策略收束（Step 3，f034d1f），subagent 正向投影与 adapter 单例化（55ca548 / 2e43b62），subagent 审批透传 v1 run 侧（#41，da31aec），**subagent 实时状态通道 + Details 落盘（#34 S1-P2，d60002a，777 测试全绿 + 实弹冒烟验收 2026-11-16）**。#34 S1 全线主库侧完成（预览加宽 + Details 组装 + 事件结构化 + 实时快照 + 落盘回放）；desktop §5 接线已具备接入条件（另库另 PR，无阻塞）。后续可观测性工作保留 Agent Dashboard 的 Turn 指标、低基数行为指标评估和 Jaeger Trace Drilldown；见 `observability/observability-design.md` §8。
 
-1. Subagent 实时状态通道（#34 S1-P2）：ToolProgressUpdate.Details 结构化快照 + Message.Details 落盘 + 槽位发射器 + 测试 + 实弹验收；desktop §5 配套另库。设计依据：desktop handoff + agent-invocation-design.md §实时状态通道。
-2. Subagent 权限补齐（#34 S2）：per-agent deny patterns + 拒绝原因枚举化 + `insighta subagents` 命令面查漏；审批透传 v1 已落地（#41），chat 侧与 run 级集成测试是其后续。
+1. Subagent 权限补齐（#34 S2）：per-agent deny patterns + 拒绝原因枚举化 + `insighta subagents` 命令面查漏；审批透传 v1 已落地（#41），chat 侧与 run 级集成测试是其后续。
+2. Subagent 审批透传后续（#41）：chat 侧 Passthrough（Live 暂停 + 全局提示锁 + TerminalSubagentChannel，先补既有串行+Live 实机回归）；run 级自动化集成测试（RunProtocolTests 锁实弹路径）；config 命令面（元培手动）；desktop source 身份展示。
 3. Agent 安全增强（#14）：优先完成 Phase 2 L1 敏感路径保护——按 `SecurityConfig.SensitivePaths` 拦截 `read_file` / `grep` / `write_file` 等结构化工具；L3 结果脱敏已完成。
 4. CLI 命令面与健壮性：#40 根 --help 子命令清单、#38 sessions delete 文件锁友好提示、#29 遗留 chat 管道 stdin crash、#35 遗留 BOM 读取加固（待拍板）。
 5. 运行时用量：区分流式模型未返回 token usage 与真实的 0，并继续推进 #16 的用户、会话与模型用量审计设计。
