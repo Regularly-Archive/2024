@@ -965,5 +965,6 @@ CliConfig (config.json) ←最终配置链路─ AgentFactory 映射 → AgentCo
 6. 可观测性：补充 Agent Dashboard 的 Turn 指标与 Jaeger Trace Drilldown；context compaction、每 Turn 工具链长度、AskUser 频率仅在确认语义后新增低基数指标。
 7. Memory 自动注入校准：基于已记录的候选与入选/淘汰原因，根据真实会话调整门槛与身份查询兜底策略。
 8. Hook：明确取消/中止场景的 Agent 事件契约。
+9. **run 取消传播修复**：stdin EOF → CancelAll 只 deny 挂起权限，不取消嵌套子代理 LLM 流式调用（AgentLoop 零 OCE 捕获 + IPC 权限 TCS 不响应 token）。后果：delegate_batch 运行中关 stdin，进程 30s 不退出，MarkAbortedAsync 无机会执行，aborted 终态帧产不出。修法：CancelAll 同时触发 run CTS.Cancel()；AgentLoop/ToolCallExecutor 在 LLM 调用层观察 token。冒烟实证：`tools/smoke-abort.py`（2026-11-16）。
 
 Agent 服务生命周期已完成当前阶段决策：私有 Provider 支持 Singleton/Transient，不支持 Scoped；见 `architecture/agent-service-lifetime.md`。
