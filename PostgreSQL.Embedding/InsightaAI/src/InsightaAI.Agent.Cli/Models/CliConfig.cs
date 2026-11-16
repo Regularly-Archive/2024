@@ -2,6 +2,7 @@ using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
+using InsightaAI.Agents.Subagents.Invocation;
 using InsightaAI.LLM.Models;
 
 namespace InsightaAI.Agent.Cli.Models;
@@ -375,6 +376,15 @@ public class CliConfig
 
     [JsonPropertyName("parallel_tool_execution")]
     public bool ParallelToolExecution { get; set; } = true;
+
+    /// <summary>
+    /// 子代理审批策略（subagent-approval-policy-design.md）。与 PermissionPolicy 不同，
+    /// 它可以入 config：Silent 是静态预授权基线，任何配置值只会从基线收紧控制，
+    /// 不存在静默放宽方向；且它治理的是 Insighta 内部委派，不是宿主任务级授权，
+    /// run 协议不携带（2026-11-16 元培拍板）。
+    /// </summary>
+    [JsonPropertyName("subagent_approval")]
+    public SubagentApprovalPolicy SubagentApproval { get; set; } = SubagentApprovalPolicy.Silent;
 
     // 权限策略（PermissionPolicy）刻意不入 config：它是「一次会话或任务」的策略，
     // 只经 --permission-policy 显式指定；full_access 的风险自担语义要求每次可见的

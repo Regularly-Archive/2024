@@ -4,6 +4,7 @@ using InsightaAI.Agent.Abstractions;
 using InsightaAI.Agent.Cli.Models;
 using InsightaAI.Agent.Cli.Services;
 using InsightaAI.Agent.Context.Summary;
+using InsightaAI.Agent.Hooks;
 using InsightaAI.Agent.Models;
 using InsightaAI.Agent.Skills;
 using InsightaAI.Agent.Storage;
@@ -40,6 +41,88 @@ public sealed class CliInsightaSubagentAdapterTests : IDisposable
         Assert.Equal("child-invocation", session.InvocationId);
         Assert.NotNull(factory.Options);
         Assert.Null(factory.Options!.ToolRegistry.GetExecutor("delegate"));
+    }
+
+    [Fact]
+    public async Task InvokeAsync_PassthroughWithChannel_RoutesAskUserThroughParentChannel()
+    {
+        var factory = new RecordingAgentFactory();
+        var adapter = new CliInsightaSubagentAdapter(factory, new JsonlMessageStorage(_storagePath), CreateLlmFactory());
+        var template = CreateTemplate(new ToolRegistry());
+        template.Config.SubagentApproval = SubagentApprovalPolicy.Passthrough;
+        var channel = new RecordingChannel();
+        var baseRequest = CreateRequest(
+            new InsightaSubagentDefinition { Id = "reviewer", Name = "Reviewer", ToolNames = ["ask_user"] },
+            template);
+        var request = baseRequest with
+        {
+            Context = baseRequest.Context with { HostTemplate = new CliHostTemplate(template, channel) }
+        };
+
+        var result = await adapter.InvokeAsync(request);
+
+        Assert.Equal(SubagentInvocationStatus.Completed, result.Status);
+        // descriptor 声明的 ask_user 经父通道透传（设计 §4.3），不再是 no-op。
+        var askUser = factory.Options!.ToolRegistry.GetExecutor("ask_user");
+        Assert.NotNull(askUser);
+        var answer = await askUser!.ExecuteAsync(
+            new Dictionary<string, object> { ["question"] = "Proceed?" },
+            new ToolExecutionContext { AgentId = "test-agent", ToolCallId = "call-1" });
+        Assert.False(answer.IsError);
+        Assert.Equal("channel-answer", answer.Content.OfType<TextBlock>().First().Text);
+        Assert.Equal("reviewer", channel.SubagentId);
+        Assert.Equal("child-invocation", channel.InvocationId);
+        Assert.Equal("Proceed?", channel.Question);
+    }
+
+    [Fact]
+    public async Task InvokeAsync_PassthroughWithoutChannel_DegradesToSilentNoOpAsk()
+    {
+        var factory = new RecordingAgentFactory();
+        var adapter = new CliInsightaSubagentAdapter(factory, new JsonlMessageStorage(_storagePath), CreateLlmFactory());
+        var template = CreateTemplate(new ToolRegistry());
+        template.Config.SubagentApproval = SubagentApprovalPolicy.Passthrough;
+
+        // CreateRequest 默认不带通道（CliHostTemplate.Channel = null）→ 设计 §7 降级 Silent。
+        var result = await adapter.InvokeAsync(CreateRequest(
+            new InsightaSubagentDefinition { Id = "reviewer", Name = "Reviewer", ToolNames = ["ask_user"] },
+            template));
+
+        Assert.Equal(SubagentInvocationStatus.Completed, result.Status);
+        var askUser = factory.Options!.ToolRegistry.GetExecutor("ask_user");
+        Assert.NotNull(askUser);
+        var answer = await askUser!.ExecuteAsync(
+            new Dictionary<string, object> { ["question"] = "Proceed?" },
+            new ToolExecutionContext { AgentId = "test-agent", ToolCallId = "call-1" });
+        Assert.False(answer.IsError);
+        Assert.Equal(CliAgentRuntime.NoOpAskAnswer, answer.Content.OfType<TextBlock>().First().Text);
+    }
+
+    /// <summary>Records passthrough calls for adapter-level wiring assertions (no IPC involved).</summary>
+    private sealed class RecordingChannel : ISubagentInteractionChannel
+    {
+        public string? SubagentId { get; private set; }
+        public string? InvocationId { get; private set; }
+        public string? Question { get; private set; }
+
+        public IReadOnlyList<string>? ApprovalTargetTools => null;
+
+        public Task<ToolHookResult> RequestApprovalAsync(
+            string subagentId, string invocationId, string toolName, string arguments, CancellationToken ct)
+        {
+            SubagentId = subagentId;
+            InvocationId = invocationId;
+            return Task.FromResult(ToolHookResult.Allow);
+        }
+
+        public Task<string> AskAsync(
+            string subagentId, string invocationId, string question, string[]? choices, bool multipleSelect, CancellationToken ct)
+        {
+            SubagentId = subagentId;
+            InvocationId = invocationId;
+            Question = question;
+            return Task.FromResult("channel-answer");
+        }
     }
 
     [Fact]

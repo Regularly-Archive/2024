@@ -35,8 +35,17 @@ public sealed class IpcAskChannel
         _timeout = timeout;
     }
 
-    /// <summary>Handler signature compatible with <c>AskUserTool</c>.</summary>
-    public async Task<string> AskAsync(string question, string[]? choices, bool multipleSelect)
+    /// <summary>Handler signature compatible with <c>AskUserTool</c> (main-agent path, untagged).</summary>
+    public Task<string> AskAsync(string question, string[]? choices, bool multipleSelect)
+        => AskAsync(question, choices, multipleSelect, source: null, invocationId: null);
+
+    /// <summary>
+    /// Source-aware ask (subagent-approval-policy-design.md §3.4). Subagent frames carry
+    /// <c>subagent:&lt;definitionId&gt;</c> + invocationId; responses route by id through the
+    /// same pending dictionary, so stdin routing and <see cref="CancelAll"/> are unchanged.
+    /// </summary>
+    public async Task<string> AskAsync(
+        string question, string[]? choices, bool multipleSelect, string? source, string? invocationId)
     {
         var id = Guid.NewGuid().ToString("N");
         var trimmed = question.Length <= MaxQuestionPreviewLength
@@ -49,7 +58,7 @@ public sealed class IpcAskChannel
             _pending[id] = pending;
         }
 
-        await _writer.AskRequestAsync(id, trimmed, choices, multipleSelect).ConfigureAwait(false);
+        await _writer.AskRequestAsync(id, trimmed, choices, multipleSelect, source, invocationId).ConfigureAwait(false);
 
         var completed = await Task.WhenAny(pending.Task, Task.Delay(_timeout)).ConfigureAwait(false);
         lock (_gate)

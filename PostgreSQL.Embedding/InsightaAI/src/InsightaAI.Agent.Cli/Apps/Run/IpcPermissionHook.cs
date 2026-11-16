@@ -34,10 +34,24 @@ public sealed class IpcPermissionHook : IToolHook
     }
 
     /// <inheritdoc />
-    public async Task<ToolHookResult> OnBeforeExecutionAsync(
+    public Task<ToolHookResult> OnBeforeExecutionAsync(
         string toolName,
         string arguments,
         ToolExecutionContext context)
+        => RequestAsync(toolName, arguments);
+
+    /// <summary>
+    /// Source-aware approval request (subagent-approval-policy-design.md §3.4). The parent
+    /// agent's hook path passes no source; <c>StdioSubagentChannel</c> tags subagent frames
+    /// with <c>subagent:&lt;definitionId&gt;</c> + invocationId. Pending decisions share the
+    /// same id-keyed dictionary, so the existing stdin routing and <see cref="CancelAll"/>
+    /// cover parent and subagent requests alike.
+    /// </summary>
+    public async Task<ToolHookResult> RequestAsync(
+        string toolName,
+        string arguments,
+        string? source = null,
+        string? invocationId = null)
     {
         // ask_user 本身就是向用户提问的通道（宿主已有独立的 ask.request 协议），
         // 再走工具审批是套娃；直接放行。与 AskUserTool.Name 保持一致。
@@ -57,7 +71,7 @@ public sealed class IpcPermissionHook : IToolHook
             _pending[id] = pending;
         }
 
-        await _writer.PermissionRequestAsync(id, toolName, preview).ConfigureAwait(false);
+        await _writer.PermissionRequestAsync(id, toolName, preview, source, invocationId).ConfigureAwait(false);
 
         var completed = await Task.WhenAny(pending.Task, Task.Delay(_timeout)).ConfigureAwait(false);
         lock (_gate)

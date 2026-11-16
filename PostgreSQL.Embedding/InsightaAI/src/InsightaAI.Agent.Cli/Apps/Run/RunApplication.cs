@@ -137,6 +137,10 @@ public sealed class RunApplication
                 if (resolvedPolicy == PermissionPolicy.Default)
                 {
                     ipcAsk = new IpcAskChannel(writer, IpcPermissionTimeout);
+                    // 审批钩子提前创建（subagent-approval-policy-design.md §3.3）：
+                    // AttachDelegationTools 需要完整的通道实体（hook + ask）构造
+                    // StdioSubagentChannel；agent.AddHook 仍在 Agent 创建后执行。
+                    ipcHook = new IpcPermissionHook(writer, IpcPermissionTimeout);
                     toolRegistry.Register(new AskUserTool(ipcAsk.AskAsync));
                 }
                 else
@@ -216,7 +220,12 @@ public sealed class RunApplication
                     PermissionPolicy = resolvedPolicy
                 };
 
-                _runtime.AttachDelegationTools(toolRegistry, options);
+                // Passthrough 通道（设计 §3.2/§3.3）：Default 时 hook+ask 齐备，子代理审批/ask
+                // 经父通道透传；FullAccess 无通道 → adapter 降级 Silent + Warning（§7）。
+                _runtime.AttachDelegationTools(toolRegistry, options,
+                    ipcHook is not null && ipcAsk is not null
+                        ? new StdioSubagentChannel(ipcHook, ipcAsk)
+                        : null);
             }
 
             // The host (desktop) refreshes its session list as soon as the run completes, so
@@ -241,8 +250,8 @@ public sealed class RunApplication
             {
                 // FullAccess skips the approval hook entirely (permission-policy-design.md §5.6):
                 // tools execute directly, only SecurityPolicyHook (deny_list) remains.
-                ipcHook = new IpcPermissionHook(writer, IpcPermissionTimeout);
-                agent.AddHook(ipcHook);
+                // ipcHook 已在 Default 分支提前创建（通道装配需要，设计 §3.3）。
+                agent.AddHook(ipcHook!);
                 // Console.In.ReadLineAsync() is sync-under-the-covers (SyncTextReader →
                 // Kernel32.ReadFile); awaiting it inline would pin the whole ExecuteAsync
                 // continuation chain on a blocking stdin read. Park the reader on the
@@ -252,7 +261,7 @@ public sealed class RunApplication
                 // 不设全局 InputEncoding，避免波及交互模式（WindowsVtPromptInputSource）。
                 _ = Task.Run(() => StartPermissionResponseReaderAsync(
                     stdin ?? new StreamReader(Console.OpenStandardInput(), Encoding.UTF8, detectEncodingFromByteOrderMarks: false),
-                    ipcHook, ipcAsk!, cancellationToken));
+                    ipcHook!, ipcAsk!, cancellationToken));
             }
 
             // Effective reasoning preference: ResolveModelSelections already merged

@@ -1,4 +1,5 @@
 using InsightaAI.Agent.Abstractions;
+using InsightaAI.Agent.Cli.Hooks;
 using InsightaAI.Agent.Cli.Models;
 using InsightaAI.Agent.Models;
 using InsightaAI.Agent.Storage;
@@ -60,10 +61,23 @@ public sealed class CliInsightaSubagentAdapter : ISubagentAdapter
             ?? throw new InvalidOperationException("CLI subagent invocations require a host template.");
         var template = hostTemplate.Template;
 
+        // 子代理审批策略（设计 §2/§7）：config 继承（CliConfig.SubagentApproval），run 协议不携带。
+        // Passthrough 需要父通道；无通道降级 Silent + Warning——Silent 是静态预授权基线，
+        // 降级不是基线之上的权限放大。
+        var approvalChannel = hostTemplate.Channel;
+        var passthroughActive = template.Config.SubagentApproval == SubagentApprovalPolicy.Passthrough
+            && approvalChannel is not null;
+        if (template.Config.SubagentApproval == SubagentApprovalPolicy.Passthrough && approvalChannel is null)
+        {
+            Console.Error.WriteLine(
+                $"Warning: subagent_approval is passthrough but no interaction channel exists — '{definition.Id}' runs silently (static preauthorization).");
+        }
+
         cancellationToken.ThrowIfCancellationRequested();
         var model = ResolveModel(definition, template);
         var profile = CreateProfile(definition, model, template);
-        var tools = CreateRestrictedToolRegistry(definition, template, request.AllowedToolNames);
+        var tools = CreateRestrictedToolRegistry(definition, template, request.AllowedToolNames,
+            passthroughActive ? approvalChannel : null, request.Context.InvocationId);
         var session = await GetOrCreateSessionAsync(request, model, cancellationToken);
         var history = (await _storage.GetMessagesAsync(session.Id))
             .Select(record => record.ToLlmMessage())
@@ -84,6 +98,12 @@ public sealed class CliInsightaSubagentAdapter : ISubagentAdapter
         };
 
         using var agent = await _agentFactory.CreateAsync(options, cancellationToken);
+        if (passthroughActive)
+        {
+            // 创建后注入（设计 §4.2）：SecurityPolicyHook 已在 factory 内链首，Deny 立即返回，
+            // deny_list 不可绕过；EnableInteractiveToolPermission 保持 false（不翻转）。
+            agent.AddHook(new SubagentPassthroughHook(approvalChannel!, definition.Id, request.Context.InvocationId));
+        }
         await ReportProgressAsync(request.Progress, new SubagentProgressUpdate
         {
             Kind = SubagentProgressKind.Started,
@@ -311,18 +331,26 @@ public sealed class CliInsightaSubagentAdapter : ISubagentAdapter
     private ToolRegistry CreateRestrictedToolRegistry(
         InsightaSubagentDefinition definition,
         AgentCreationOptions template,
-        IReadOnlyList<string>? requestToolNames)
+        IReadOnlyList<string>? requestToolNames,
+        ISubagentInteractionChannel? approvalChannel,
+        string invocationId)
     {
         // 正向投影统一入口（设计 §4）：委派族结构性消失，池缺失按交集静默丢弃。
-        // descriptor 声明的 ask_user 以 no-op 承接（D6）——子代理无人值守语义与
-        // run profile 投影一致，也避免旧 descriptor 声明 ask_user 时静默丢失询问能力。
+        // descriptor 声明的 ask_user：Passthrough 激活时经父通道透传（设计 §4.3），
+        // 否则以 no-op 承接（D6）——子代理无人值守语义与 run profile 投影一致，
+        // 也避免旧 descriptor 声明 ask_user 时静默丢失询问能力。
         var registry = CliAgentRuntime.CreateSubagentToolPool(
             definition.Id,
             definition.ToolNames,
             template.ToolRegistry,
             requestToolNames);
         if (definition.ToolNames is { Count: > 0 } && definition.ToolNames.Contains("ask_user", StringComparer.Ordinal))
-            registry.Register(new AskUserTool((_, _, _) => Task.FromResult(CliAgentRuntime.NoOpAskAnswer)));
+        {
+            registry.Register(approvalChannel is not null
+                ? new AskUserTool((question, choices, multipleSelect) =>
+                    approvalChannel.AskAsync(definition.Id, invocationId, question, choices, multipleSelect, CancellationToken.None))
+                : new AskUserTool((_, _, _) => Task.FromResult(CliAgentRuntime.NoOpAskAnswer)));
+        }
         return registry;
     }
 

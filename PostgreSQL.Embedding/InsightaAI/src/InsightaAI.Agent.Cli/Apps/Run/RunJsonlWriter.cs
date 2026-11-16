@@ -105,11 +105,12 @@ public sealed class RunJsonlWriter(TextWriter output)
 
     private JsonObject CreateEnvelope(string type)
     {
-        Interlocked.Increment(ref _sequence);
         return new JsonObject
         {
             ["protocol"] = ProtocolVersion,
-            ["sequence"] = Volatile.Read(ref _sequence),
+            // Placeholder keeps the wire field order stable; the real value is assigned
+            // in WriteAsync under the write lock (see the ordering note there).
+            ["sequence"] = 0,
             ["type"] = type,
             ["timestamp"] = DateTime.UtcNow.ToString("O")
         };
@@ -119,17 +120,26 @@ public sealed class RunJsonlWriter(TextWriter output)
     /// Emits a tool-approval request for IPC permission runs. The host answers on stdin with
     /// <c>{"type":"permission.response","id":...,"decision":"allow|allowAlways|deny"}</c>.
     /// Shares the output stream (and its write lock) with protocol events.
+    /// <paramref name="source"/> / <paramref name="invocationId"/> identify subagent-originated
+    /// requests (subagent-approval-policy-design.md §5); null omits the fields, so main-agent
+    /// frames stay byte-identical and old hosts ignore unknown fields.
     /// </summary>
     public async ValueTask PermissionRequestAsync(
         string requestId,
         string toolName,
         string arguments,
+        string? source = null,
+        string? invocationId = null,
         CancellationToken cancellationToken = default)
     {
         var envelope = CreateEnvelope("permission.request");
         envelope["id"] = requestId;
         envelope["tool"] = toolName;
         envelope["arguments"] = arguments;
+        if (source is not null)
+            envelope["source"] = source;
+        if (invocationId is not null)
+            envelope["invocationId"] = invocationId;
         await WriteAsync(envelope, cancellationToken).ConfigureAwait(false);
     }
 
@@ -138,12 +148,16 @@ public sealed class RunJsonlWriter(TextWriter output)
     /// <c>{"type":"ask.response","id":...,"answer":"..."}</c> (for multiple select the host joins
     /// its selections into the single <c>answer</c> string). Shares the output stream
     /// (and its write lock) with protocol events.
+    /// <paramref name="source"/> / <paramref name="invocationId"/>: same subagent tagging as
+    /// <see cref="PermissionRequestAsync"/>.
     /// </summary>
     public async ValueTask AskRequestAsync(
         string requestId,
         string question,
         IReadOnlyList<string>? choices,
         bool multipleSelect,
+        string? source = null,
+        string? invocationId = null,
         CancellationToken cancellationToken = default)
     {
         var envelope = CreateEnvelope("ask.request");
@@ -151,6 +165,10 @@ public sealed class RunJsonlWriter(TextWriter output)
         envelope["question"] = question;
         envelope["choices"] = choices is null ? null : JsonArrayFrom(choices);
         envelope["multipleSelect"] = multipleSelect;
+        if (source is not null)
+            envelope["source"] = source;
+        if (invocationId is not null)
+            envelope["invocationId"] = invocationId;
         await WriteAsync(envelope, cancellationToken).ConfigureAwait(false);
     }
 
@@ -162,6 +180,12 @@ public sealed class RunJsonlWriter(TextWriter output)
         await _lock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
+            // Sequence assignment shares the write lock with emission: concurrent emitters
+            // (parent tool frames + subagent passthrough approvals) produce gap-free,
+            // monotonically increasing sequence numbers in stream order. Assigning outside
+            // the lock (the old CreateEnvelope path) let a later-numbered frame overtake an
+            // earlier one between increment and write.
+            envelope["sequence"] = ++_sequence;
             await output.WriteLineAsync(JsonSerializer.Serialize(envelope)).ConfigureAwait(false);
             await output.FlushAsync(cancellationToken).ConfigureAwait(false);
         }

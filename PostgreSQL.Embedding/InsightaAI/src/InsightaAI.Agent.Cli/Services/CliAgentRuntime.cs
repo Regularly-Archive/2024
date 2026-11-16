@@ -134,7 +134,10 @@ public sealed class CliAgentRuntime
     private CliInsightaSubagentAdapter? _insightaAdapter;
     private CliPiSubagentAdapter? _piAdapter;
 
-    public void AttachDelegationTools(ToolRegistry target, AgentCreationOptions template)
+    public void AttachDelegationTools(
+        ToolRegistry target,
+        AgentCreationOptions template,
+        ISubagentInteractionChannel? channel = null)
     {
         var delegationTemplate = template with
         {
@@ -147,8 +150,10 @@ public sealed class CliAgentRuntime
         _piAdapter ??= new CliPiSubagentAdapter(storage: _storage);
         var dispatcher = new SubagentDispatcher([_insightaAdapter, _piAdapter]);
         var catalog = new LocalSubagentDefinitionStore();
+        // channel 随模板传递（设计 §3.2）：Passthrough 时子代理审批/ask 经父通道透传；
+        // null = 无通道，adapter 按设计 §7 降级 Silent + Warning。
         var handler = new CliSubagentDelegationHandler(
-            catalog, dispatcher, delegationTemplate.UserId!, new CliHostTemplate(delegationTemplate));
+            catalog, dispatcher, delegationTemplate.UserId!, new CliHostTemplate(delegationTemplate, channel));
         target.Register(new DelegateTool(handler));
         target.Register(new BatchDelegateTool(handler));
     }
