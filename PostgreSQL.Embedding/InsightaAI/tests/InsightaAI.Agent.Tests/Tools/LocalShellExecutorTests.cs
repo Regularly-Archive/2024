@@ -11,14 +11,16 @@ public sealed class LocalShellExecutorTests
     [Fact]
     public async Task Timeout_TerminatesProcessAndPreservesPartialOutput()
     {
-        var executor = new LocalShellExecutor(TimeSpan.FromSeconds(1));
+        // 3s 而非 1s：Windows PowerShell 5.1 重定向 stdout 的缓冲刷新延迟约 1-2s，
+        // 1s 超时会赶在刷新前杀进程，导致"保留部分输出"断言随机失败（实测 2s 起稳定）。
+        var executor = new LocalShellExecutor(TimeSpan.FromSeconds(3));
 
         var result = await executor.ExecuteAsync("echo before-timeout; sleep 30");
 
         Assert.True(result.TimedOut);
         Assert.Equal(-1, result.ExitCode);
         Assert.Contains("before-timeout", result.Stdout);
-        // sleep 30 未被超时终止时 Duration 至少 30s；被杀则 ~1s。
+        // sleep 30 未被超时终止时 Duration 至少 30s；被杀则 ~3s。
         Assert.True(result.Duration < TimeSpan.FromSeconds(25),
             $"expected the process to be killed by the timeout, duration was {result.Duration}");
     }
