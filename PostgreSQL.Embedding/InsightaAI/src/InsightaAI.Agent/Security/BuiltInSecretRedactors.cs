@@ -221,6 +221,12 @@ internal sealed class KeyValueSecretRedactor : ISecretRedactor
             if (!SecretRedactionRules.IsSensitiveKey(key))
                 return match.Value;
 
+            // 代码表达式守卫：值以 "{" 开头（JSX key={item.id}、对象字面量等）不可能是密钥字面量，
+            // 且行号前缀（read_file 输出）会把行中属性误投影为行首键值对，跳过避免污染源码。
+            var rawValue = match.Groups["value"].Value;
+            if (rawValue.TrimStart().StartsWith('{'))
+                return match.Value;
+
             if (SecretRedactionRules.IsConnectionStringKey(key))
                 return match.Groups["prefix"].Value + ConnectionStringSecretRedactor.RedactConnectionString(
                     match.Groups["value"].Value, findings, key);

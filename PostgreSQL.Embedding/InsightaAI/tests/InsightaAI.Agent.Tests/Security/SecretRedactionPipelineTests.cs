@@ -103,6 +103,26 @@ public sealed class SecretRedactionPipelineTests
         Assert.Contains("[REDACTED]", result.Content);
     }
 
+    /// <summary>
+    /// 代码表达式守卫：值以 "{" 开头（JSX key={item.id}、对象字面量）不是密钥字面量，
+    /// 即使 key 命中敏感名单（"key"）也不得脱敏，避免污染源码展示。
+    /// </summary>
+    [Theory]
+    [InlineData("key={item.id}")]
+    [InlineData("     12\tkey={item.id}")]          // read_file 行号前缀 + tab
+    [InlineData("  <Option key={option.value} />")] // 行首缩进的 JSX 属性
+    [InlineData("SessionKey = { get; set; }")]      // C# 属性
+    [InlineData("key = { a: 1, b: 2 }")]            // 带空格的对象字面量
+    public void Redact_CodeExpressionValues_NotRedacted(string content)
+    {
+        var result = _redactor.Redact(
+            content,
+            new RedactionContext { ToolName = "read_file", Format = SecretContentFormat.PlainText });
+
+        Assert.False(result.WasRedacted);
+        Assert.Equal(content, result.Content);
+    }
+
     [Fact]
     public void Redact_ReadFileWindowsLineNumberedKeyValue_RemovesSensitiveValues()
     {

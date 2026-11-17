@@ -404,12 +404,12 @@ public sealed class BatchDelegateTool : ITool, IToolResultProjector
             }
         }
 
-        private void MergeSlot(int slot, SubagentRunDetail run, string? message, CancellationToken ct)
+        private ValueTask MergeSlot(int slot, SubagentRunDetail run, string? message, CancellationToken ct)
         {
             lock (_lock)
             {
                 _slots[slot] = run with { Index = slot + 1 };
-                EmitLocked(message, ct);
+                return EmitLocked(message, ct);
             }
         }
 
@@ -432,8 +432,7 @@ public sealed class BatchDelegateTool : ITool, IToolResultProjector
                 {
                     // 单槽快照 → 合并为全量定序快照；Message 加前缀供终端归属
                     var message = string.IsNullOrEmpty(update.Message) ? null : $"[{agentId}] {update.Message}";
-                    emitter.MergeSlot(slot, single.Results[0], message, cancellationToken);
-                    return ValueTask.CompletedTask;
+                    return emitter.MergeSlot(slot, single.Results[0], message, cancellationToken);
                 }
 
                 // 纯文本：前缀透传（Output 行 / 无事实变化的 Status）

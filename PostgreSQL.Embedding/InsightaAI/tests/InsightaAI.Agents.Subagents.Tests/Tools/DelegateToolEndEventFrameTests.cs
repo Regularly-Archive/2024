@@ -58,11 +58,17 @@ public sealed class DelegateToolEndEventFrameTests
                 toolEnd = end;
         }
 
-        // —— 事件（进程内）：宽预览 + 类型化 Details ——
+        // —— 事件（进程内）：宽预览 + 脱敏后的 JsonElement Details（end 与 progress 双通道同形）——
         Assert.NotNull(toolEnd);
         Assert.False(toolEnd!.IsError);
         Assert.NotNull(toolEnd.Details);
-        var details = Assert.IsType<SubagentToolResultDetails>(toolEnd.Details);
+        var detailsJson = Assert.IsType<System.Text.Json.JsonElement>(toolEnd.Details);
+        var details = detailsJson.Deserialize<SubagentToolResultDetails>(
+            new System.Text.Json.JsonSerializerOptions
+            {
+                PropertyNameCaseInsensitive = true,
+                Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter(System.Text.Json.JsonNamingPolicy.CamelCase) }
+            })!;
         var run = Assert.Single(details.Results);
         Assert.Equal("researcher", run.Agent);
         Assert.Equal("glm-5.3-flash", run.Model);
@@ -137,7 +143,13 @@ public sealed class DelegateToolEndEventFrameTests
         }
 
         Assert.NotNull(toolEnd);
-        var details = Assert.IsType<SubagentToolResultDetails>(toolEnd!.Details);
+        var detailsJson = Assert.IsType<System.Text.Json.JsonElement>(toolEnd!.Details);
+        var details = detailsJson.Deserialize<SubagentToolResultDetails>(
+            new System.Text.Json.JsonSerializerOptions
+            {
+                PropertyNameCaseInsensitive = true,
+                Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter(System.Text.Json.JsonNamingPolicy.CamelCase) }
+            })!;
         Assert.Equal(2, details.Results.Count);
         Assert.Equal("researcher", details.Results[0].Agent);
         Assert.Equal(0, details.Results[0].ExitCode);
