@@ -31,8 +31,23 @@ public sealed record PiProcessOptions
 }
 
 /// <summary>Resolves the (node, cli.js) launch pair from options or the local environment.</summary>
+/// <remarks>
+/// CLI script resolution is a four-level chain, ordered cheapest-first:
+/// 1. <see cref="PiProcessOptions.PiCliScriptPath"/> explicit configuration;
+/// 2. <c>PI_CLI_SCRIPT_PATH</c> environment variable (CI/container injection point);
+/// 3. PATH shim probe (pi.cmd / pi / pi.ps1, reuses npm global layout);
+/// 4. <c>npm root -g</c> sub-process probe — npm itself adapts to every version manager
+/// (nvm4w, Unix nvm, Volta, Homebrew), so we never hardcode install layouts. This level also
+/// covers GUI-launched processes with a truncated PATH: it only requires npm to be reachable,
+/// and node availability is already guaranteed by the first hard check.
+/// </remarks>
 public static class PiProcessResolver
 {
+    /// <summary>Test seam: overrides how <c>npm root -g</c> is executed. Returns the global node_modules root or null.</summary>
+    internal static Func<string?>? NpmGlobalRootProbe { get; set; }
+
+    /// <summary>Test seam: overrides PATH lookup so tests can simulate shim presence/absence.</summary>
+    internal static Func<string, string?>? PathProbe { get; set; }
     public static (string NodeExecutable, string CliScript) Resolve(PiProcessOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);
@@ -42,11 +57,15 @@ public static class PiProcessResolver
             throw new InvalidOperationException(
                 "pi subagent requires Node.js. Install Node or set PiProcessOptions.NodeExecutablePath explicitly.");
 
-        var cliScript = options.PiCliScriptPath ?? ResolveCliScriptFromShim();
+        var cliScript = options.PiCliScriptPath
+            ?? Environment.GetEnvironmentVariable("PI_CLI_SCRIPT_PATH")
+            ?? ResolveCliScriptFromShim()
+            ?? ResolveCliScriptFromNpmRoot();
         if (cliScript is null || !File.Exists(cliScript))
             throw new InvalidOperationException(
                 "pi subagent could not locate the pi CLI entry script. Install @earendil-works/pi-coding-agent " +
-                "globally or set PiProcessOptions.PiCliScriptPath explicitly.");
+                "globally, set the PI_CLI_SCRIPT_PATH environment variable, or set " +
+                "PiProcessOptions.PiCliScriptPath explicitly.");
 
         return (nodeExecutable, cliScript);
     }
@@ -68,8 +87,30 @@ public static class PiProcessResolver
         if (string.IsNullOrEmpty(shimDirectory))
             return null;
 
-        var packageRoot = Path.Combine(
-            shimDirectory, "node_modules", "@earendil-works", "pi-coding-agent");
+        return ResolveCliScriptFromPackageRoot(
+            Path.Combine(shimDirectory, "node_modules", "@earendil-works", "pi-coding-agent"));
+    }
+
+    /// <summary>
+    /// Fallback probe: asks npm itself for the global node_modules root, then reuses the same
+    /// package.json bin resolution as the shim path. Costs one ~1s sub-process call and only
+    /// runs when the shim probe failed, so the happy path stays zero-overhead.
+    /// </summary>
+    private static string? ResolveCliScriptFromNpmRoot()
+    {
+        var globalRoot = NpmGlobalRootProbe is not null
+            ? NpmGlobalRootProbe()
+            : ProbeNpmGlobalRoot();
+        if (string.IsNullOrEmpty(globalRoot) || !Directory.Exists(globalRoot))
+            return null;
+
+        return ResolveCliScriptFromPackageRoot(
+            Path.Combine(globalRoot, "@earendil-works", "pi-coding-agent"));
+    }
+
+    /// <summary>Shared tail of both probes: package.json bin["pi"] → absolute entry script.</summary>
+    private static string? ResolveCliScriptFromPackageRoot(string packageRoot)
+    {
         var packageJsonPath = Path.Combine(packageRoot, "package.json");
         if (!File.Exists(packageJsonPath))
             return null;
@@ -94,7 +135,45 @@ public static class PiProcessResolver
         }
     }
 
+    private static string? ProbeNpmGlobalRoot()
+    {
+        try
+        {
+            var isWindows = RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
+            // Windows 走 cmd.exe /c：npm.cmd 是批处理，直接 spawn + 重定向必须 UseShellExecute=false；
+            // UseShellExecute=true 时不重定向 stdout，ReadToEnd 会抛 InvalidOperationException。
+            using var process = new System.Diagnostics.Process
+            {
+                StartInfo = new System.Diagnostics.ProcessStartInfo
+                {
+                    FileName = isWindows ? "cmd.exe" : "npm",
+                    Arguments = isWindows ? "/c npm root -g" : "root -g",
+                    UseShellExecute = false,
+                    RedirectStandardOutput = true,
+                    CreateNoWindow = true,
+                },
+            };
+            process.Start();
+            // 先排空再等退出：npm 输出超管道缓冲时先 ReadToEnd 可避免 WaitForExit 死锁。
+            var output = process.StandardOutput.ReadToEnd();
+            if (!process.WaitForExit(10_000))
+            {
+                // cmd.exe 包装下 Kill(true) 可能留 npm/node 孤儿（无 job object）——best-effort，探测失败可接受。
+                try { process.Kill(true); } catch { /* best-effort cleanup */ }
+                return null;
+            }
+            return output.Trim();
+        }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or IOException or InvalidOperationException)
+        {
+            return null;
+        }
+    }
+
     private static string? FindOnPath(string fileName)
+        => PathProbe is not null ? PathProbe(fileName) : FindOnRealPath(fileName);
+
+    private static string? FindOnRealPath(string fileName)
     {
         var pathVariable = Environment.GetEnvironmentVariable("PATH");
         if (string.IsNullOrEmpty(pathVariable))
