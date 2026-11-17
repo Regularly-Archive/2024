@@ -28,6 +28,7 @@ public class ToolCallExecutor
     private readonly ISecretRedactor _redactor;
     private readonly bool _enableInterception;
     private readonly ToolRegistry _toolRegistry;
+    private readonly Microsoft.Extensions.Logging.ILogger<ToolCallExecutor>? _logger;
 
     // 事件预览带宽默认值（#34 S1-1）：正文型工具（delegate 等）经
     // IToolResultProjector.EventPreviewLength 自声明更大带宽，执行器不认识具体工具。
@@ -48,6 +49,7 @@ public class ToolCallExecutor
         _resultProcessor = serviceProvider.GetService<ToolResultProcessor>()
             ?? new ToolResultProcessor(toolRegistry, artifactStore, _redactor);
         _enableInterception = enableInterception;
+        _logger = serviceProvider.GetService<Microsoft.Extensions.Logging.ILogger<ToolCallExecutor>>();
     }
 
     /// <summary>
@@ -162,7 +164,7 @@ public class ToolCallExecutor
             ToolCall = toolCall,
             SessionId = _sessionId,
             Arguments = arguments,
-            ProgressReporter = new ToolCallProgressReporter(_agentId, toolCall, toolEvents, _redactor),
+            ProgressReporter = new ToolCallProgressReporter(_agentId, toolCall, toolEvents, _redactor, _logger),
             EventEmitter = new ToolCallEventEmitter(_agentId, toolEvents)
         };
         var response = await _handler.Invoke(request, cancellationToken);
@@ -179,7 +181,7 @@ public class ToolCallExecutor
             IsError = processed.Result.IsError,
             ResultPreview = resultText?.Length > previewLength ? resultText[..previewLength] + "..." : resultText,
             Artifact = processed.State.Artifact,
-            Details = processed.Result.Details
+            Details = RedactToolDetails(processed.Result.Details, new RedactionContext { ToolName = toolCall.Name }, _redactor, _logger, _agentId)
         }, cancellationToken);
 
         toolResults[toolCall.Id] = new ToolExecutionResult(toolCall, processed.Result, processed.State);
@@ -204,17 +206,20 @@ public class ToolCallExecutor
         private readonly ToolCallBlock _toolCall;
         private readonly ChannelWriter<AgentEvent> _writer;
         private readonly ISecretRedactor _redactor;
+        private readonly Microsoft.Extensions.Logging.ILogger? _logger;
 
         public ToolCallProgressReporter(
             string agentId,
             ToolCallBlock toolCall,
             ChannelWriter<AgentEvent> writer,
-            ISecretRedactor redactor)
+            ISecretRedactor redactor,
+            Microsoft.Extensions.Logging.ILogger? logger = null)
         {
             _agentId = agentId;
             _toolCall = toolCall;
             _writer = writer;
             _redactor = redactor;
+            _logger = logger;
         }
 
         public ValueTask ReportAsync(ToolProgressUpdate update, CancellationToken cancellationToken = default)
@@ -241,24 +246,44 @@ public class ToolCallExecutor
             return ValueTask.CompletedTask;
         }
 
-        /// <summary>
-        /// 结构化 Details 脱敏（handoff §3.4）：序列化为 JSON → redactor 同等策略 → JsonElement。
-        /// task/error 文本可能含敏感串；路径类字段按现行预览脱敏口径。
-        /// 序列化选项与事件通道同形（camelCase enum converter），保证 progress 快照字段形状一致。
-        /// </summary>
-        private static readonly System.Text.Json.JsonSerializerOptions DetailsJsonOptions = new()
-        {
-            Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter(System.Text.Json.JsonNamingPolicy.CamelCase) }
-        };
-
         private object? RedactDetails(object? details, RedactionContext context)
+            => RedactToolDetails(details, context, _redactor, _logger, _agentId);
+    }
+
+    /// <summary>
+    /// 结构化 Details 脱敏（handoff §3.4）：序列化为 JSON → redactor 同等策略 → JsonElement。
+    /// task/error 文本可能含敏感串；路径类字段按现行预览脱敏口径。
+    /// 序列化选项与事件通道同形（camelCase enum converter），保证 progress 快照字段形状一致。
+    /// progress 与 ToolEnd 事件两条通道共用，脱敏姿态一致；脱敏破坏 JSON 结构时降级为丢弃
+    /// （Details 是 UI 旁路载荷，不让展示层问题拖垮工具执行）。
+    /// </summary>
+    internal static object? RedactToolDetails(
+        object? details,
+        RedactionContext context,
+        ISecretRedactor redactor,
+        Microsoft.Extensions.Logging.ILogger? logger,
+        string agentId)
+    {
+        if (details is null) return null;
+        try
         {
-            if (details is null) return null;
             var json = System.Text.Json.JsonSerializer.Serialize(details, DetailsJsonOptions);
-            var redacted = _redactor.Redact(json, context).Content;
+            var redacted = redactor.Redact(json, context).Content;
             return System.Text.Json.JsonSerializer.Deserialize<System.Text.Json.JsonElement>(redacted);
         }
+        catch (System.Text.Json.JsonException ex)
+        {
+            // LoggerExtensions 对 null logger 会直接 NRE，反而炸掉工具执行——先判空。
+            if (logger is not null)
+                Microsoft.Extensions.Logging.LoggerExtensions.LogWarning(logger, ex, "[{AgentId}] Details redaction produced invalid JSON; details dropped.", agentId);
+            return null;
+        }
     }
+
+    private static readonly System.Text.Json.JsonSerializerOptions DetailsJsonOptions = new()
+    {
+        Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter(System.Text.Json.JsonNamingPolicy.CamelCase) }
+    };
 
 }
 
