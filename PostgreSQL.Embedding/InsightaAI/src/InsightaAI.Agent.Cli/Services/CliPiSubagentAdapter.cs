@@ -5,6 +5,7 @@ using InsightaAI.Agent.Tools;
 using InsightaAI.Agents.Subagents.Definitions;
 using InsightaAI.Agents.Subagents.Invocation;
 using InsightaAI.LLM.Models;
+using Microsoft.Extensions.Logging;
 
 namespace InsightaAI.Agent.Cli.Services;
 
@@ -22,11 +23,13 @@ public sealed class CliPiSubagentAdapter : ISubagentAdapter
 {
     private readonly PiProcessOptions _options;
     private readonly IMessageStorage? _storage;
+    private readonly ILogger<CliPiSubagentAdapter>? _logger;
 
-    public CliPiSubagentAdapter(PiProcessOptions? options = null, IMessageStorage? storage = null)
+    public CliPiSubagentAdapter(PiProcessOptions? options = null, IMessageStorage? storage = null, ILogger<CliPiSubagentAdapter>? logger = null)
     {
         _options = options ?? new PiProcessOptions();
         _storage = storage;
+        _logger = logger;
     }
 
     public bool CanInvoke(SubagentDefinition definition) => definition is PiSubagentDefinition;
@@ -97,13 +100,34 @@ public sealed class CliPiSubagentAdapter : ISubagentAdapter
 
         // Created only after the pre-checks, so rejected invocations leave no empty directories.
         Directory.CreateDirectory(sessionDirectory);
+        // Deliberately no arg content in logs: trailing args carry the task prompt (and
+        // --append-system-prompt can carry long instructions), so only shape is logged.
+        _logger?.LogInformation(
+            "[pi-adapter] invocation {InvocationId} spawning pi: sessionDir={SessionDir} cmd={FileName} argCount={ArgCount}",
+            invocationId, sessionDirectory, startInfo.FileName, startInfo.ArgumentList.Count);
 
         using var process = new Process { StartInfo = startInfo };
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeoutCts.CancelAfter(_options.Timeout);
 
         var usageAccumulator = new UsageAccumulator();
-        process.Start();
+        try
+        {
+            process.Start();
+        }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException)
+        {
+            // Win32Exception: node executable missing / cannot launch; InvalidOperationException:
+            // StartInfo misconfigured. Anything else is a real bug and should surface raw.
+            _logger?.LogError(ex, "[pi-adapter] invocation {InvocationId} process.Start() failed", invocationId);
+            throw;
+        }
+        _logger?.LogInformation(
+            "[pi-adapter] invocation {InvocationId} pi started pid={Pid}",
+            invocationId, process.Id);
+        // Close stdin immediately: prompt is fully on argv, pi should see EOF, not a
+        // dangling pipe inherited from a desktop parent.
+        process.StandardInput.Close();
 
         var stderrTail = new StringBuilder();
         var stderrTask = DrainStderrAsync(process.StandardError, stderrTail, timeoutCts.Token);
@@ -117,7 +141,7 @@ public sealed class CliPiSubagentAdapter : ISubagentAdapter
                 Status = SubagentRunStatus.Running
             }, cancellationToken);
 
-            var aborted = await ReadEventStreamAsync(process, request, definition, lastAssistantText, usageAccumulator, timeoutCts.Token);
+            var aborted = await ReadEventStreamAsync(process, request, definition, lastAssistantText, usageAccumulator, invocationId, timeoutCts.Token);
             await process.WaitForExitAsync(timeoutCts.Token);
 
             if (aborted)
@@ -137,6 +161,7 @@ public sealed class CliPiSubagentAdapter : ISubagentAdapter
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
             // Linked-token expiry: the invocation exceeded its wall-clock budget.
+            _logger?.LogWarning("[pi-adapter] invocation {InvocationId} timed out after {Timeout}s, killing process tree", invocationId, _options.Timeout.TotalSeconds);
             await KillAsync(process);
             return await FinishFailedAsync(process, stderrTail, stderrTask,
                 $"[timeout] pi did not finish within {_options.Timeout.TotalSeconds:F0}s. " +
@@ -237,7 +262,9 @@ public sealed class CliPiSubagentAdapter : ISubagentAdapter
         return Guid.TryParse(candidate, out _) ? candidate : stem;
     }
 
-    private static ProcessStartInfo CreateStartInfo(
+    // Internal for tests: the stdin redirect contract (RedirectStandardInput=true, closed
+    // immediately after spawn) is the desktop-hang root-cause fix and must not regress.
+    internal static ProcessStartInfo CreateStartInfo(
         string nodeExecutable, string cliScript, PiSubagentDefinition definition, string prompt, string sessionDirectory)
     {
         var startInfo = new ProcessStartInfo
@@ -249,6 +276,10 @@ public sealed class CliPiSubagentAdapter : ISubagentAdapter
             UseShellExecute = false,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
+            // pi runs one-shot with the prompt on argv; it must never inherit the host's
+            // stdin — an Electron/desktop parent's stdin may be unreadable or held open,
+            // and pi blocking on it would hang silently with no stdout.
+            RedirectStandardInput = true,
             CreateNoWindow = true,
             StandardOutputEncoding = Encoding.UTF8,
             StandardErrorEncoding = Encoding.UTF8
@@ -289,24 +320,41 @@ public sealed class CliPiSubagentAdapter : ISubagentAdapter
     /// Consumes pi's JSONL event stream line by line; malformed lines are skipped. Returns
     /// whether pi settled because the run was aborted (as opposed to completing it).
     /// </summary>
-    private static async Task<bool> ReadEventStreamAsync(
+    private async Task<bool> ReadEventStreamAsync(
         Process process,
         SubagentInvocationRequest request,
         PiSubagentDefinition definition,
         StringBuilder lastAssistantText,
         UsageAccumulator usageAccumulator,
+        string invocationId,
         CancellationToken cancellationToken)
     {
         var aborted = false;
+        var eventCount = 0;
         while (true)
         {
             var line = await process.StandardOutput.ReadLineAsync(cancellationToken);
             if (line is null)
+            {
+                _logger?.LogInformation(
+                    "[pi-adapter] invocation {InvocationId} stdout EOF after {EventCount} events, exited={Exited}",
+                    invocationId, eventCount, process.HasExited);
                 return aborted;
+            }
 
             var evt = PiJsonEventReader.TryParse(line);
             if (evt is null)
+            {
+                _logger?.LogDebug("[pi-adapter] invocation {InvocationId} unparseable stdout line: {Line}", invocationId, line[..Math.Min(160, line.Length)]);
                 continue;
+            }
+            eventCount++;
+            if (eventCount <= 3 || evt.Type is "agent_settled" or "message_end")
+                _logger?.LogInformation(
+                    "[pi-adapter] invocation {InvocationId} event #{Count}: {EventType} role={Role}",
+                    invocationId, eventCount, evt.Type, evt.MessageRole);
+            else
+                _logger?.LogDebug("[pi-adapter] invocation {InvocationId} event #{Count}: {EventType}", invocationId, eventCount, evt.Type);
 
             switch (evt.Type)
             {

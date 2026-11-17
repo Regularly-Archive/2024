@@ -10,6 +10,7 @@ using InsightaAI.Agent.Storage;
 using InsightaAI.Agent.Tools;
 using InsightaAI.Agents.Subagents.Invocation;
 using InsightaAI.LLM.Abstractions;
+using Microsoft.Extensions.Logging;
 
 namespace InsightaAI.Agent.Cli.Services;
 
@@ -32,13 +33,15 @@ public sealed class CliAgentRuntime
     private readonly IAgentFactory _agentFactory;
     private readonly InsightaAI.LLM.LlmClientFactory _llmClientFactory;
     private readonly Func<AuthConfig, string?, ILlmClient>? _clientFactory;
+    private readonly Microsoft.Extensions.Logging.ILoggerFactory? _loggerFactory;
 
     public CliAgentRuntime(
         CliConfig config,
         IMessageStorage storage,
         IAgentFactory agentFactory,
         InsightaAI.LLM.LlmClientFactory llmClientFactory,
-        Func<AuthConfig, string?, ILlmClient>? clientFactory = null)
+        Func<AuthConfig, string?, ILlmClient>? clientFactory = null,
+        Microsoft.Extensions.Logging.ILoggerFactory? loggerFactory = null)
     {
         ArgumentNullException.ThrowIfNull(config);
         ArgumentNullException.ThrowIfNull(storage);
@@ -49,6 +52,7 @@ public sealed class CliAgentRuntime
         _agentFactory = agentFactory;
         _llmClientFactory = llmClientFactory;
         _clientFactory = clientFactory;
+        _loggerFactory = loggerFactory;
     }
 
     /// <summary>
@@ -147,7 +151,9 @@ public sealed class CliAgentRuntime
 
         _insightaAdapter ??= new CliInsightaSubagentAdapter(_agentFactory, _storage, _llmClientFactory);
         // pi adapter 同样无应用级以外的状态（options + storage），一并 runtime 级缓存
-        _piAdapter ??= new CliPiSubagentAdapter(storage: _storage);
+        _piAdapter ??= new CliPiSubagentAdapter(
+            storage: _storage,
+            logger: _loggerFactory?.CreateLogger<CliPiSubagentAdapter>());
         var dispatcher = new SubagentDispatcher([_insightaAdapter, _piAdapter]);
         var catalog = new LocalSubagentDefinitionStore();
         // channel 随模板传递（设计 §3.2）：Passthrough 时子代理审批/ask 经父通道透传；

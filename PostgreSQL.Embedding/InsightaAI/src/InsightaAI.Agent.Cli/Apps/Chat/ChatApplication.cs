@@ -28,6 +28,7 @@ using OpenTelemetry.Metrics;
 using OpenTelemetry.Resources;
 using OpenTelemetry.Trace;
 using Spectre.Console;
+using Microsoft.Extensions.Logging;
 
 namespace InsightaAI.Agent.Cli.Services;
 
@@ -66,14 +67,15 @@ public sealed class ChatApplication : IChatApplication
         InsightaAI.LLM.LlmClientFactory llmClientFactory,
         CliConfig config,
         CliBootstrap bootstrap,
-        CliAgentRuntime? runtime = null)
+        CliAgentRuntime? runtime = null,
+        ILoggerFactory? loggerFactory = null)
     {
         _storage = storage;
         _agentFactory = agentFactory;
         _llmClientFactory = llmClientFactory;
         _config = config;
         _bootstrap = bootstrap;
-        _runtime = runtime ?? new CliAgentRuntime(config, storage, agentFactory, llmClientFactory);
+        _runtime = runtime ?? new CliAgentRuntime(config, storage, agentFactory, llmClientFactory, loggerFactory:loggerFactory);
     }
 
     /// <summary>

@@ -47,6 +47,7 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="InsightaAI.Agents.Subagents.Tests" />
+    <InternalsVisibleTo Include="InsightaAI.Agent.Cli.Tests" />
   </ItemGroup>
 
   <ItemGroup>

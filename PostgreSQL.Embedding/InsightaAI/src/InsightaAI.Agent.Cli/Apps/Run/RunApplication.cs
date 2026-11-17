@@ -51,7 +51,8 @@ public sealed class RunApplication
         CliConfig config,
         AuthConfig? auth = null,
         Func<AuthConfig, string?, ILlmClient>? clientFactory = null,
-        Func<string, CancellationToken, ValueTask<SubagentDefinition?>>? profileResolver = null)
+        Func<string, CancellationToken, ValueTask<SubagentDefinition?>>? profileResolver = null,
+        Microsoft.Extensions.Logging.ILoggerFactory? loggerFactory = null)
     {
         ArgumentNullException.ThrowIfNull(storage);
         ArgumentNullException.ThrowIfNull(agentFactory);
@@ -68,7 +69,7 @@ public sealed class RunApplication
         _profileResolver = profileResolver ?? ((profileId, cancellationToken) =>
             new LocalSubagentDefinitionStore().FindAsync(profileId, cancellationToken));
         // 装配底座（chat/run 共用，设计 §3）：clientFactory 覆盖透传，保留测试 fake 客户端装配面
-        _runtime = new CliAgentRuntime(_config, _storage, _agentFactory, llmClientFactory, clientFactory);
+        _runtime = new CliAgentRuntime(_config, _storage, _agentFactory, llmClientFactory, clientFactory, loggerFactory);
     }
 
     public async Task<RunExecutionResult> ExecuteAsync(
