@@ -35,7 +35,9 @@ public sealed record PiProcessOptions
 /// CLI script resolution is a four-level chain, ordered cheapest-first:
 /// 1. <see cref="PiProcessOptions.PiCliScriptPath"/> explicit configuration;
 /// 2. <c>PI_CLI_SCRIPT_PATH</c> environment variable (CI/container injection point);
-/// 3. PATH shim probe (pi.cmd / pi / pi.ps1, reuses npm global layout);
+/// 3. PATH shim probe (pi.cmd / pi / pi.ps1; every candidate is validated against both the npm
+/// global layout and the project-local node_modules layout, so a shadowing project shim does not
+/// abort the scan);
 /// 4. <c>npm root -g</c> sub-process probe — npm itself adapts to every version manager
 /// (nvm4w, Unix nvm, Volta, Homebrew), so we never hardcode install layouts. This level also
 /// covers GUI-launched processes with a truncated PATH: it only requires npm to be reachable,
@@ -74,21 +76,28 @@ public static class PiProcessResolver
         RuntimeInformation.IsOSPlatform(OSPlatform.Windows) ? "node.exe" : "node";
 
     /// <summary>
-    /// Follows the npm global layout: a <c>pi</c> shim on PATH (pi.cmd / pi / pi.ps1) sits next to
-    /// <c>node_modules/@earendil-works/pi-coding-agent</c>, whose package.json names the entry script.
+    /// Validates every PATH shim candidate in order; the first layout mismatch does not stop the
+    /// scan. Desktop npm-run-dev chains prepend a project-local <c>node_modules/.bin</c> whose shim
+    /// shadows the global one, so both layouts are tried per candidate: npm global (shim next to
+    /// <c>node_modules/&lt;scope&gt;/pi-coding-agent</c>) and project (<c>.bin/../&lt;scope&gt;/pi-coding-agent</c>).
     /// </summary>
     private static string? ResolveCliScriptFromShim()
     {
-        var shim = FindOnPath("pi.cmd") ?? FindOnPath("pi") ?? FindOnPath("pi.ps1");
-        if (shim is null)
-            return null;
+        foreach (var shim in FindAllOnPath("pi.cmd", "pi", "pi.ps1"))
+        {
+            var shimDirectory = Path.GetDirectoryName(shim);
+            if (string.IsNullOrEmpty(shimDirectory))
+                continue;
 
-        var shimDirectory = Path.GetDirectoryName(shim);
-        if (string.IsNullOrEmpty(shimDirectory))
-            return null;
+            var resolved = ResolveCliScriptFromPackageRoot(
+                    Path.Combine(shimDirectory, "node_modules", "@earendil-works", "pi-coding-agent"))
+                ?? ResolveCliScriptFromPackageRoot(
+                    Path.Combine(shimDirectory, "..", "@earendil-works", "pi-coding-agent"));
+            if (resolved is not null)
+                return resolved;
+        }
 
-        return ResolveCliScriptFromPackageRoot(
-            Path.Combine(shimDirectory, "node_modules", "@earendil-works", "pi-coding-agent"));
+        return null;
     }
 
     /// <summary>
@@ -135,36 +144,50 @@ public static class PiProcessResolver
         }
     }
 
+    /// <summary>
+    /// StartInfo for the npm probe. Internal test seam: the Default IPC run child-process stdin
+    /// contract (AGENTS.md) is asserted directly on this object without spawning npm.
+    /// </summary>
+    internal static System.Diagnostics.ProcessStartInfo CreateNpmProbeStartInfo()
+    {
+        var isWindows = RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
+        // Windows 走 cmd.exe /c：npm.cmd 是批处理，直接 spawn + 重定向必须 UseShellExecute=false；
+        // UseShellExecute=true 时不重定向 stdout，ReadToEnd 会抛 InvalidOperationException。
+        return new System.Diagnostics.ProcessStartInfo
+        {
+            FileName = isWindows ? "cmd.exe" : "npm",
+            Arguments = isWindows ? "/c npm root -g" : "root -g",
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            // Default IPC run 子进程 stdin 契约（AGENTS.md）：绝不继承宿主 stdin——Default 策略的
+            // 权限应答 reader 在 IPC 管道上停着同步阻塞 ReadFile，继承该管道读端的 node/npm 会卡死。
+            RedirectStandardInput = true,
+            RedirectStandardError = true,
+            CreateNoWindow = true,
+        };
+    }
+
     private static string? ProbeNpmGlobalRoot()
     {
         try
         {
-            var isWindows = RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
-            // Windows 走 cmd.exe /c：npm.cmd 是批处理，直接 spawn + 重定向必须 UseShellExecute=false；
-            // UseShellExecute=true 时不重定向 stdout，ReadToEnd 会抛 InvalidOperationException。
-            using var process = new System.Diagnostics.Process
-            {
-                StartInfo = new System.Diagnostics.ProcessStartInfo
-                {
-                    FileName = isWindows ? "cmd.exe" : "npm",
-                    Arguments = isWindows ? "/c npm root -g" : "root -g",
-                    UseShellExecute = false,
-                    RedirectStandardOutput = true,
-                    CreateNoWindow = true,
-                },
-            };
+            using var process = new System.Diagnostics.Process { StartInfo = CreateNpmProbeStartInfo() };
             process.Start();
-            // 先排空再等退出：npm 输出超管道缓冲时先 ReadToEnd 可避免 WaitForExit 死锁。
-            var output = process.StandardOutput.ReadToEnd();
-            if (!process.WaitForExit(10_000))
+            process.StandardInput.Close();                            // 立即给子进程 EOF
+            _ = process.StandardError.ReadToEndAsync();               // 排空 stderr 防背压
+            var readTask = process.StandardOutput.ReadToEndAsync();
+            // 真超时：旧实现同步 ReadToEnd 无期限阻塞，WaitForExit(10s) 排在其后是死代码。
+            // 有意比 LocalShellExecutor 从严：超时丢弃已收输出、整体返回 null——半截的
+            // node_modules 路径比没有路径更危险，探测本就是 best-effort fallback。
+            if (!readTask.Wait(10_000) || !process.WaitForExit(10_000))
             {
                 // cmd.exe 包装下 Kill(true) 可能留 npm/node 孤儿（无 job object）——best-effort，探测失败可接受。
                 try { process.Kill(true); } catch { /* best-effort cleanup */ }
                 return null;
             }
-            return output.Trim();
+            return readTask.Result.Trim();
         }
-        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or IOException or InvalidOperationException)
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or IOException or InvalidOperationException or AggregateException)
         {
             return null;
         }
@@ -172,6 +195,40 @@ public static class PiProcessResolver
 
     private static string? FindOnPath(string fileName)
         => PathProbe is not null ? PathProbe(fileName) : FindOnRealPath(fileName);
+
+    /// <summary>
+    /// Yields every PATH hit in order (per directory: the given file-name priority). Unlike
+    /// <see cref="FindOnPath"/>, a candidate whose layout fails validation does not stop the scan.
+    /// Under the <see cref="PathProbe"/> test seam, one hit per file name is yielded in priority order.
+    /// </summary>
+    private static IEnumerable<string> FindAllOnPath(params string[] fileNames)
+    {
+        if (PathProbe is not null)
+        {
+            foreach (var fileName in fileNames)
+            {
+                var hit = PathProbe(fileName);
+                if (hit is not null)
+                    yield return hit;
+            }
+            yield break;
+        }
+
+        var pathVariable = Environment.GetEnvironmentVariable("PATH");
+        if (string.IsNullOrEmpty(pathVariable))
+            yield break;
+
+        foreach (var directory in pathVariable.Split(
+                     Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            foreach (var fileName in fileNames)
+            {
+                var candidate = Path.Combine(directory, fileName);
+                if (File.Exists(candidate))
+                    yield return candidate;
+            }
+        }
+    }
 
     private static string? FindOnRealPath(string fileName)
     {

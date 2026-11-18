@@ -307,6 +307,12 @@ Percho fork 桌面工作台（`docs/architecture/percho-fork-design.md`，分支
 - `run --thinking`（default/fast/off/balance/deep）：`RunRequest.Thinking` → `AgentCreationOptions.ThinkingPreference` → `AgentConfig.ReasoningPreference` → `LlmRequest`，交 `ModelReasoningMiddleware` 解析为原生 `ReasoningConfig`。省略 = 模型默认；子 Agent profile 不受影响（始终模型默认）。
 - 测试：RunIpcPermissionTests 5 项、RunIpcAskTests 5 项、RunProtocolTests thinking 透传 3 项；阶段 0 剩余：RunStarted 元数据补全（标题/时间）、中断恢复一致性验证（验收必测）、compaction/retry 独立事件（可选）。
 
+### Default IPC run 子进程 stdin 契约（2026-11-18）
+
+Default IPC run 派生的任何子进程都不得继承宿主 stdin：spawn 必须 `RedirectStandardInput = true` 并在 Start 后立即 Close（给子进程 EOF），同时 `RedirectStandardError = true` 并排空，避免 stderr 背压。
+
+根因（双层复现实证，`D:\temp\npm-probe-repro2.js`）：Default 策略的 RunApplication 在 IPC stdin 管道上停着一个同步阻塞 ReadFile（权限应答 reader，`RunApplication.cs:249-264`）；子进程继承该管道读端后，node/npm 类进程在 stdio 初始化阶段卡死。FullAccess 无此 reader，同样的继承不挂——缺陷是隐性的，只在 Default 下显形。`CliPiSubagentAdapter.CreateStartInfo` 早已遵守此契约（"desktop-hang root-cause fix"）；`PiProcessResolver.ProbeNpmGlobalRoot` 曾是漏网者。未来新增 spawn 点一律受此约束。
+
 ### Run 协议收尾：RunStarted 元数据与事件透传确认（2026-10-04）
 
 - `run.started` 新增 `createdAt`（会话原始创建时间，ISO "O"）：`RunJsonlWriter.RunStartedAsync` 加参、`ChatSession.CreatedAt` 暴露、调用点传入。语义区分：envelope `timestamp` 是本次 run 启动时间（resume 会变），`createdAt` 是会话创建时间（resume 不变），UI 会话卡片用后者。RunProtocolTests round-trip 断言锁定，11/11 通过。

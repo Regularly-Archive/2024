@@ -151,4 +151,115 @@ public sealed class PiProcessResolverTests : IDisposable
 
         Assert.Throws<InvalidOperationException>(() => PiProcessResolver.Resolve(Options));
     }
+
+    /// <summary>Default IPC run 子进程 stdin 契约（AGENTS.md）：探测进程绝不继承宿主 stdin/stderr。</summary>
+    [Fact]
+    public void NpmProbeStartInfo_ObeysDefaultIpcChildStdinContract()
+    {
+        var startInfo = PiProcessResolver.CreateNpmProbeStartInfo();
+
+        Assert.True(startInfo.RedirectStandardInput);   // Start 后立即 Close 给 EOF
+        Assert.True(startInfo.RedirectStandardError);   // 排空防背压
+        Assert.True(startInfo.RedirectStandardOutput);
+        Assert.False(startInfo.UseShellExecute);
+        // 命令形状锁定：Windows 走 cmd.exe /c 包装（npm.cmd 是批处理），其余平台直接 spawn npm。
+        if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+        {
+            Assert.Equal("cmd.exe", startInfo.FileName);
+            Assert.Equal("/c npm root -g", startInfo.Arguments);
+        }
+        else
+        {
+            Assert.Equal("npm", startInfo.FileName);
+            Assert.Equal("root -g", startInfo.Arguments);
+        }
+    }
+
+    /// <summary>
+    /// 真实 PATH 分支（不走 PathProbe 缝）：按 PATH 顺序扫多目录，首个候选布局失配不放弃。
+    /// 临时 PATH 前置测试目录、保留原 PATH 尾部——并行运行的 adapter 测试仍能从原 PATH 找到 node。
+    /// </summary>
+    [Fact]
+    public void Resolve_RealPathScan_ContinuesPastFirstLayoutMismatch()
+    {
+        // 第一目录：项目 .bin shim（pi.cmd），包不存在——两种布局都失配。
+        var brokenDir = Path.Combine(_tempRoot, "real-broken", "node_modules", ".bin");
+        Directory.CreateDirectory(brokenDir);
+        File.WriteAllText(Path.Combine(brokenDir, "pi.cmd"), "@echo off");
+        // 第二目录：全局布局 shim（pi），包完整。
+        var goodDir = Path.Combine(_tempRoot, "real-global");
+        Directory.CreateDirectory(goodDir);
+        File.WriteAllText(Path.Combine(goodDir, "pi"), "#!/bin/sh");
+        var packageRoot = CreatePackage(goodDir);
+
+        PiProcessResolver.PathProbe = null;   // 走真实 PATH 分支
+        PiProcessResolver.NpmGlobalRootProbe = () => throw new InvalidOperationException("npm probe must not run");
+        Environment.SetEnvironmentVariable("PI_CLI_SCRIPT_PATH", null);
+        var originalPath = Environment.GetEnvironmentVariable("PATH");
+        var testPath = brokenDir + Path.PathSeparator + goodDir;
+        Environment.SetEnvironmentVariable("PATH",
+            string.IsNullOrEmpty(originalPath) ? testPath : testPath + Path.PathSeparator + originalPath);
+        try
+        {
+            var (_, cli) = PiProcessResolver.Resolve(Options);
+            Assert.Equal(Path.GetFullPath(Path.Combine(packageRoot, "dist", "bundle", "cli.js")), cli);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("PATH", originalPath);
+        }
+    }
+
+    /// <summary>desktop npm-run-dev 链的项目 shim（node_modules/.bin）应命中项目布局，不触发 npm 探测。</summary>
+    [Fact]
+    public void Resolve_ProjectLayoutShim_ResolvesWithoutNpmProbe()
+    {
+        var projectRoot = Path.Combine(_tempRoot, "desktop-project");
+        var shimDir = Path.Combine(projectRoot, "node_modules", ".bin");
+        Directory.CreateDirectory(shimDir);
+        var shim = Path.Combine(shimDir, "pi.cmd");
+        File.WriteAllText(shim, "@echo off");
+        var packageRoot = Path.Combine(projectRoot, "node_modules", "@earendil-works", "pi-coding-agent");
+        Directory.CreateDirectory(Path.Combine(packageRoot, "dist", "bundle"));
+        File.WriteAllText(Path.Combine(packageRoot, "package.json"), """{ "bin": { "pi": "dist/bundle/cli.js" } }""");
+        File.WriteAllText(Path.Combine(packageRoot, "dist", "bundle", "cli.js"), "// entry");
+
+        PiProcessResolver.PathProbe = name => name == "pi.cmd" ? shim : null;
+        PiProcessResolver.NpmGlobalRootProbe = () => throw new InvalidOperationException("npm probe must not run");
+        Environment.SetEnvironmentVariable("PI_CLI_SCRIPT_PATH", null);
+
+        var (_, cli) = PiProcessResolver.Resolve(Options);
+
+        Assert.Equal(Path.GetFullPath(Path.Combine(packageRoot, "dist", "bundle", "cli.js")), cli);
+    }
+
+    /// <summary>首个 PATH 候选布局失配不放弃：继续扫后续候选（项目 shim shadows 全局 shim 场景）。</summary>
+    [Fact]
+    public void Resolve_FirstShimLayoutMismatch_ContinuesScanning()
+    {
+        // 第一个候选：项目 .bin shim，但包不存在（两种布局都失配）。
+        var brokenShimDir = Path.Combine(_tempRoot, "broken-project", "node_modules", ".bin");
+        Directory.CreateDirectory(brokenShimDir);
+        var brokenShim = Path.Combine(brokenShimDir, "pi.cmd");
+        File.WriteAllText(brokenShim, "@echo off");
+        // 第二个候选：全局布局 shim，包完整。
+        var globalShimDir = Path.Combine(_tempRoot, "global-bin");
+        Directory.CreateDirectory(globalShimDir);
+        var globalShim = Path.Combine(globalShimDir, "pi");
+        File.WriteAllText(globalShim, "#!/bin/sh");
+        var packageRoot = CreatePackage(globalShimDir);
+
+        PiProcessResolver.PathProbe = name => name switch
+        {
+            "pi.cmd" => brokenShim,
+            "pi" => globalShim,
+            _ => null,
+        };
+        PiProcessResolver.NpmGlobalRootProbe = () => throw new InvalidOperationException("npm probe must not run");
+        Environment.SetEnvironmentVariable("PI_CLI_SCRIPT_PATH", null);
+
+        var (_, cli) = PiProcessResolver.Resolve(Options);
+
+        Assert.Equal(Path.GetFullPath(Path.Combine(packageRoot, "dist", "bundle", "cli.js")), cli);
+    }
 }
