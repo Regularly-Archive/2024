@@ -953,6 +953,24 @@ CliConfig (config.json) ←最终配置链路─ AgentFactory 映射 → AgentCo
 
 ---
 
+### 42. Session 目录外部注入（测试隔离，2026-11-18 备忘）
+
+- 动机：测试/自动化产生的会话混入 `~/.insighta/sessions` 主目录，污染真实会话列表与记忆底座。pi 支持变更 session 目录，insighta 缺同等的注入点。
+- 期望：支持外部注入 session 根目录——测试时注入环境变量即可整体隔离，像 pi 一样可重定向。
+- [ ] 勘察会话根路径消费点：`JsonlMessageStorage` 基路径及 `SessionDirectory` 派生资源（memories、tool_results、permissions.json、todos.json、pi-sessions）
+- [ ] 定注入形态：环境变量优先（测试注入最轻，如 `INSIGHTA_SESSIONS_DIR`），评估 CLI flag / CliConfig 是否需要；明确与其他 `INSIGHTA_*` 目录类变量的关系
+- [ ] 回归：注入后 `sessions list` / resume / 会话级资源整体落位，主目录零写入
+
+### 43. Subagent 异步化与会话间唤醒机制（研究，2026-11-18 备忘）
+
+- 动机：delegate 当前同步阻塞，主对话在子代理完成前不能继续；长任务（调研、批量评审）期望「发起即返回，完成后唤醒主对话继续」。
+- 背景：percho-subagent-analysis 曾把 background 委派变体列入不做清单（`run --profile` 协议在、按需启用），本条目重启该方向；#34 S1 的实时状态通道（`SubagentRunDetail`）异步化后天然成为进度查询入口。
+- [ ] 调研委派形态：后台变体（fire-and-forget 发起 + invocationId 句柄）vs 宿主轮询 vs 完成事件回流父会话
+- [ ] 唤醒机制：主会话空闲时注入子代理完成通知/摘要（基于会话间通信；参考已有跨会话协作与 session wakeup 调研，commit 7f77a76）
+- [ ] 语义边界：主对话结束后未完成子代理的收束；同一子会话被多次唤醒读取的幂等性；与 `run --profile` 协议、#34 状态通道的职责划分
+
+---
+
 ## 当前优先级
 
 已完成：Dashboard 拆分与 Anthropic 归一化（#17），MCP Telemetry tag 命名分层与去重（#12），delegate_batch 并行委托（#36），pi 外部子代理派发形态（#37，RPC 明确不做），todo 工具与桌面任务面板（#35，验收全过 2026-11-12），run 通道 × 策略收束（Step 3，f034d1f），subagent 正向投影与 adapter 单例化（55ca548 / 2e43b62），subagent 审批透传 v1 run 侧（#41，da31aec），**subagent 实时状态通道 + Details 落盘（#34 S1-P2，d60002a，777 测试全绿 + 实弹冒烟验收 2026-11-16）**。#34 S1 全线主库侧完成（预览加宽 + Details 组装 + 事件结构化 + 实时快照 + 落盘回放）；desktop §5 接线已具备接入条件（另库另 PR，无阻塞）。后续可观测性工作保留 Agent Dashboard 的 Turn 指标、低基数行为指标评估和 Jaeger Trace Drilldown；见 `observability/observability-design.md` §8。
