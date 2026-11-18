@@ -165,7 +165,7 @@ public sealed class CliPiSubagentAdapterTests : IDisposable
     public async Task InvokeAsync_ParentSessionDirectoryFromStorage_PlacesPiSessionUnderParent()
     {
         // The storage exposes the parent session's directory; the adapter must derive
-        // {parentDir}/pi/{invocationId} from it instead of assuming the sessions root.
+        // {parentDir}/pi-sessions/{invocationId} from it instead of assuming the sessions root.
         Directory.CreateDirectory(_stubDirectory);
         var storage = new JsonlMessageStorage(_stubDirectory);
         var stubPath = Path.Combine(_stubDirectory, $"stub-{Guid.NewGuid():N}.js");
@@ -184,7 +184,7 @@ public sealed class CliPiSubagentAdapterTests : IDisposable
         var result = await adapter.InvokeAsync(CreateRequest(parentSessionId: "parent-1"));
 
         Assert.Equal(SubagentInvocationStatus.Completed, result.Status);
-        var expectedDirectory = Path.Combine(_stubDirectory, "parent-1", "pi", "inv-1");
+        var expectedDirectory = Path.Combine(_stubDirectory, "parent-1", "pi-sessions", "inv-1");
         Assert.True(
             result.SessionReference?.StartsWith(expectedDirectory + Path.DirectorySeparatorChar, StringComparison.Ordinal),
             $"expected the pi session under {expectedDirectory}, got {result.SessionReference}");

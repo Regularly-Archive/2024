@@ -225,7 +225,7 @@ public sealed class CliPiSubagentAdapter : ISubagentAdapter
                     $"Parent session id '{parentSessionId}' is not a safe path segment.");
 
         var root = parentDirectory is not null
-            ? Path.Combine(parentDirectory, "pi")
+            ? Path.Combine(parentDirectory, "pi-sessions")
             : Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".insighta", "pi-sessions");
 

@@ -422,7 +422,7 @@ Default IPC run 派生的任何子进程都不得继承宿主 stdin：spawn 必�
 - **动机与范围拍板（元培）**：指挥 codex / claude code 缺正经 CLI 协议，Pi（piagent.fyi）的 `--mode json` 提供文档化宿主契约，以它练手；**pi 侧只做派发任务，RPC 长驻多回合 / steer / followUp 明确不做**。
 - 单一 `delegate` 入口按 AdapterKey 路由（契约当初已预留）：`PiSubagentDefinition` + `CliPiSubagentAdapter`（spawn `pi --mode json`，事件流消费至 `agent_settled`），`SubagentDispatcher` 零改动。pi-coder 定义在 `~/.insighta/subagents/pi-coder/`，模型走智谱 Anthropic 兼容端点（与主代理同池），pi 配置 `~/.pi/agent/models.json`（`api: anthropic-messages`）。
 - storage 路径接口：`IMessageStorage.GetSessionDirectory(sessionId)` 默认 null / `JsonlMessageStorage` 实现——两个 adapter 的会话路径全部从 storage 派生，磁盘布局成为 storage 私有细节。
-- `SubagentInvocationResult.SessionId`（裸 UUID，按文件名 `Guid.TryParse` 解析）与 `SessionReference`（可打开绝对路径）分离；脚注 `[subagent session: <path>]` 供主 Agent 回查 pi 原始历史。pi 会话按委托持久化在 `{父会话目录}/pi/{invocationId}/`。
+- `SubagentInvocationResult.SessionId`（裸 UUID，按文件名 `Guid.TryParse` 解析）与 `SessionReference`（可打开绝对路径）分离；脚注 `[subagent session: <path>]` 供主 Agent 回查 pi 原始历史。pi 会话按委托持久化在 `{父会话目录}/pi-sessions/{invocationId}/`（2026-11-18 由 `pi` 改名，与无父会话时的全局兜底根 `~/.insighta/pi-sessions` 统一）。
 - 安全决策（已记录）：pi 会话 JSONL 绕过 `ToolResultProcessor` 脱敏管道（原样落盘）；`invocationId` / `parentSessionId` 路径白名单拒绝 Windows 保留设备名。pi 交叉 review 判定跨平台无 blocker。
 - 混合编组实弹（2 Insighta + 2 pi 一次 delegate_batch 全过）：两套引擎独立统计仓库 .cs 文件数交叉吻合、pi 的 git log 看到主仓库合并提交（工作目录继承宿主）、两个 pi 进程启动差 7ms。
 - **教训：** 消费 pi 事件流必须读到自然结束，管道早闭（如 `Select-Object -First 1` 掐死 stdout）会导致 pi 会话不落盘。
