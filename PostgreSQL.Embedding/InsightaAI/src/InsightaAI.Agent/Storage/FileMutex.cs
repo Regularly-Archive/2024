@@ -89,7 +89,10 @@ internal static class FileIoRetry
             {
                 return action();
             }
-            catch (IOException) when (attempt < MaxAttempts)
+            // UnauthorizedAccessException 不是 IOException 子类：File.Move(REPLACE_EXISTING)
+            // 遇目标被外部进程（杀软/索引器）以不含 FileShare.Delete 的句柄持有时报
+            // ACCESS_DENIED，与 IOException 共享冲突同属瞬时冲突，同样重试。
+            catch (Exception ex) when (attempt < MaxAttempts && ex is IOException or UnauthorizedAccessException)
             {
                 Thread.Sleep(TimeSpan.FromMilliseconds(25 * Math.Pow(2, attempt - 1)));
             }
