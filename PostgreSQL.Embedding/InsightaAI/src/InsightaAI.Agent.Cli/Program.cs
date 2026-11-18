@@ -80,14 +80,10 @@ public class Program
         rootCommand.AddCommand(new ProjectCommand().Create());
         rootCommand.AddCommand(host.Services.GetRequiredService<SubagentsCommand>().Create());
 
-        // 如果第一个参数是选项（以 - 开头），自动补上 chat 子命令
-        // 这样 insighta -c 等价于 insighta chat -c
-        if (args.Length > 0 && args[0].StartsWith('-'))
-        {
-            args = ["chat", .. args];
-        }
-
-        // 如果没有子命令，默认运行 chat
+        // 如果没有子命令，默认运行 chat（无参直进交互是保留的核心习惯）；
+        // 其余一律显式子命令分发：insighta --help 在根级列出全部顶层命令，
+        // insighta chat -c 之类选项只在其所属命令线上生效，不再隐式改写
+        // （旧的「首参以 - 开头自动补 chat」会劫持根级选项，TODO #40）。
         if (args.Length == 0)
         {
             await using var scope = scopeFactory.CreateAsyncScope();

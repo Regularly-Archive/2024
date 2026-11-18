@@ -927,8 +927,8 @@ CliConfig (config.json) ←最终配置链路─ AgentFactory 映射 → AgentCo
 
 - 现象：`insighta --help` 目前显示的是 chat 命令的帮助（chat 被当作根命令的默认形态），run / sessions / config / mcp / skills / subagents / projects 等顶层子命令不可见，命令面可发现性差。
 - 期望：根帮助列出全部顶层子命令（chat / run / sessions / config / mcp / skills / subagents / projects…），各命令详细帮助收敛到 `insighta <command> --help`。
-- [ ] 排查 `Program.cs` 根命令装配：若 chat 以 default command / 隐式根参数形式注册，改为显式子命令注册，根帮助走 System.CommandLine 默认渲染。
-- [ ] 决策点：`insighta` 无参数直进 chat 的现有习惯是否保留（保留则「无参 default 行为」与「--help 展示」解耦——help 列清单，无参仍进 chat）；顺带核对 CliStrings 本地化与 desktop 侧对命令面的假设。
+- [x] 根因：`Program.cs` 里「首参以 `-` 开头自动补 chat 子命令」的隐式改写把根级选项（`--help`/`-h`/`--version`）一并劫持给 chat。修复（2026-11-18）：整段改写逻辑删除（元培拍板——多入口时代不再默认 `-c`，从 Claude Code 继承的习惯只保留「无参直进 chat」）；根 help 走 System.CommandLine 默认渲染，8 个顶层子命令全部可见。
+- [x] 决策点：无参直进 chat 保留（独立分支，不走 InvokeAsync）；`insighta -c` 不再等价 `insighta chat -c`，`-c/--continue` 只在 chat 线内生效，未知根选项报错并提示 `-h`；desktop 全部使用完整命令，不受影响。Cli.Tests 210/210；根 help / chat --help / --version / `-c` 拒绝路径实测通过。
 
 ---
 
