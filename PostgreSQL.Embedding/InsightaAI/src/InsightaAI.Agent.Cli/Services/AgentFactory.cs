@@ -168,7 +168,7 @@ public sealed class AgentFactory : IAgentFactory
                 {
                     services.AddSingleton<IToolPermissionStore>(toolPermissionStore);
                 }
-                // 会话 todo 清单存储（#35 路线 D+）：todo_write 写 todos.json，Layer 4 注入读同一文件。
+                // 会话 todo 清单存储（#35 路线 D+）：write_todo 写 todos.json，Layer 4 注入读同一文件。
                 // 有会话上下文才注册；未注册时 TodoTool 显式报错（无会话即无清单语义）。
                 if (!string.IsNullOrEmpty(options.SessionId))
                 {

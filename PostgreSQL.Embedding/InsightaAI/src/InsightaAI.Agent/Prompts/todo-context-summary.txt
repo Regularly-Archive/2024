@@ -1,5 +1,5 @@
-﻿
+
 ## Current Todo List
 
 {counts}
-The full list is not injected here to save context. Call `todo_write` to read the current list; the tool result echoes it in full. Keep the list updated via `todo_write` as you progress — do not repeat the list in your replies.
+The full list is not injected here to save context. Call `write_todo` to read the current list; the tool result echoes it in full. Keep the list updated via `write_todo` as you progress — do not repeat the list in your replies.

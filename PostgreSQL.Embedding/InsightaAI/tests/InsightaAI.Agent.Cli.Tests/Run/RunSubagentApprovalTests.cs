@@ -180,6 +180,26 @@ public sealed class RunSubagentApprovalTests
         Assert.Equal(string.Empty, stringWriter.ToString());
     }
 
+    [Theory]
+    [InlineData("whereami")]
+    [InlineData("search_memory")]
+    [InlineData("write_todo")]
+    public async Task PassthroughHook_Should_Allow_DefaultAllow_Tier_Without_Frame(string toolName)
+    {
+        using var stringWriter = new StringWriter();
+        var writer = new RunJsonlWriter(stringWriter);
+        var channel = new StdioSubagentChannel(
+            new IpcPermissionHook(writer, TimeSpan.FromMinutes(1)),
+            new IpcAskChannel(writer, TimeSpan.FromMinutes(1)));
+        var hook = new SubagentPassthroughHook(channel, "reviewer", "inv-1");
+
+        var result = await hook.OnBeforeExecutionAsync(toolName, "{}", Context);
+
+        // 放行档在子代理透传通道同样零审批（cli-runtime-foundation-design.md §2.1）。
+        Assert.Equal(ToolHookResult.Allow, result);
+        Assert.Equal(string.Empty, stringWriter.ToString());
+    }
+
     [Fact]
     public async Task PassthroughHook_Should_Delegate_With_Subagent_Identity()
     {

@@ -1,4 +1,4 @@
-﻿using InsightaAI.Agent.Abstractions;
+using InsightaAI.Agent.Abstractions;
 using InsightaAI.Agent.Cli.Services;
 using InsightaAI.Agent.Tools;
 using InsightaAI.LLM.Models;
@@ -29,7 +29,7 @@ public sealed class AgentCapabilityOptionsTests
         Assert.Contains("save_memory", exclusions);
         Assert.Contains("search_memory", exclusions);
         Assert.Contains("get_user_profile", exclusions);
-        Assert.DoesNotContain("todo_write", exclusions);
+        Assert.DoesNotContain("write_todo", exclusions);
         Assert.DoesNotContain("whereami", exclusions);
     }
 
@@ -58,7 +58,7 @@ public sealed class AgentCapabilityOptionsTests
         Assert.Contains("activate_skill", exclusions);
         Assert.Contains("list_mcp_tools", exclusions);
         Assert.Contains("search_memory", exclusions);
-        Assert.Contains("todo_write", exclusions);
+        Assert.Contains("write_todo", exclusions);
         // 去重：交集成员不重复出现
         Assert.Equal(exclusions.Count, exclusions.Distinct().Count());
     }
@@ -93,7 +93,7 @@ public sealed class AgentCapabilityOptionsTests
     public void FromSubagentRequest_Planning_AlwaysOffRegardlessOfRequest()
     {
         // 主规划/子执行分工：todo 是父会话规划视图，子代理恒无（无请求语义入口）
-        var pool = CreatePool("todo_write");
+        var pool = CreatePool("write_todo");
         var capabilities = AgentCapabilityOptions.FromSubagentRequest(
             new InsightaSubagentCapabilities(), pool);
 

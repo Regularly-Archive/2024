@@ -1,4 +1,4 @@
-﻿using System.Text.Json;
+using System.Text.Json;
 using InsightaAI.Agent.Abstractions;
 using InsightaAI.Agent.Context.SystemPrompt;
 using InsightaAI.Agent.Models;
@@ -9,7 +9,7 @@ using Microsoft.Extensions.DependencyInjection;
 namespace InsightaAI.Agent.Tools.BuiltIn;
 
 /// <summary>
-/// todo_write 工具 — 会话级任务清单的整表替换（协议：content + status 三态，last-write-wins）。
+/// write_todo 工具 — 会话级任务清单的整表替换（协议：content + status 三态，last-write-wins）。
 /// 权威存储为会话目录下的 todos.json（经 <see cref="ITodoStore"/>，Agent 私有容器解析）；
 /// 模型视图双通道：System Prompt 每轮注入快照（Turn 内冻结）+ 工具结果回显最新清单。
 /// 存储未注册（无会话上下文）时显式报错，不静默 no-op。

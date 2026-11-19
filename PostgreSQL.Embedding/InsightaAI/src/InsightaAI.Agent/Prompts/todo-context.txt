@@ -1,7 +1,7 @@
-﻿
+
 ## Current Todo List
 
 {todo_list}
 
 {counts}
-This is a snapshot from the start of the current turn; a `todo_write` call made in this turn may not be reflected here yet. Keep the list updated via `todo_write` as you progress — do not repeat the list in your replies.
+This is a snapshot from the start of the current turn; a `write_todo` call made in this turn may not be reflected here yet. Keep the list updated via `write_todo` as you progress — do not repeat the list in your replies.

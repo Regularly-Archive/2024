@@ -1,6 +1,7 @@
 ﻿using System.Text.Json;
 using InsightaAI.Agent.Abstractions;
 using InsightaAI.Agent.Hooks;
+using InsightaAI.Agent.Tools;
 
 namespace InsightaAI.Agent.Cli.Run;
 
@@ -54,8 +55,17 @@ public sealed class IpcPermissionHook : IToolHook
         string? invocationId = null)
     {
         // ask_user 本身就是向用户提问的通道（宿主已有独立的 ask.request 协议），
-        // 再走工具审批是套娃；直接放行。与 AskUserTool.Name 保持一致。
-        if (string.Equals(toolName, "ask_user", StringComparison.Ordinal))
+        // 再走工具审批是套娃；直接放行。注意：这是协议冗余豁免，不属于放行档
+        // （AgentOwnToolNames）——ask_user 是宿主域交互工具，可用性随策略变化。
+        if (string.Equals(toolName, AskUserTool.ToolName, StringComparison.Ordinal))
+        {
+            return ToolHookResult.Allow;
+        }
+
+        // 放行档（cli-runtime-foundation-design.md §2.1）：agent 自身状态 / 只读自省工具
+        // 在任何通道/策略下直接执行，审批它们只烧一轮交互不保护任何东西。
+        // SecurityPolicyHook 的 deny_list 底线仍在链上，不受此豁免影响。
+        if (AgentOwnToolNames.All.Contains(toolName, StringComparer.Ordinal))
         {
             return ToolHookResult.Allow;
         }

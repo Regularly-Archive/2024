@@ -1,4 +1,4 @@
-﻿using InsightaAI.Agent.Mcp;
+using InsightaAI.Agent.Mcp;
 using InsightaAI.Agent.Skills;
 using InsightaAI.Agent.Storage;
 
@@ -28,7 +28,7 @@ public sealed record SystemPromptParams
     public string? MemoryIndex { get; init; }
 
     /// <summary>
-    /// Todo 清单快照（todo_write 的模型只读视图，#35 路线 D+）。
+    /// Todo 清单快照（write_todo 的模型只读视图，#35 路线 D+）。
     /// null/空 = 不注入（从未写过或显式清空，或 OnDemand 策略下本 Turn 已变更）；
     /// Turn 开始时读取一次，Turn 内复用（§3.4.3 冻结语义）。是否注入本体由
     /// <see cref="TodoInjection"/> 决定——OnDemand 且快照为空本体时仍可注入条数指引。

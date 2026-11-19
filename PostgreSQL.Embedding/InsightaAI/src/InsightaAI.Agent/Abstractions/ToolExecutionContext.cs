@@ -1,4 +1,4 @@
-﻿using InsightaAI.LLM.Models;
+using InsightaAI.LLM.Models;
 
 namespace InsightaAI.Agent.Abstractions;
 
@@ -26,7 +26,7 @@ public sealed record ToolExecutionContext
     public IToolProgressReporter Progress { get; init; } = NullToolProgressReporter.Instance;
 
     /// <summary>
-    /// 一等事件发射器（可选）：工具可向事件流发布权威变更事件（如 todo_write 的 AgentTodosChangedEvent）。
+    /// 一等事件发射器（可选）：工具可向事件流发布权威变更事件（如 write_todo 的 AgentTodosChangedEvent）。
     /// 发射为 fire-and-forget（channel 满/关闭时丢弃）；null 表示工具运行在 Agent 管线之外。
     /// </summary>
     public IToolEventEmitter? Events { get; init; }

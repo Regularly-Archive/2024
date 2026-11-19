@@ -1,4 +1,4 @@
-﻿using InsightaAI.Agent.Abstractions;
+using InsightaAI.Agent.Abstractions;
 using InsightaAI.Agent.Tools;
 using InsightaAI.Agents.Subagents.Definitions;
 
@@ -30,7 +30,7 @@ public sealed record AgentCapabilityOptions
     /// <summary>Long-term memory only: the MemoryTool family. Session memory is not governed here.</summary>
     public bool UseMemory { get; init; } = true;
 
-    /// <summary>Planning tools: todo_write + Layer 4E injection (goal joins this tier later).</summary>
+    /// <summary>Planning tools: write_todo + Layer 4E injection (goal joins this tier later).</summary>
     public bool UsePlanning { get; init; } = true;
 
     /// <summary>Project AGENTS.md (Layer 2). AgentFactory applies this only on the default path;
@@ -76,7 +76,7 @@ public sealed record AgentCapabilityOptions
             UseMemory = requested.EnableMemory && MemoryToolNames.All(hostPool.HasTool),
             // Planning stays off for subagents, by design (主规划/子执行分工):
             // 1) todos.json is the PARENT session's planning view — child writes would either
-            //    collide with delegate_batch's parallel todo_write (whole-table replace) or be
+            //    collide with delegate_batch's parallel write_todo (whole-table replace) or be
             //    invisible to the desktop panel (child-session directory);
             // 2) subagent runs are single-invocation, so the cross-turn value of a todo list
             //    never materializes. Execution progress returns via progress events / artifacts

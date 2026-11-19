@@ -80,6 +80,37 @@ public sealed class RunIpcPermissionTests
         Assert.Equal(string.Empty, stringWriter.ToString());
     }
 
+    [Theory]
+    [InlineData("whereami")]
+    [InlineData("search_memory")]
+    [InlineData("write_todo")]
+    public async Task Hook_Should_Pass_Through_DefaultAllow_Tier_Without_Permission_Request(string toolName)
+    {
+        using var stringWriter = new StringWriter();
+        var hook = new IpcPermissionHook(new RunJsonlWriter(stringWriter), TimeSpan.FromMinutes(1));
+
+        var result = await hook.OnBeforeExecutionAsync(toolName, "{}", null!);
+
+        // 放行档（cli-runtime-foundation-design.md §2.1）：任何通道/策略下直接执行，零审批帧。
+        Assert.Equal(ToolHookResult.Allow, result);
+        Assert.Equal(string.Empty, stringWriter.ToString());
+    }
+
+    [Fact]
+    public async Task Hook_Should_Still_Gate_Sensitive_Tools_Outside_DefaultAllow_Tier()
+    {
+        using var stringWriter = new StringWriter();
+        var hook = new IpcPermissionHook(new RunJsonlWriter(stringWriter), TimeSpan.FromMinutes(1));
+
+        var pending = hook.OnBeforeExecutionAsync("bash", "{}", null!);
+
+        // 放行档豁免不得扩散到审批档：bash 仍挂起等宿主应答。
+        Assert.False(pending.IsCompleted);
+        Assert.Contains("permission.request", stringWriter.ToString());
+        hook.CancelAll();
+        Assert.Equal(ToolHookResult.Deny, await pending);
+    }
+
     [Fact]
     public async Task Hook_Should_Ignore_Foreign_Lines_And_Deny_All_On_CancelAll()
     {

@@ -10,7 +10,7 @@ using InsightaAI.LLM.Models;
 
 namespace InsightaAI.Agents.Subagents.Tests.Tools;
 
-public sealed class BatchDelegateToolTests
+public sealed class DelegateToolBatchTests
 {
     [Fact]
     public async Task ExecuteAsync_MultipleDelegations_RunsInParallelAndAggregatesInOrder()
@@ -39,7 +39,7 @@ public sealed class BatchDelegateToolTests
     }
 
     [Fact]
-    public async Task ExecuteAsync_SingleDelegation_IsAllowed()
+    public async Task ExecuteAsync_SingleDelegation_ReturnsChildResultWithoutBatchLabels()
     {
         var (adapter, registry) = CreateFixture("alpha");
 
@@ -47,20 +47,23 @@ public sealed class BatchDelegateToolTests
 
         Assert.False(result.IsError);
         Assert.Equal(1, adapter.InvocationCount);
-        Assert.Contains("[alpha] completed", Assert.IsType<TextBlock>(result.Content.Single()).Text);
+        // 单条透传契约（2026-11-19 合并）：子代理原始结果，无批式标签包装。
+        var text = Assert.IsType<TextBlock>(result.Content.Single()).Text;
+        Assert.Contains("alpha output", text);
+        Assert.DoesNotContain("[alpha] completed", text);
     }
 
     [Fact]
     public async Task ExecuteAsync_ExceedsMaxDelegations_ReturnsErrorWithoutInvoking()
     {
-        var ids = Enumerable.Range(0, BatchDelegateTool.MaxDelegations + 1).Select(i => $"agent{i}");
+        var ids = Enumerable.Range(0, DelegateTool.MaxDelegations + 1).Select(i => $"agent{i}");
         var (_, registry) = CreateFixture(ids.ToArray());
         var delegations = string.Join(",", ids.Select(i => $$"""{ "agent_id": "{{i}}", "task": "T" }"""));
 
         var result = await ExecuteAsync(registry, $$"""{ "delegations": [ {{delegations}} ] }""");
 
         Assert.True(result.IsError);
-        Assert.Contains($"at most {BatchDelegateTool.MaxDelegations}", Assert.IsType<TextBlock>(result.Content.Single()).Text);
+        Assert.Contains($"at most {DelegateTool.MaxDelegations}", Assert.IsType<TextBlock>(result.Content.Single()).Text);
     }
 
     [Fact]
@@ -145,10 +148,10 @@ public sealed class BatchDelegateToolTests
         // delegation-family tool drifting away from the constant (the escape tests cannot catch).
         var handler = new CliSubagentDelegationHandler(
             new FixedCatalog(), new SubagentDispatcher([new BatchRecordingAdapter()]), "host-user", new BareHostTemplate());
-        var names = new[] { new DelegateTool(handler).Name, new BatchDelegateTool(handler).Name };
+        var names = new[] { new DelegateTool(handler).Name };
 
         Assert.Equal(DelegationToolNames.All, names);
-        Assert.Equal(2, DelegationToolNames.All.Distinct().Count());
+        Assert.Equal(1, DelegationToolNames.All.Distinct().Count());
     }
 
     [Fact]
@@ -161,7 +164,7 @@ public sealed class BatchDelegateToolTests
         var definitions = ids.Select(id => new InsightaSubagentDefinition { Id = id, Name = id }).ToArray();
         var adapter = new GateRecordingAdapter();
         var registry = new ToolRegistry();
-        registry.Register(new BatchDelegateTool(
+        registry.Register(new DelegateTool(
             new CliSubagentDelegationHandler(new FixedCatalog(definitions), new SubagentDispatcher([adapter]), "host-user", new BareHostTemplate()),
             maxConcurrency: 2));
 
@@ -180,7 +183,7 @@ public sealed class BatchDelegateToolTests
         var handler = new CliSubagentDelegationHandler(
             new FixedCatalog(), new SubagentDispatcher([]), "host-user", new BareHostTemplate());
 
-        Assert.Throws<ArgumentOutOfRangeException>(() => new BatchDelegateTool(handler, maxConcurrency: 0));
+        Assert.Throws<ArgumentOutOfRangeException>(() => new DelegateTool(handler, maxConcurrency: 0));
     }
 
     private static (BatchRecordingAdapter Adapter, ToolRegistry Registry) CreateFixture(params string[] agentIds)
@@ -190,7 +193,7 @@ public sealed class BatchDelegateToolTests
             .ToArray();
         var adapter = new BatchRecordingAdapter { ExpectedCount = agentIds.Length };
         var registry = new ToolRegistry();
-        registry.Register(new BatchDelegateTool(new CliSubagentDelegationHandler(
+        registry.Register(new DelegateTool(new CliSubagentDelegationHandler(
             new FixedCatalog(definitions), new SubagentDispatcher([adapter]), "host-user", new BareHostTemplate())));
         return (adapter, registry);
     }
@@ -202,7 +205,7 @@ public sealed class BatchDelegateToolTests
         return registry.ExecuteAsync(new ToolCallBlock
         {
             Id = "parent-call",
-            Name = "delegate_batch",
+            Name = "delegate",
             Arguments = document.RootElement.Clone()
         }, new ToolExecutionContext
         {

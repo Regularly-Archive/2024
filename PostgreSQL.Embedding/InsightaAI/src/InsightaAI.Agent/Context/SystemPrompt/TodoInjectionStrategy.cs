@@ -1,4 +1,4 @@
-﻿namespace InsightaAI.Agent.Context.SystemPrompt;
+namespace InsightaAI.Agent.Context.SystemPrompt;
 
 /// <summary>
 /// Todo 清单注入 System Prompt 的策略。
@@ -13,7 +13,7 @@ public enum TodoInjectionStrategy
 
     /// <summary>
     /// 按需注入：默认只注入一行指引（未完成条数 + 调用方式），不注入清单本体；
-    /// 清单本体随 <c>todo_write</c> 的工具结果回显进入消息流。
+    /// 清单本体随 <c>write_todo</c> 的工具结果回显进入消息流。
     /// 本 Turn 尚未发生 todo 变更时才注入完整快照——一旦模型写过清单，
     /// 回显即权威态，后续轮次不再重复注入，避免同一清单在上下文出现两份。
     /// </summary>

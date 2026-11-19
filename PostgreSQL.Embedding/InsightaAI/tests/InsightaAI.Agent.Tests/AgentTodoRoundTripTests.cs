@@ -1,4 +1,4 @@
-﻿using System.Text.Json;
+using System.Text.Json;
 using InsightaAI.Agent.Abstractions;
 using InsightaAI.Agent.Cli.Services;
 using InsightaAI.Agent.Harness.Local;
@@ -14,7 +14,7 @@ using Microsoft.Extensions.DependencyInjection;
 namespace InsightaAI.Agent.Tests;
 
 /// <summary>
-/// 集成测试（TODO #35 验收）：真实 Agent → todo_write → todos.json 持久化 → resume 注入恢复。
+/// 集成测试（TODO #35 验收）：真实 Agent → write_todo → todos.json 持久化 → resume 注入恢复。
 /// 锁定四条链路：落盘内容与事件载荷一致、AgentTodosChangedEvent 随事件流透出、
 /// 工具结果回显新清单、resume 后 Layer 4E 注入的快照与落盘清单一致。
 /// </summary>
@@ -40,7 +40,7 @@ public sealed class AgentTodoRoundTripTests
                     new ToolCallBlock
                     {
                         Id = "call-todo-1",
-                        Name = "todo_write",
+                        Name = "write_todo",
                         Arguments = JsonSerializer.Deserialize<JsonElement>(
                             JsonSerializer.Serialize(new
                             {
@@ -73,7 +73,7 @@ public sealed class AgentTodoRoundTripTests
             var storage = serviceProvider.GetRequiredService<IMessageStorage>();
             var session = await storage.CreateSessionAsync("test-model", "mock", workDir: storageDir);
 
-            // Act：Turn 1——模型发起 todo_write，真实 Agent 执行并落盘
+            // Act：Turn 1——模型发起 write_todo，真实 Agent 执行并落盘
             var events = new List<AgentEvent>();
             await foreach (var evt in agent.RunStreamAsync(
                 "Write the task list.",
@@ -102,7 +102,7 @@ public sealed class AgentTodoRoundTripTests
 
             // Assert 3：工具结果回显新清单（Turn 内视图更新通道），并随消息持久化
             var toolEnd = Assert.Single(events.OfType<AgentToolEndEvent>());
-            Assert.Equal("todo_write", toolEnd.ToolName);
+            Assert.Equal("write_todo", toolEnd.ToolName);
             Assert.False(toolEnd.IsError);
             var records = await storage.GetMessagesAsync(session.Id);
             var toolRecord = Assert.Single(records, r => r.Role == "tool");

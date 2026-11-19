@@ -21,7 +21,7 @@ public sealed class DelegateToolTests
         registry.Register(new DelegateTool(new CliSubagentDelegationHandler(
             catalog, new SubagentDispatcher([adapter]), "host-user", new BareHostTemplate())));
 
-        var result = await ExecuteAsync(registry, """{ "agent_id": "reviewer", "task": "Review this change" }""");
+        var result = await ExecuteAsync(registry, """{ "delegations": [ { "agent_id": "reviewer", "task": "Review this change" } ] }""");
 
         Assert.False(result.IsError);
         Assert.Equal("reviewed", Assert.IsType<TextBlock>(result.Content.Single()).Text);
@@ -39,7 +39,7 @@ public sealed class DelegateToolTests
         registry.Register(new DelegateTool(new CliSubagentDelegationHandler(
             new FixedCatalog(null), new SubagentDispatcher([new RecordingAdapter()]), "host-user", new BareHostTemplate())));
 
-        var result = await ExecuteAsync(registry, """{ "agent_id": "missing", "task": "Review this change" }""");
+        var result = await ExecuteAsync(registry, """{ "delegations": [ { "agent_id": "missing", "task": "Review this change" } ] }""");
 
         Assert.True(result.IsError);
         Assert.Contains("was not found", Assert.IsType<TextBlock>(result.Content.Single()).Text);
@@ -54,7 +54,7 @@ public sealed class DelegateToolTests
         registry.Register(new DelegateTool(new CliSubagentDelegationHandler(
             new FixedCatalog(definition), new SubagentDispatcher([new RecordingAdapter(output)]), "host-user", new BareHostTemplate())));
 
-        var result = await ExecuteAsync(registry, """{ "agent_id": "reviewer", "task": "Review this change" }""");
+        var result = await ExecuteAsync(registry, """{ "delegations": [ { "agent_id": "reviewer", "task": "Review this change" } ] }""");
 
         Assert.Equal(output, Assert.IsType<TextBlock>(result.Content.Single()).Text);
     }
@@ -67,7 +67,7 @@ public sealed class DelegateToolTests
         registry.Register(new DelegateTool(new CliSubagentDelegationHandler(
             new FixedCatalog(definition), new SubagentDispatcher([new RecordingAdapter()]), "host-user", new BareHostTemplate())));
 
-        var result = await ExecuteAsync(registry, """{ "agent_id": "reviewer", "task": "Review this change" }""");
+        var result = await ExecuteAsync(registry, """{ "delegations": [ { "agent_id": "reviewer", "task": "Review this change" } ] }""");
 
         var text = Assert.IsType<TextBlock>(result.Content.Single()).Text;
         Assert.Equal("reviewed", text);
@@ -85,7 +85,7 @@ public sealed class DelegateToolTests
             new FixedCatalog(definition),
             new SubagentDispatcher([new RecordingAdapter("reviewed", sessionReference)]), "host-user", new BareHostTemplate())));
 
-        var result = await ExecuteAsync(registry, """{ "agent_id": "reviewer", "task": "Review this change" }""");
+        var result = await ExecuteAsync(registry, """{ "delegations": [ { "agent_id": "reviewer", "task": "Review this change" } ] }""");
 
         var text = Assert.IsType<TextBlock>(result.Content.Single()).Text;
         Assert.EndsWith($"\n\n[subagent session: {sessionReference}]", text, StringComparison.Ordinal);
@@ -105,7 +105,7 @@ public sealed class DelegateToolTests
                 CacheHitTokens = 40
             })]), "host-user", new BareHostTemplate())));
 
-        var result = await ExecuteAsync(registry, """{ "agent_id": "reviewer", "task": "Review this change" }""");
+        var result = await ExecuteAsync(registry, """{ "delegations": [ { "agent_id": "reviewer", "task": "Review this change" } ] }""");
 
         Assert.NotNull(result.Metadata);
         Assert.Equal(100, result.Metadata["subagent.inputTokens"]);
@@ -123,7 +123,7 @@ public sealed class DelegateToolTests
         registry.Register(new DelegateTool(new CliSubagentDelegationHandler(
             new FixedCatalog(definition), new SubagentDispatcher([new RecordingAdapter()]), "host-user", new BareHostTemplate())));
 
-        var result = await ExecuteAsync(registry, """{ "agent_id": "reviewer", "task": "Review this change" }""");
+        var result = await ExecuteAsync(registry, """{ "delegations": [ { "agent_id": "reviewer", "task": "Review this change" } ] }""");
 
         Assert.Null(result.Metadata);
         var details = Assert.IsType<SubagentToolResultDetails>(result.Details);

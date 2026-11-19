@@ -488,11 +488,20 @@ Default IPC run 派生的任何子进程都不得继承宿主 stdin：spawn 必�
 - 验证：隔离测试更新为新契约 + 9 项新增；全量 777 绿（Agent 488 / Subagents 82 / Cli 207）；实弹 delegate_batch 双路成功 + 失败路覆盖（`smoke-review.jsonl` 保留）。desktop §5 已具备接入条件，无阻塞。
 - 设计文档：`agent-invocation-design.md`「实时状态通道与 Details 持久化」节；desktop handoff `subagent-live-status-handoff.md` §3 为线上契约唯一事实源。
 
+### 工具面收束：放行档接线 + write_todo 改名 + delegate 合并（2026-11-19）
+
+- **放行档接线**：`AgentOwnToolNames` = whereami / search_memory / write_todo，`IpcPermissionHook.RequestAsync` 与 `SubagentPassthroughHook` 显式消费常量集豁免审批（此前仅 chat 敏感名单天然合规，run IPC 全量 gate 与 cli-runtime-foundation-design §2.1 不符）。search_memory 经评估入档（只读自省，定义放宽为"自身状态 + 只读自省"）；**ask_user 不入档**——协议冗余豁免（自身即 ask.request 通道）与无副作用豁免语义不同，且其可用性随策略变化与"MUST NOT trim"契约冲突；名字收敛为 `AskUserTool.ToolName` 常量，两 hook guard 保持独立。档位契约 = "在场则不得裁剪/不得审批"，**不是无条件进基础池**（search_memory 按记忆能力条件注册，CliAgentRuntimeTests 据此修正）。
+- **todo_write → write_todo**：与 write_file/read_file/edit_file 的 verb_object 惯例对齐；`TodoToolNames.Write` 常量值 + 三个 prompt 资产（core-instructions / todo-context / todo-context-summary）+ 全部消费点同批更新。desktop 实时链路（agentTodosChanged + todos.json 直读）与工具名无关，零改动。
+- **delegate 合并**：旧单条 `DelegateTool` 删除，`BatchDelegateTool` 改名 `DelegateTool`（工具名 `delegate`，`delegations` 数组 1..10，schema 补 minItems/maxItems）。契约（`IAgentDelegationHandler` + `AgentDelegationRequest{AgentId,Task,ParentContext}`）迁至 `Tools/AgentDelegation.cs`；`DelegationToolNames.All = [delegate]`，深度 1 结构性排除自动收敛。**单条透传**：`DelegationOutcome.RawResult` 保留子代理原始 ToolResult，count==1 直接返回（文本/artifact/IsError 与旧单条字节级一致，无批式标签）；执行统一走批机制——单条也过共享并发闸门（修复旧漏洞：主代理并行发多个单条 delegate 曾绕过 4 并发上限）。单条 progress 快照带 index=1 + queued→running（旧单条 fact-driven 无 index）。
+- **desktop（另库，先落兼容）**：reducer start 占位改**数组优先**（`delegations` → N 槽；扁平 `{agent_id,task}` 仅旧单条回放兜底），`isInsightaDelegateToolName` 保留双名识别历史。progress/end 路径本就按 details 形状消费不判名（元培确认 §5 已接线）；start 占位是唯一判名点，合并前必须修。新增 3 项合并契约测试，相关 55 项 + shared/backend typecheck 绿。
+- **验证**：Agent 496 / Cli 221 / Subagents 92 全绿；实弹双场景 PASS（`D:\temp\verify-tool-surface.py`）——whitelist 三工具执行零审批帧；delegate 单条 detailsRuns=1 / 双条 detailsRuns=2，11 帧 index 快照 queued→done，passthrough 配置下子代理审批 source 标记正确。
+- **教训**：① 契约迁移必须 `git show` 对照原文，凭摘要记忆写 record 形状导致编译失败（AgentDelegationRequest 实为 required init 属性 + ParentContext，进度经 context 传递而非独立参数）；② run JSONL 的 agent 事件包裹在 `type=agent.event` 信封的 `event` 字段，progress 载荷字段名是 `progress` 不是 `update`——验证脚本两处踩坑；③ 测试迁移后首轮 8 失败根因是执行 helper 仍调旧工具名（注册表已无 delegate_batch），类名/常量改完还要扫调用字面量。
+
 ### 当前待办
 
 1. **Subagent 权限补齐（#34 S2）** — per-agent deny patterns、拒绝原因枚举化、`insighta subagents` 命令面查漏。审批透传 v1 已落地（#41），chat 侧透传与 run 级集成测试是其后续。
 2. **审批透传后续（#41）** — run 级自动化集成测试（RunProtocolTests 锁实弹路径）；chat 侧 Passthrough（先补既有串行+Live 实机回归，再 Live 暂停 + 提示锁 + TerminalSubagentChannel）；config 命令面（元培手动）；desktop source 身份展示。
-3. **desktop §5 接线（另库）** — event-mapper 补 details 透传 + agentToolProgress 映射；reducer 认 delegate 族 + 全快照逐槽替换；extractor 形状对齐（artifactsDir 顶层字符串 / usage.totalTokens 数字 / 补读 status/index/childSessionId）；回放消费落盘 details。主库无阻塞。
+3. **desktop §5 接线（另库）——已完成**（元培 2026-11-19 确认基于 details 消费）；start 占位判名点已随 delegate 合并改为数组优先（见「工具面收束」节）。剩余：回放旧会话的 delegate_batch 帧已有兜底，无需额外工作。
 4. **CLI 命令面与健壮性** — #40 根 --help 子命令清单；#38 sessions delete 文件锁友好提示；#29 遗留 chat 管道 stdin crash；#35 遗留 BOM 读取加固（待拍板）。
 5. **Memory 自动注入校准** — 用本地候选筛选日志和真实会话调整初始覆盖门槛。
 6. **Hook 事件契约** — 细化取消/中止场景（`DoneReason.Aborted`、`OperationCanceledException`）。
@@ -504,6 +513,8 @@ Default IPC run 派生的任何子进程都不得继承宿主 stdin：spawn 必�
 Agent 服务生命周期已明确：当前 Agent 私有 Provider 只支持 Singleton 和 Transient，不支持 Scoped；约定见 `docs/architecture/agent-service-lifetime.md`。
 
 ## 最近验证
+
+- 2026-11-19：工具面收束三件套（放行档接线 / write_todo 改名 / delegate 合并）全链路验证。三套测试全绿（Agent 496 / Cli 221 / Subagents 92）；实弹双场景 PASS：run IPC 下 whereami+search_memory+write_todo 顺序执行零 permission.request；delegate 单条（detailsRuns=1，原始结果透传）+ 双条（detailsRuns=2）经共享闸门与定序 emitter，11 帧 index 快照 queued→running→done，passthrough 配置下子代理 glob 审批带 source=subagent:explorer 标记、父 delegate 审批无标记。desktop 侧 reducer 数组优先改造 + 3 项新契约测试，相关 55 项 + typecheck 绿。驱动脚本 `D:\temp\verify-tool-surface.py`（帧解包：agent.event 信封 event 字段 / progress 载荷名）。
 
 - 2026-11-16：Subagent 实时状态通道 + Details 落盘（#34 S1-P2，d60002a）。实弹 delegate_batch 双路（explorer×2）：progress 快照全量定序（queued→running→session 回填→done/failed），end details 含 status/usage/childSessionId/artifactsDir，messages.jsonl 顶层 details 落盘，其它工具 hasDetails=False（WhenWritingNull）。失败路（安全策略拒绝）携带终态明细。冒烟修复两处：Details 落盘位置（ToolResultContent 块内→MessageRecord 顶层）、RedactDetails enum 序列化（整数→字符串）。隔离测试更新为新契约 + 9 项新增；全量 777 绿（Agent 488 / Subagents 82 / Cli 207）。`smoke-review.jsonl` 保留供 desktop 对照。desktop §5 已具备接入条件。
 

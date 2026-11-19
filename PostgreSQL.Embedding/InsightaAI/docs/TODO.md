@@ -969,6 +969,16 @@ CliConfig (config.json) ←最终配置链路─ AgentFactory 映射 → AgentCo
 - [ ] 唤醒机制：主会话空闲时注入子代理完成通知/摘要（基于会话间通信；参考已有跨会话协作与 session wakeup 调研，commit 7f77a76）
 - [ ] 语义边界：主对话结束后未完成子代理的收束；同一子会话被多次唤醒读取的幂等性；与 `run --profile` 协议、#34 状态通道的职责划分
 
+### 44. Orchestrator 动态 Subagent（调研完成，待排期，2026-11-18）
+
+- 动机：DAG 节点目前只能按 `AgentId` 引用 Team 预定义成员；目标是「规划器输出 DAG，每个节点是临时定义的 subagent」。`SubagentDefinition` 的 source-neutral 注释（"A catalog may persist it, while a DAG may provide one inline"）已预留内联形态。
+- 调研结论（10 框架，见 `references/dynamic-subagent-designs.md`）：主流共识「LLM 只路由不创建」；唯一官方实现是 CAMEL Workforce 的 `WorkerConf`（description/role/sys_msg 三字段，coordinator LLM 结构化输出 → clone 模板实例化），触发于失败恢复 `CREATE_WORKER` 而非主规划路径。能力边界全部是创建时静态白名单；replan 主流语义是改计划不是改图。「每节点全新 spec」无主流完整闭环先例，安全边界需自立。
+- [ ] 档 1：模板 + 覆盖（clone 语义）——AgentNode 支持引用预定义 base + 覆盖 instructions/工具子集/model；现有 SystemPrompt/ToolNames 覆盖是半成品起点
+- [ ] 档 2：Send 式 fan-out——同一 spec × N 份并行实例（map-reduce），与动态规格正交的轴；DAGScheduler 支持节点多实例
+- [ ] 档 3：全内联规格——TaskPlanner 输出 per-node 小 schema（参照 WorkerConf），实例化前校验（工具 ⊆ 宿主池走正向投影、model 引用有效）；临时定义随 DAG plan 落盘不进 catalog，用户主动转正才持久化
+- [ ] 失败恢复策略集评估：RETRY / REPLAN / REASSIGN / DECOMPOSE / CREATE_WORKER（CAMEL 五级）作为 Orchestrator 词汇表；CREATE_WORKER = 运行时增节点的可行性参照
+- 安全约束：动态 spec 只能收紧不能放宽宿主能力；SecurityPolicyHook 无条件；深度限 1 结构性保证不变
+
 ---
 
 ## 当前优先级

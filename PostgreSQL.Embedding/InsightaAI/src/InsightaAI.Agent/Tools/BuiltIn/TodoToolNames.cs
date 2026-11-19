@@ -1,4 +1,4 @@
-﻿namespace InsightaAI.Agent.Tools.BuiltIn;
+namespace InsightaAI.Agent.Tools.BuiltIn;
 
 /// <summary>
 /// Single source of truth for todo-family tool names. Hosts must exclude the whole family
@@ -7,7 +7,7 @@
 /// </summary>
 public static class TodoToolNames
 {
-    public const string Write = "todo_write";
+    public const string Write = "write_todo";
 
     /// <summary>All todo-family tool names, for exclusion lists and consistency tests.</summary>
     public static readonly IReadOnlyList<string> All = [Write];

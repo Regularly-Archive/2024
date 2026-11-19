@@ -3,6 +3,7 @@ using InsightaAI.Agent.Cli.Models;
 using InsightaAI.Agent.Cli.Services;
 using InsightaAI.Agent.Storage;
 using InsightaAI.Agent.Tools;
+using InsightaAI.Agent.Tools.BuiltIn;
 using InsightaAI.LLM.Abstractions;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
@@ -35,8 +36,11 @@ public sealed class CliAgentRuntimeTests
         var names = runtime.CreateHostToolPool().GetDefinitions().Select(d => d.Name).ToHashSet(StringComparer.Ordinal);
 
         Assert.Contains(AgentOwnToolNames.WhereAmI, names);
-        foreach (var todo in AgentOwnToolNames.All)
+        foreach (var todo in TodoToolNames.All)
             Assert.Contains(todo, names);
+        // search_memory 属放行档但按记忆能力条件注册（Agent.cs MemoryTools.RegisterAll，
+        // 不在 AddBuiltInTools）：档位契约约束的是「在场则不得裁剪/不得审批」，不是无条件进基础池。
+        Assert.DoesNotContain(AgentOwnToolNames.SearchMemory, names);
 
         Assert.Contains("bash", names);
         Assert.Contains("write_file", names);
