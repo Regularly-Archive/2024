@@ -949,7 +949,7 @@ CliConfig (config.json) ←最终配置链路─ AgentFactory 映射 → AgentCo
 - [ ] run 级自动化集成测试：把实弹路径锁进 RunProtocolTests 防回归
 - [ ] chat 侧 Passthrough（D5=b 后续）：先补既有串行 + Live + SelectionPrompt 组合实机回归 → Live 暂停机制 + 全局提示锁 + TerminalSubagentChannel + chat flag；嵌套冲突分析见设计文档 §6
 - [ ] config 命令面：subagent_approval get/set 白名单 + CliStrings 双语资源 + ConfigJsonItem 投影（元培手动；当前直编 config.json 已可用）
-- [ ] desktop：source 身份展示（弹窗/卡片显示子代理来源；帧已带字段，旧 desktop 忽略未知字段向后兼容）
+- [x] desktop：source 身份展示（弹窗/卡片显示子代理来源；帧已带字段，旧 desktop 忽略未知字段向后兼容）。已落地（desktop `feat/permission-source-display` 5fb19cf）：shared `parseSubagentSource` + bridge/lan-server 透传 + ApprovalDock/AskDock/lan-web 两卡来源展示。拍板（元培）：显示规范化不做身份统一——具名显 definitionId、ad-hoc 类别化「临时子代理」、`subagent:` 前缀与内部 id 不进 UI、invocationId 仅透传预留。pi-coder review 一轮（S1：LAN server ask 重建漏传已修，其余 nits 记录取舍）。验证：typecheck 三 workspace 绿、desktop 750/750、backend 全量零新增失败；实弹 PC 具名/ad-hoc + LAN 子代理弹窗元培真机全过
 
 ---
 
