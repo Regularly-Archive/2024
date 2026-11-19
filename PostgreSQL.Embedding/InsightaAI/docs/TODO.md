@@ -796,8 +796,8 @@ CliConfig (config.json) ←最终配置链路─ AgentFactory 映射 → AgentCo
 - [x] CLI：`AgentToolEndEvent` 预览加宽（S1-1 已落地，`ToolResultProjection.EventPreviewLength` 可配，delegate 族 >100 字符，artifact 脚注可见）
 - [x] CLI：委派结果结构化明细（`ToolResult.Details` = `SubagentToolResultDetails`，含 agent/task/model/usage/exitCode/error/sessionFile/childSessionId/artifactsDir/subagentType；遥测 `ToolResult.Metadata` = subagent.inputTokens/outputTokens/cacheHitTokens；batch 聚合两路均就位）
 - [x] 事件透出：`AgentToolEndEvent.Details`（object?，UI-only）+ `Artifact`，执行器透传（AgentEvents.cs:146-164，ToolCallExecutor.cs:182）
-- [ ] desktop：event-mapper 补 `details` 契约透传 → `extractSubagentRuns` 检测 → SubagentRunCard 点亮（P1 终态，desktop §5 另库；当前 TS 契约只声明 resultPreview，未消费 details）
-- [~] 子会话只读检视（2026-11-11 拍板）：**Insighta 子会话复用现成 session replay**（childSessionId → messages.jsonl，零新工作）；**pi 子会话不做 desktop 回放**（私有格式，为其写第二套 replay 解析器投资比例不对；模型侧回查已由 SessionReference 脚注 + read_file 覆盖）。SubagentRunCard 上 pi run 仍显示 SessionReference 路径文本（可复制），仅无回放入口。实施注意：子会话是独立 session，会出现在 desktop sessions list——需加 Subagent 标记/分组，防主会话列表被污染（T2 顺带）
+- [x] desktop：event-mapper 补 `details` 契约透传 → `extractSubagentRuns` 检测 → SubagentRunCard 点亮（P1 终态已落地并合入 desktop master，元培 2026-11-19 确认真机回归）
+- [x] 子会话只读检视（2026-11-11 拍板）：**Insighta 子会话复用现成 session replay**（childSessionId → messages.jsonl，零新工作）；**pi 子会话不做 desktop 回放**（私有格式，为其写第二套 replay 解析器投资比例不对；模型侧回查已由 SessionReference 脚注 + read_file 覆盖）。SubagentRunCard 上 pi run 仍显示 SessionReference 路径文本（可复制），仅无回放入口。实施注意：子会话是独立 session，会出现在 desktop sessions list——需加 Subagent 标记/分组，防主会话列表被污染（T2 顺带）。已结案：检视入口 + 分组过滤均落地（handoff §3.5，desktop master）
 
 **S1-P2 实时状态 + 回放恢复（handoff §4，2026-11-16 设计定稿，d60002a 已落地）：**
 
@@ -807,7 +807,7 @@ CliConfig (config.json) ←最终配置链路─ AgentFactory 映射 → AgentCo
 - [x] Details 落盘：`Message.Details` [JsonIgnore]（纵深防御）→ `MessageRecord.Details` 顶层（WhenWritingNull）→ messages.jsonl；AgentLoop 从 result.Result.Details 填入；ToLlmMessage 读回不进 Content；压缩 with/原引用自然保留。**冒烟修复**：落盘位置从 ToolResultContent 块内（永不触发）改为 MessageRecord 顶层（与 ToolResultState 同族）
 - [x] 测试：隔离测试更新为新契约（落盘正向断言 + LLM 隔离保留）；9 项新增（两通道同形/round-trip/旧数据兼容/快照定序/enum 字符串/JsonIgnore/状态常量）；全量 777 绿（Agent 488 / Subagents 82 / Cli 207）
 - [x] 实弹验收：delegate_batch 双路成功 + 失败路覆盖；progress 快照定序全量（queued→running→session 回填→done/failed）；end details 含 status/usage/childSessionId；messages.jsonl 顶层 details；其它工具 hasDetails=False；`smoke-review.jsonl` 保留供 desktop 对照
-- [ ] desktop（§5，另库另 PR）：event-mapper 补 details 透传 + agentToolProgress 映射；shared 契约吸收五态+index；reducer 认 delegate/delegate_batch + 全快照逐槽替换；回放消费落盘 details；extractor artifactsDir/usage 形状对齐。**主库已具备接入条件，无阻塞项**
+- [x] desktop（§5，另库另 PR）：event-mapper 补 details 透传 + agentToolProgress 映射；shared 契约吸收五态+index；reducer 认 delegate/delegate_batch + 全快照逐槽替换；回放消费落盘 details；extractor artifactsDir/usage 形状对齐。已落地（desktop 335ceb4 实时通道 + c16848b 数组优先，mapper 20/20 + subagent-details 23/23 + smoke-review.jsonl 371 帧回归；元培 2026-11-19 确认）
 
 **S2 定义与权限补齐（约 2-3 天）：**
 
@@ -978,6 +978,35 @@ CliConfig (config.json) ←最终配置链路─ AgentFactory 映射 → AgentCo
 - [ ] 档 3：全内联规格——TaskPlanner 输出 per-node 小 schema（参照 WorkerConf），实例化前校验（工具 ⊆ 宿主池走正向投影、model 引用有效）；临时定义随 DAG plan 落盘不进 catalog，用户主动转正才持久化
 - [ ] 失败恢复策略集评估：RETRY / REPLAN / REASSIGN / DECOMPOSE / CREATE_WORKER（CAMEL 五级）作为 Orchestrator 词汇表；CREATE_WORKER = 运行时增节点的可行性参照
 - 安全约束：动态 spec 只能收紧不能放宽宿主能力；SecurityPolicyHook 无条件；深度限 1 结构性保证不变
+
+### 45. BashTool 内建危险命令过滤误伤 `-Format`（2026-11-19 发现，根因已定位）
+
+- 现象：并发控制实验（5 个 ad-hoc 子代理带时间戳任务）中，`Get-Date -Format o` 全部被拒，错误消息 "This command is blocked for safety reasons..."；实测复现——bash 里 Python 脚本的字符串字面量含 `-Format` 同样中招。
+- 根因：`BashTool.IsDangerousCommand`（`src/InsightaAI.Agent/Tools/BuiltIn/BashTool.cs:166`）硬编码关键字表用**子串 Contains 匹配**，`"format "`（带尾空格）命中一切含 `format ` 的命令——`Get-Date -Format`、`-Format Table`、代码内 "format " 字面量等；本意只拦 Windows `format c:` 磁盘格式化。
+- 排除项：`SecurityPolicyHook` + `security.deny_list` 的 15 条规则经逐条模拟**无误伤**（glob 均为 `\A` 锚定前缀匹配）。子代理将拦截归因为"安全策略误判"，层归因错了——BashTool 内建过滤与 deny_list 是两套独立机制，前者不消费 deny_list。
+- 修法候选：a) `format ` 改命令首词锚定（只拦 `format x:` / `format /` 形态），`dd if=`、`mkfs` 同族子串规则一并审视；b) 整表迁入 deny_list 由 SecurityPolicyHook 统一裁决（单一事实源），但需评估无 hook 宿主的兜底面。
+- [ ] 修正匹配语义并补测试（`Get-Date -Format o` 必须放行、`format c:` 必须拦截）
+- [ ] 拦截错误消息附上命中的关键字（当前模型/子代理只能猜原因）
+
+### 46. .NET 9 → .NET 10 LTS 升级（2026-11-19 调研完成，待拍板）
+
+- 背景：.NET 8/9 已于 2026-11-10 终止支持；仓库 16 个 csproj 全 `net9.0`，无 global.json，本机默认 SDK 已是 10.0.403。混编调研（researcher 联网 + ad-hoc 本地盘点 + pi-coder 交叉验证）结论：阻力小，预计 0.5–1 人日。
+- 两引擎交叉验证吻合：无条件编译符号、无不支持 net10.0 的包；包版本混用（`Microsoft.Extensions.Hosting`/`System.Text.Json` 9.0.0 与其余 10.x）升级时顺手拉齐。
+- **唯一"漏掉必坏"点**：`InsightaAI.Agent.Cli.csproj` 2 处硬编码 `tools\net9.0\any\` PackagePath（打包资产路径，字符串写死、编译不报错，漏改则资产进孤立目录运行时找不到）。
+- 其他改动点：3 个验证脚本硬编码 `net9.0` 输出路径（`tools/stage0-ipc-*.ps1`、`tools/verify-permission-persist.ps1`）；新增 global.json 钉 SDK；LLM 项目显式 STJ 9.0.0 引用移除或升 10.x。
+- 官方 breaking changes 重点关注：`ActivitySource` 行为变更（项目有 Diagnostics/OTel）、`System.Linq.Async` 收编核心库的潜在命名冲突；CLI 侧留意 `dotnet new sln` 默认 `.slnx`、无版本 PackageReference 报错、restore 默认审计传递依赖。
+- 策略：TFM 升级与 System.CommandLine/xunit 大版本升级分开做；验证网现成（全量测试 + chat/run IPC 实弹脚本）。
+- [ ] 拍板升级窗口
+- [ ] 分支执行：16 csproj + PackagePath + 脚本路径 → restore 看告警 → 全量测试 + IPC 实弹冒烟
+
+---
+### 47. SessionTodoStore review 遗留发现（2026-11-19 reviewer 审查）
+
+- 缺 `todos` 属性 ≠ 损坏：`TodoFileState.Todos` 默认 `[]`，`{"version":1}` 这类缺属性的合法 JSON 反序列化为空清单，落入"显式清空"分支而非"从未写过"——与读取处注释声明不符；desktop 两种态展示不同（占位符态 vs 空面板态）。修法候选：`Todos` 加 `[JsonRequired]`，或 nullable 判空区分缺失与显式空。
+- `SaveAsync` 的 `File.Move` 阶段 `IOException` 无捕获：并发读者持有读句柄期间 replace 失败 → 整次 `todo_write` 报错（desktop 直读窗口撞上写入时偶发）。建议重试一次或捕获后降级处理。
+- 进程强杀残留 GUID 临时文件（finally 不执行）——已知取舍，与 `SessionToolPermissionStore` 同族，可接受，仅备忘。
+- 修复时机：与 #35 BOM 读取加固同文件（`src/InsightaAI.Agent.Cli/Services/SessionTodoStore.cs`），修 BOM 时顺带处理最省。
+- [ ] BOM 加固落地时一并处理缺属性语义与 Move 兜底
 
 ---
 
