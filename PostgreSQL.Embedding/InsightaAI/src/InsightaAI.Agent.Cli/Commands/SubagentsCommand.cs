@@ -1,5 +1,7 @@
 using System.CommandLine;
+using System.Text.Encodings.Web;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using InsightaAI.Agent.Cli.Localization;
 using InsightaAI.Agent.Cli.Models;
 using InsightaAI.Agents.Subagents.Catalog;
@@ -25,7 +27,9 @@ public sealed class SubagentsCommand
         var command = new Command("subagents", Text("SubagentsDescription"));
 
         var list = new Command("list", Text("SubagentsListDescription"));
-        list.SetHandler(ListAsync);
+        var listJson = new Option<bool>("--json", CliStrings.CommonJsonOptionDescription);
+        list.AddOption(listJson);
+        list.SetHandler(ListAsync, listJson);
 
         var init = new Command("init", Text("SubagentsInitDescription"));
         init.SetHandler(InitializeAsync);
@@ -71,11 +75,19 @@ public sealed class SubagentsCommand
         return command;
     }
 
-    private async Task ListAsync()
+    public async Task ListAsync(bool json)
     {
         var definitions = new List<SubagentDefinition>();
         await foreach (var definition in _store.ListAsync())
             definitions.Add(definition);
+
+        // --json 是宿主投影：空列表输出 []，不输出本地化文案
+        if (json)
+        {
+            Console.WriteLine(JsonSerializer.Serialize(
+                definitions.Select(SubagentJsonItem.FromDefinition).ToList(), JsonOutputOptions));
+            return;
+        }
 
         if (definitions.Count == 0)
         {
@@ -262,4 +274,39 @@ public sealed class SubagentsCommand
     }
 
     private static string Text(string key) => CliStrings.Get(key);
+
+    private static readonly JsonSerializerOptions JsonOutputOptions = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        WriteIndented = true,
+        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+    };
+}
+
+/// <summary>
+/// subagents list --json 投影契约（camelCase 字段名由测试锁定）。
+/// 面向宿主候选列表（如 desktop 斜杠命令）：只带识别与路由所需的轻量字段，
+/// 不含 instructions 等长文本；详情消费留待未来的 get 子命令。
+/// </summary>
+public sealed record SubagentJsonItem(
+    string Id,
+    string Name,
+    string Adapter,
+    string? Description,
+    string? Model,
+    IReadOnlyList<string>? ToolNames = null,
+    string? ThinkingLevel = null)
+{
+    public static SubagentJsonItem FromDefinition(SubagentDefinition definition) => definition switch
+    {
+        InsightaSubagentDefinition insighta => new(
+            insighta.Id, insighta.Name, insighta.AdapterKey, insighta.Description,
+            insighta.Model, insighta.ToolNames),
+        PiSubagentDefinition pi => new(
+            pi.Id, pi.Name, pi.AdapterKey, pi.Description,
+            pi.Model, ThinkingLevel: pi.ThinkingLevel),
+        // 未知 adapter 类型只投影公共字段，保证前向兼容
+        _ => new(definition.Id, definition.Name, definition.AdapterKey, definition.Description, null),
+    };
 }
