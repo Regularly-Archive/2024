@@ -34,32 +34,30 @@ public sealed class CliSubagentDelegationHandler : IAgentDelegationHandler
     public async Task<ToolResult> DelegateAsync(AgentDelegationRequest request, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
-        var definition = await _catalog.FindAsync(request.AgentId, cancellationToken);
-        if (definition == null)
+        string? displayAgent = request.AgentId;
+        SubagentDefinition definition;
+
+        if (string.IsNullOrWhiteSpace(request.AgentId))
         {
-            // not-found 也是终态：补 failed 明细 + progress 快照，桌面卡片不缺槽
-            var error = $"Subagent '{request.AgentId}' was not found in the local catalog.";
-            var details = new SubagentToolResultDetails
+            // 缺省克隆（dynamic-subagent-designs.md 档 1 最简形态）：主代理模板 + 全池工具的
+            // 临时定义，不写 catalog。显示名置空 → desktop 卡片回落 Worker N 占位；
+            // 内部 id（adhoc-*）保留给 session 布局与 passthrough 审批 source 标记。
+            definition = BuildAdHocDefinition();
+            displayAgent = null;
+        }
+        else
+        {
+            var found = await _catalog.FindAsync(request.AgentId, cancellationToken);
+            if (found is null)
             {
-                Results =
-                [
-                    new SubagentRunDetail
-                    {
-                        Agent = request.AgentId,
-                        Task = request.Task,
-                        Status = SubagentRunStatus.Failed,
-                        ExitCode = 1,
-                        Error = error
-                    }
-                ]
-            };
-            await request.ParentContext.Progress.ReportAsync(new ToolProgressUpdate
-            {
-                Kind = ToolProgressKind.Status,
-                Message = error,
-                Details = details
-            }, cancellationToken);
-            return ToolResult.FromError(error) with { Details = details };
+                // not-found 是硬错误（绝不静默 fallback 到克隆）：列出可用 id 供模型自纠。
+                // 仍是终态：补 failed 明细 + progress 快照，桌面卡片不缺槽。
+                var available = await CollectAvailableIdsAsync(cancellationToken);
+                var error = $"Subagent '{request.AgentId}' was not found in the local catalog." +
+                    (available.Count > 0 ? $" Available: {string.Join(", ", available)}." : string.Empty);
+                return await FailedDetailAsync(request, error, request.AgentId, cancellationToken);
+            }
+            definition = found;
         }
 
         var invocationId = Guid.NewGuid().ToString("N");
@@ -78,7 +76,7 @@ public sealed class CliSubagentDelegationHandler : IAgentDelegationHandler
             },
             Progress = new ParentToolProgressReporter(
                 request.ParentContext.Progress,
-                definition.Id,
+                displayAgent,
                 request.Task,
                 definition.AdapterKey == InsightaSubagentDefinition.Adapter
                     ? SubagentType.Internal
@@ -89,7 +87,7 @@ public sealed class CliSubagentDelegationHandler : IAgentDelegationHandler
         {
             // Failed delegations burn real tokens too; keep their cost visible to telemetry.
             return ToolResult.FromError(result.Error ?? $"Subagent '{definition.Id}' ended with status '{result.Status}'.")
-                with { Metadata = BuildUsageMetadata(result.Usage), Details = BuildDetails(request, result, definition) };
+                with { Metadata = BuildUsageMetadata(result.Usage), Details = BuildDetails(request, result, definition, displayAgent) };
         }
 
         var output = result.Output ?? string.Empty;
@@ -103,15 +101,71 @@ public sealed class CliSubagentDelegationHandler : IAgentDelegationHandler
         return ToolResult.FromText(output) with
         {
             Metadata = BuildUsageMetadata(result.Usage),
-            Details = BuildDetails(request, result, definition)
+            Details = BuildDetails(request, result, definition, displayAgent)
         };
+    }
+
+    /// <summary>not-found / 失败明细 + progress 快照共用出口（终态 failed，桌面卡片不缺槽）。</summary>
+    private async Task<ToolResult> FailedDetailAsync(
+        AgentDelegationRequest request, string error, string? displayAgent, CancellationToken cancellationToken)
+    {
+        var details = new SubagentToolResultDetails
+        {
+            Results =
+            [
+                new SubagentRunDetail
+                {
+                    Agent = displayAgent,
+                    Task = request.Task,
+                    Status = SubagentRunStatus.Failed,
+                    ExitCode = 1,
+                    Error = error
+                }
+            ]
+        };
+        await request.ParentContext.Progress.ReportAsync(new ToolProgressUpdate
+        {
+            Kind = ToolProgressKind.Status,
+            Message = error,
+            Details = details
+        }, cancellationToken);
+        return ToolResult.FromError(error) with { Details = details };
+    }
+
+    /// <summary>
+    /// Ad-hoc worker：主代理模板的克隆（dynamic-subagent-designs.md 档 1）。Model null →
+    /// ResolveModel 跟随 primary；IncludeProjectInstructions 默认 true（带 AGENTS.md）；
+    /// Capabilities null → 全组按 host 池过滤。ToolNames 必须显式全池——正向投影对
+    /// null 防御成空白名单。MaxToolRounds 省略走子代理默认 15。临时定义不落 catalog。
+    /// </summary>
+    private InsightaSubagentDefinition BuildAdHocDefinition()
+    {
+        // 缺省克隆是 CLI 宿主特性：非 CLI 模板（如测试 marker）显式报错，不静默降级。
+        var template = (_hostTemplate as CliHostTemplate)?.Template
+            ?? throw new InvalidOperationException("Ad-hoc cloning requires a CLI host template.");
+        var id = $"adhoc-{Guid.NewGuid().ToString("N")[..8]}";
+        return new InsightaSubagentDefinition
+        {
+            Id = id,
+            Name = id,
+            ToolNames = [.. template.ToolRegistry.GetRegisteredToolNames()],
+        };
+    }
+
+    private async Task<List<string>> CollectAvailableIdsAsync(CancellationToken cancellationToken)
+    {
+        var ids = new List<string>();
+        await foreach (var definition in _catalog.ListAsync(cancellationToken))
+            ids.Add(definition.Id);
+        ids.Sort(StringComparer.Ordinal);
+        return ids;
     }
 
     /// <summary>
     /// 子代理运行明细（ToolResult.Details，桌面 SubagentRunCard 数据源）。形状契约见
     /// SubagentToolResultDetails；Status 显式携带（done/failed/aborted），桌面不再靠 exitCode 猜。
     /// </summary>
-    private static SubagentToolResultDetails BuildDetails(AgentDelegationRequest request, SubagentInvocationResult result, SubagentDefinition subagentDefinition)
+    private static SubagentToolResultDetails BuildDetails(AgentDelegationRequest request, SubagentInvocationResult result, SubagentDefinition subagentDefinition, string? displayAgent)
     {
         var succeeded = result.Status == SubagentInvocationStatus.Completed;
         var status = result.Status switch
@@ -126,7 +180,7 @@ public sealed class CliSubagentDelegationHandler : IAgentDelegationHandler
             [
                 new SubagentRunDetail
                 {
-                    Agent = subagentDefinition.Id,
+                    Agent = displayAgent,
                     Task = request.Task,
                     Status = status,
                     Model = result.Model,
@@ -163,7 +217,7 @@ public sealed class CliSubagentDelegationHandler : IAgentDelegationHandler
 
     private sealed class ParentToolProgressReporter(
         IToolProgressReporter parentProgress,
-        string agentId,
+        string? agentId,
         string task,
         SubagentType subagentType) : ISubagentProgressReporter
     {

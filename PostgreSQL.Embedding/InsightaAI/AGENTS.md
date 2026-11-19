@@ -497,6 +497,14 @@ Default IPC run 派生的任何子进程都不得继承宿主 stdin：spawn 必�
 - **验证**：Agent 496 / Cli 221 / Subagents 92 全绿；实弹双场景 PASS（`D:\temp\verify-tool-surface.py`）——whitelist 三工具执行零审批帧；delegate 单条 detailsRuns=1 / 双条 detailsRuns=2，11 帧 index 快照 queued→done，passthrough 配置下子代理审批 source 标记正确。
 - **教训**：① 契约迁移必须 `git show` 对照原文，凭摘要记忆写 record 形状导致编译失败（AgentDelegationRequest 实为 required init 属性 + ParentContext，进度经 context 传递而非独立参数）；② run JSONL 的 agent 事件包裹在 `type=agent.event` 信封的 `event` 字段，progress 载荷字段名是 `progress` 不是 `update`——验证脚本两处踩坑；③ 测试迁移后首轮 8 失败根因是执行 helper 仍调旧工具名（注册表已无 delegate_batch），类名/常量改完还要扫调用字面量。
 
+### delegate 缺省克隆：ad-hoc 子代理（2026-11-19，元培验收通过）
+
+- **语义**：`delegations[].agent_id` 改可选——省略 = 基于主代理模板克隆临时子代理（`dynamic-subagent-designs.md` 档 1 最简形态：base 就是主代理自己）；**id 拼错是硬错误**（错误列 `Available: ...` 清单供模型自纠），绝不静默 fallback 到克隆；非 CLI 宿主模板显式报 "Ad-hoc cloning requires a CLI host template"。
+- **ad-hoc 定义**（`CliSubagentDelegationHandler.BuildAdHocDefinition`）：内部 id `adhoc-{8位}`（session 布局 + passthrough 审批 source 标记有意义）、**ToolNames 显式全池**（正向投影对 null 防御成空白名单，不能省）、Model null → 跟随 primary、`IncludeProjectInstructions` 默认 true（带 AGENTS.md，即"克隆主代理"）、MaxToolRounds 子代理默认 15；**不写 catalog**。
+- **显示名与内部 id 分离**：`SubagentRunDetail.Agent` → `string?`（序列化 WhenWritingNull 省略字段）→ desktop 卡片回落 **Worker N** 占位（既有防御逻辑，desktop 零改动）；CLI progress 的 SlotReporter 对无名槽不加 `[agentId]` 前缀；多路聚合标签显示 `[adhoc]`。内部 id 不进显示层。
+- **能力面提示**：克隆体 = 全宿主工具池 − 委派族（比任何具名白名单子代理都宽），Silent 配置下直接放行——这是显式决策非缺陷；工具描述引导"具名定义通常更精简对口，匹配时优先用，缺省克隆留给没有合适具名定义的场景"。
+- 验证：Subagents 96（+4）/ Agent 496 / Cli 221 全绿；实弹验收通过（元培确认 desktop Worker N 显示效果）。
+
 ### 当前待办
 
 1. **Subagent 权限补齐（#34 S2）** — per-agent deny patterns、拒绝原因枚举化、`insighta subagents` 命令面查漏。审批透传 v1 已落地（#41），chat 侧透传与 run 级集成测试是其后续。
@@ -514,7 +522,7 @@ Agent 服务生命周期已明确：当前 Agent 私有 Provider 只支持 Singl
 
 ## 最近验证
 
-- 2026-11-19：工具面收束三件套（放行档接线 / write_todo 改名 / delegate 合并）全链路验证。三套测试全绿（Agent 496 / Cli 221 / Subagents 92）；实弹双场景 PASS：run IPC 下 whereami+search_memory+write_todo 顺序执行零 permission.request；delegate 单条（detailsRuns=1，原始结果透传）+ 双条（detailsRuns=2）经共享闸门与定序 emitter，11 帧 index 快照 queued→running→done，passthrough 配置下子代理 glob 审批带 source=subagent:explorer 标记、父 delegate 审批无标记。desktop 侧 reducer 数组优先改造 + 3 项新契约测试，相关 55 项 + typecheck 绿。驱动脚本 `D:\temp\verify-tool-surface.py`（帧解包：agent.event 信封 event 字段 / progress 载荷名）。
+- 2026-11-19：工具面收束三件套（放行档接线 / write_todo 改名 / delegate 合并）全链路验证。三套测试全绿（Agent 496 / Cli 221 / Subagents 92）；实弹双场景 PASS：run IPC 下 whereami+search_memory+write_todo 顺序执行零 permission.request；delegate 单条（detailsRuns=1，原始结果透传）+ 双条（detailsRuns=2）经共享闸门与定序 emitter，11 帧 index 快照 queued→running→done，passthrough 配置下子代理 glob 审批带 source=subagent:explorer 标记、父 delegate 审批无标记。desktop 侧 reducer 数组优先改造 + 3 项新契约测试，相关 55 项 + typecheck 绿；desktop 真机回归通过（元培 2026-11-19 确认）。驱动脚本 `D:\temp\verify-tool-surface.py`（帧解包：agent.event 信封 event 字段 / progress 载荷名）。
 
 - 2026-11-16：Subagent 实时状态通道 + Details 落盘（#34 S1-P2，d60002a）。实弹 delegate_batch 双路（explorer×2）：progress 快照全量定序（queued→running→session 回填→done/failed），end details 含 status/usage/childSessionId/artifactsDir，messages.jsonl 顶层 details 落盘，其它工具 hasDetails=False（WhenWritingNull）。失败路（安全策略拒绝）携带终态明细。冒烟修复两处：Details 落盘位置（ToolResultContent 块内→MessageRecord 顶层）、RedactDetails enum 序列化（整数→字符串）。隔离测试更新为新契约 + 9 项新增；全量 777 绿（Agent 488 / Subagents 82 / Cli 207）。`smoke-review.jsonl` 保留供 desktop 对照。desktop §5 已具备接入条件。
 

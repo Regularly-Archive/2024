@@ -7,14 +7,21 @@ namespace InsightaAI.Agent.Tools;
 /// <summary>One validated entry of a delegate call. Immutable once parsed.</summary>
 public sealed record BatchDelegationItem
 {
-    public required string AgentId { get; init; }
+    /// <summary>
+    /// Named subagent definition id; null when omitted — the host then spawns an ad-hoc
+    /// worker cloned from the parent agent's own configuration (template + override, tier 1
+    /// of dynamic-subagent-designs.md). A non-empty id that misses the catalog is a hard
+    /// error, never a silent fallback to cloning.
+    /// </summary>
+    public string? AgentId { get; init; }
     public required string Task { get; init; }
 }
 
 /// <summary>Outcome of one delegation inside a delegate call, kept independent on purpose.</summary>
 public sealed record DelegationOutcome
 {
-    public required string AgentId { get; init; }
+    /// <summary>Display id echoed in aggregate labels; null for ad-hoc workers (labeled "adhoc").</summary>
+    public string? AgentId { get; init; }
     public required bool Succeeded { get; init; }
     public required string Text { get; init; }
 
@@ -31,7 +38,7 @@ public sealed record DelegationOutcome
     /// </summary>
     public ToolResult? RawResult { get; init; }
 
-    public static DelegationOutcome Success(string agentId, ToolResult result) => new()
+    public static DelegationOutcome Success(string? agentId, ToolResult result) => new()
     {
         AgentId = agentId,
         Succeeded = !result.IsError,
@@ -41,7 +48,7 @@ public sealed record DelegationOutcome
         RawResult = result
     };
 
-    public static DelegationOutcome Failure(string agentId, string task, string error) => new()
+    public static DelegationOutcome Failure(string? agentId, string task, string error) => new()
     {
         AgentId = agentId,
         Succeeded = false,
@@ -126,7 +133,9 @@ public sealed class DelegateTool : ITool, IToolResultProjector
             "or multiple independent entries to run them in parallel with one call. " +
             "Use multiple entries only when the tasks do not depend on each other; otherwise make " +
             "separate sequential calls. Each entry is an atomic delegation with its own subagent " +
-            $"session. Accepts 1 to {MaxDelegations} entries.",
+            $"session. Accepts 1 to {MaxDelegations} entries. Omit agent_id to spawn an ad-hoc " +
+            "worker cloned from this agent's own configuration; a misspelled agent_id is an error, " +
+            "not a silent clone.",
         Schema = JsonSerializer.Deserialize<JsonElement>(@"{
             ""type"": ""object"",
             ""properties"": {
@@ -140,14 +149,14 @@ public sealed class DelegateTool : ITool, IToolResultProjector
                         ""properties"": {
                             ""agent_id"": {
                                 ""type"": ""string"",
-                                ""description"": ""The ID of the agent to delegate to""
+                                ""description"": ""ID of a named subagent definition. Omit to spawn an ad-hoc worker cloned from this agent's own configuration (same model, tools and project instructions). Named definitions are usually leaner and better-fitted - prefer them when one matches the task.""
                             },
                             ""task"": {
                                 ""type"": ""string"",
                                 ""description"": ""The task description for the agent""
                             }
                         },
-                        ""required"": [""agent_id"", ""task""]
+                        ""required"": [""task""]
                     }
                 }
             },
@@ -174,7 +183,7 @@ public sealed class DelegateTool : ITool, IToolResultProjector
             if (outcomes.Length == 1)
                 return outcomes[0].RawResult ?? ToolResult.FromError(outcomes[0].Text);
 
-            return Aggregate(delegations.Select(d => d.AgentId), outcomes);
+            return Aggregate(outcomes);
         }
         catch (OperationCanceledException) when (context.CancellationToken.IsCancellationRequested)
         {
@@ -215,12 +224,10 @@ public sealed class DelegateTool : ITool, IToolResultProjector
                 ? taskProperty.GetString()?.Trim()
                 : null;
 
-            if (string.IsNullOrWhiteSpace(agentId))
-                throw new ArgumentException($"Parameter 'delegations[{index}].agent_id' is required.");
             if (string.IsNullOrWhiteSpace(task))
                 throw new ArgumentException($"Parameter 'delegations[{index}].task' is required.");
 
-            items.Add(new BatchDelegationItem { AgentId = agentId, Task = task });
+            items.Add(new BatchDelegationItem { AgentId = agentId, Task = task! });
         }
 
         return items;
@@ -281,7 +288,7 @@ public sealed class DelegateTool : ITool, IToolResultProjector
     /// 同时聚合结构化明细（#34 S1）：每路 Details.Results 拼接为 runs 数组（桌面按条目渲染
     /// SubagentRunCard，条目自带 artifactsDir），遥测用量三项求和（失败路也计入）。
     /// </summary>
-    private static ToolResult Aggregate(IEnumerable<string> agentIds, IReadOnlyList<DelegationOutcome> outcomes)
+    private static ToolResult Aggregate(IReadOnlyList<DelegationOutcome> outcomes)
     {
         var sections = new List<string>(outcomes.Count);
         var failed = 0;
@@ -292,7 +299,8 @@ public sealed class DelegateTool : ITool, IToolResultProjector
                 failed++;
 
             var status = outcome.Succeeded ? "completed" : "failed";
-            sections.Add($"[{outcome.AgentId}] {status}\n{outcome.Text}".TrimEnd());
+            var label = outcome.AgentId ?? "adhoc";
+            sections.Add($"[{label}] {status}\n{outcome.Text}".TrimEnd());
         }
 
         var text = string.Join("\n\n", sections);
@@ -376,7 +384,7 @@ public sealed class DelegateTool : ITool, IToolResultProjector
         private readonly object _lock = new();
 
         /// <summary>Per-route wrapper: merges single-slot snapshots, prefixes pure text.</summary>
-        public IToolProgressReporter ForSlot(int slot, string agentId) => new SlotReporter(this, slot, agentId);
+        public IToolProgressReporter ForSlot(int slot, string? agentId) => new SlotReporter(this, slot, agentId);
 
         /// <summary>建槽即发全量 queued 快照（闸门排队可见）。</summary>
         public ValueTask EmitInitialAsync(CancellationToken ct = default)
@@ -445,22 +453,27 @@ public sealed class DelegateTool : ITool, IToolResultProjector
             }, ct);
         }
 
-        private sealed class SlotReporter(BatchProgressEmitter emitter, int slot, string agentId) : IToolProgressReporter
+        private sealed class SlotReporter(BatchProgressEmitter emitter, int slot, string? agentId) : IToolProgressReporter
         {
             public ValueTask ReportAsync(ToolProgressUpdate update, CancellationToken cancellationToken = default)
             {
                 if (update.Details is SubagentToolResultDetails { Results.Count: > 0 } single)
                 {
-                    // 单槽快照 → 合并为全量定序快照；Message 加前缀供终端归属
-                    var message = string.IsNullOrEmpty(update.Message) ? null : $"[{agentId}] {update.Message}";
+                    // 单槽快照 → 合并为全量定序快照；Message 加前缀供终端归属（ad-hoc 槽无显示名，不加前缀）
+                    var message = string.IsNullOrEmpty(update.Message) ? null
+                        : string.IsNullOrEmpty(agentId) ? update.Message
+                        : $"[{agentId}] {update.Message}";
                     return emitter.MergeSlot(slot, single.Results[0], message, cancellationToken);
                 }
 
-                // 纯文本：前缀透传（Output 行 / 无事实变化的 Status）
-                if (update.Kind == ToolProgressKind.Output && !string.IsNullOrEmpty(update.Text))
-                    update = update with { Text = $"[{agentId}] {update.Text}" };
-                else if (update.Kind == ToolProgressKind.Status && !string.IsNullOrEmpty(update.Message))
-                    update = update with { Message = $"[{agentId}] {update.Message}" };
+                // 纯文本：前缀透传（Output 行 / 无事实变化的 Status）；ad-hoc 槽无显示名，原样透传
+                if (!string.IsNullOrEmpty(agentId))
+                {
+                    if (update.Kind == ToolProgressKind.Output && !string.IsNullOrEmpty(update.Text))
+                        update = update with { Text = $"[{agentId}] {update.Text}" };
+                    else if (update.Kind == ToolProgressKind.Status && !string.IsNullOrEmpty(update.Message))
+                        update = update with { Message = $"[{agentId}] {update.Message}" };
+                }
 
                 return emitter._inner.ReportAsync(update, cancellationToken);
             }

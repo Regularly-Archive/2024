@@ -154,6 +154,67 @@ public sealed class DelegateToolBatchTests
         Assert.Equal(1, DelegationToolNames.All.Distinct().Count());
     }
 
+    // ─── ad-hoc 缺省克隆（2026-11-19）：agent_id 省略 = 工具层传 null，宿主决定克隆语义 ───
+
+    [Fact]
+    public async Task ExecuteAsync_OmittedAgentId_HandlerReceivesNullAgentId()
+    {
+        var handler = new RecordingAgentIdHandler();
+        var registry = new ToolRegistry();
+        registry.Register(new DelegateTool(handler));
+
+        var result = await ExecuteAsync(registry, """{ "delegations": [ { "task": "T" } ] }""");
+
+        Assert.False(result.IsError);
+        var request = Assert.Single(handler.Requests);
+        Assert.Null(request.AgentId);
+        Assert.Equal("T", request.Task);
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_OmittedAgentId_ProgressTextWithoutPrefix()
+    {
+        var handler = new RecordingAgentIdHandler(reportOutput: true);
+        var progress = new RecordingProgress();
+        var registry = new ToolRegistry();
+        registry.Register(new DelegateTool(handler));
+
+        await ExecuteAsync(registry, """{ "delegations": [ { "task": "T" } ] }""", progress);
+
+        var texts = progress.Updates
+            .Where(update => update.Kind == ToolProgressKind.Output)
+            .Select(update => update.Text)
+            .ToList();
+        // ad-hoc 槽无显示名：SlotReporter 不加 [agentId] 前缀（desktop 侧回落 Worker N）
+        Assert.Contains("working", texts);
+        Assert.DoesNotContain(texts, text => text is not null && text.StartsWith('['));
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_UnknownId_ListsAvailableIds()
+    {
+        var (_, registry) = CreateFixture("alpha", "beta");
+
+        var result = await ExecuteAsync(registry, """{ "delegations": [ { "agent_id": "nope", "task": "T" } ] }""");
+
+        // miss 是硬错误，绝不静默 fallback 到克隆；错误列可用 id 供模型自纠。
+        Assert.True(result.IsError);
+        var text = Assert.IsType<TextBlock>(result.Content.Single()).Text;
+        Assert.Contains("was not found", text);
+        Assert.Contains("Available: alpha, beta", text);
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_OmittedAgentId_NonCliTemplate_ReportsCleanError()
+    {
+        var (_, registry) = CreateFixture("alpha");
+
+        var result = await ExecuteAsync(registry, """{ "delegations": [ { "task": "T" } ] }""");
+
+        Assert.True(result.IsError);
+        Assert.Contains("Ad-hoc cloning requires a CLI host template", Assert.IsType<TextBlock>(result.Content.Single()).Text);
+    }
+
     [Fact]
     public async Task ExecuteAsync_GateLimitsConcurrencyToConfiguredCeiling()
     {
@@ -344,6 +405,27 @@ public sealed class DelegateToolBatchTests
             lock (Updates)
                 Updates.Add(update);
             return ValueTask.CompletedTask;
+        }
+    }
+
+    /// <summary>工具层 stub：记录请求的 agent_id，可选发一条 output——验证缺省传递与前缀豁免。</summary>
+    private sealed class RecordingAgentIdHandler(bool reportOutput = false) : IAgentDelegationHandler
+    {
+        public List<AgentDelegationRequest> Requests { get; } = [];
+
+        public async Task<ToolResult> DelegateAsync(
+            AgentDelegationRequest request, CancellationToken cancellationToken = default)
+        {
+            Requests.Add(request);
+            if (reportOutput && request.ParentContext.Progress is not null)
+            {
+                await request.ParentContext.Progress.ReportAsync(new ToolProgressUpdate
+                {
+                    Kind = ToolProgressKind.Output,
+                    Text = "working"
+                }, cancellationToken);
+            }
+            return ToolResult.FromText("done");
         }
     }
 }
