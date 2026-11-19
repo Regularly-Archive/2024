@@ -28,8 +28,12 @@ public sealed record SubagentToolResultDetails
 /// </summary>
 public sealed record SubagentRunDetail
 {
+    /// <summary>
+    /// 显示名（具名定义 = definition.Id；ad-hoc 克隆体 = null → 序列化省略字段，
+    /// desktop 卡片回落 Worker N 占位）。end details 与快照同语义。
+    /// </summary>
     [JsonPropertyName("agent")]
-    public required string Agent { get; init; }
+    public string? Agent { get; init; }
 
     /// <summary>子代理接受的任务描述（桌面卡片展示，来自 delegate 请求参数）。</summary>
     [JsonPropertyName("task")]
