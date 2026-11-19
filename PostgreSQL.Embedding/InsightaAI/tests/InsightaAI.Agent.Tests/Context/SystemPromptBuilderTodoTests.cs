@@ -1,10 +1,10 @@
-﻿using InsightaAI.Agent.Context.SystemPrompt;
+using InsightaAI.Agent.Context.SystemPrompt;
 using InsightaAI.Agent.Storage;
 
 namespace InsightaAI.Agent.Tests.Context;
 
 /// <summary>
-/// #35 路线 D+：todo_write 的模型只读视图（Layer 4E 注入节）。
+/// #35 路线 D+：write_todo 的模型只读视图（Layer 4E 注入节）。
 /// </summary>
 public sealed class SystemPromptBuilderTodoTests
 {

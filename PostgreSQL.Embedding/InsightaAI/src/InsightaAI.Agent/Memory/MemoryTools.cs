@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json;
 using InsightaAI.Agent.Abstractions;
+using InsightaAI.Agent.Tools;
 using InsightaAI.LLM.Models;
 
 namespace InsightaAI.Agent.Memory;
@@ -311,7 +312,7 @@ internal class SearchMemoryTool : ITool
     private readonly IMemoryManager _memoryManager;
     private readonly string _userId;
 
-    public string Name => "search_memory";
+    public string Name => AgentOwnToolNames.SearchMemory;
 
     public ToolDefinition Definition { get; }
 

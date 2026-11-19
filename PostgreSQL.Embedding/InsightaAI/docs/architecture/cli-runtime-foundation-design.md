@@ -66,16 +66,18 @@
 
 | 档 | 成员（初始） | Default 审批 | FullAccess | deny_list 底线 |
 |---|---|---|---|---|
-| **放行档**（AgentOwn） | whereami、todo_write | 放行 | 放行 | 仍拦 |
+| **放行档**（AgentOwn） | whereami、search_memory、write_todo | 放行 | 放行 | 仍拦 |
 | **审批档**（Sensitive） | bash、write_file、edit_file、read_file、web_fetch、capture_screen | 逐次审批 | 放行 | 仍拦 |
 | 其余（只读/元工具） | glob、grep、web_search、read_image、skills/mcp/memory 族… | 放行 | 放行 | 仍拦 |
 
 > 原「非交互裁剪（run 过渡态）」列已随 Step 3 删除裁剪名单而移除（run-channel-policy-convergence-design.md D3/选项 A）：run 恒为全量 host 池，工具收窄由 profile / capability 表达。
 
-- **定义**：放行档 = 管理 agent 自身会话状态、无外部副作用的工具。它们不触碰文件系统、网络与进程，任何通道/策略/模式下都直接执行。
-- **实现落点**：core 层 `AgentOwnToolNames` 具名常量集（与 `DelegationToolNames` 同级）；run 过渡态裁剪名单已随 Step 3 整体删除（本档在 run 与 chat 同样放行）；审批 hook 名单不含该档（现状已如此，写明为设计约束）。
-- **顺带收益**：todo_write 在 run 可用，desktop run 会话的 todo 面板实时数据源问题（#35 验收时发现的「非 IPC 模式无实时事件」）彻底消解——run 已无非 IPC 形态。
-- 成员扩展（如只读元工具 list_skills / list_mcp_tools / search_memory 是否入档）按需逐个评估，不做「按效果自动判断」的魔法。
+- **定义**：放行档 = 管理 agent 自身会话状态、或只读自省的工具，无外部副作用。它们不写会话目录外的文件系统、不触碰网络与进程（search_memory 只读用户自己的记忆库，信任域与会话相同），任何通道/策略/模式下都直接执行。
+- **实现落点**：core 层 `AgentOwnToolNames` 具名常量集（与 `DelegationToolNames` 同级）。**2026-11-19 接线完成**：`IpcPermissionHook.RequestAsync` 与 `SubagentPassthroughHook` 显式消费该常量集豁免审批（此前仅 chat 审批名单不含该档，run IPC 全量 gate 与本设计不符）；chat 侧按敏感名单构造天然合规。
+- **ask_user 不入档**（2026-11-19 评估）：它的豁免理由是协议冗余（自身即 ask.request 用户交互通道，审批是套娃），不是无副作用；且它是宿主域工具，可用性随策略变化（FullAccess no-op / 子代理声明制），与本档「MUST NOT trim」契约冲突。名字单一事实源为 `AskUserTool.ToolName`，两个 hook 的豁免 guard 保持独立。
+- **顺带收益**：write_todo 在 run 可用，desktop run 会话的 todo 面板实时数据源问题（#35 验收时发现的「非 IPC 模式无实时事件」）彻底消解——run 已无非 IPC 形态。
+- 成员扩展按需逐个评估，不做「按效果自动判断」的魔法。search_memory 已于 2026-11-19 评估入档（元培拍板）；list_skills / list_mcp_tools 仍待评估。
+- **改名记录**：todo_write → write_todo（2026-11-19），与 write_file / read_file / edit_file 的 verb_object 惯例对齐；`TodoToolNames.Write` 常量值、三个 prompt 资产与全部消费点同批更新。
 
 ## 3. 底座类设计
 

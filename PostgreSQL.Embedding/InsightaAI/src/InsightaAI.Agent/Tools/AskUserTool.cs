@@ -9,9 +9,17 @@ namespace InsightaAI.Agent.Tools;
 /// </summary>
 public class AskUserTool : ITool
 {
+    /// <summary>
+    /// Single source of truth for the tool name. Approval hooks exempt ask_user because it is
+    /// itself the user-question channel (ask.request protocol) — NOT because it belongs to the
+    /// default-allow tier (AgentOwnToolNames): it is a host-owned interaction tool whose
+    /// availability is policy-dependent (no-op under FullAccess, declared-only in subagents).
+    /// </summary>
+    public const string ToolName = "ask_user";
+
     private readonly Func<string, string[]?, bool, Task<string>> _askHandler;
 
-    public string Name => "ask_user";
+    public string Name => ToolName;
 
     public ToolDefinition Definition { get; }
 

@@ -51,7 +51,7 @@ public sealed class DelegateToolEndEventFrameTests
             {
                 Id = "call_9f2",
                 Name = "delegate",
-                Arguments = JsonDocument.Parse("""{ "agent_id": "researcher", "task": "调研 DSH" }""").RootElement.Clone()
+                Arguments = JsonDocument.Parse("""{ "delegations": [ { "agent_id": "researcher", "task": "调研 DSH" } ] }""").RootElement.Clone()
             }], CancellationToken.None))
         {
             if (evt is AgentToolEndEvent end)
@@ -103,12 +103,12 @@ public sealed class DelegateToolEndEventFrameTests
     }
 
     [Fact]
-    public async Task BatchDelegateToolEnd_MergesChildDetails_AndSumsUsage()
+    public async Task DelegateToolEnd_MultiEntry_MergesChildDetails_AndSumsUsage()
     {
         var researcherDef = new InsightaSubagentDefinition { Id = "researcher", Name = "Researcher" };
         var reviewerDef = new InsightaSubagentDefinition { Id = "reviewer", Name = "Reviewer" };
         var toolRegistry = new ToolRegistry();
-        toolRegistry.Register(new BatchDelegateTool(new CliSubagentDelegationHandler(
+        toolRegistry.Register(new DelegateTool(new CliSubagentDelegationHandler(
             new FixedCatalog([researcherDef, reviewerDef]),
             new SubagentDispatcher([
                 new StubAdapter("research done", model: "glm-5.3-flash",
@@ -130,7 +130,7 @@ public sealed class DelegateToolEndEventFrameTests
             [new ToolCallBlock
             {
                 Id = "call_batch",
-                Name = "delegate_batch",
+                Name = "delegate",
                 Arguments = JsonDocument.Parse("""
                     { "delegations": [
                         { "agent_id": "researcher", "task": "t1" },

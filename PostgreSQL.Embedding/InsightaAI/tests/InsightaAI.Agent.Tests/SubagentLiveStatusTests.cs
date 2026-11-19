@@ -166,7 +166,7 @@ public sealed class SubagentLiveStatusTests
         Assert.Contains("old result", msg.GetTextContent());
     }
 
-    // ─── 快照定序（BatchDelegateTool 聚合） ─────────────────────────────────────
+    // ─── 快照定序（DelegateTool 多路聚合） ─────────────────────────────────────
 
     [Fact]
     public void BatchAggregate_IndexStampedInRequestOrder()

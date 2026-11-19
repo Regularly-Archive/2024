@@ -1,4 +1,4 @@
-﻿using InsightaAI.Agent.Context.SystemPrompt;
+using InsightaAI.Agent.Context.SystemPrompt;
 using InsightaAI.Agent.Storage;
 
 namespace InsightaAI.Agent.Tests.Context;
@@ -49,7 +49,7 @@ public sealed class TodoContextFormatterTests
     [Fact]
     public void FormatListWithCounts_LongList_KeepsMostRecentCompletedTail()
     {
-        // 注入视图必须是 todo_write 回显的严格子集：折叠只裁掉过早的 completed，
+        // 注入视图必须是 write_todo 回显的严格子集：折叠只裁掉过早的 completed，
         // 最近 CompletedTail 条始终可见，否则模型会重复已完成的工作。
         var todos = Enumerable.Range(1, 25)
             .Select(i => Item($"Task {i}", TodoStatus.Completed))

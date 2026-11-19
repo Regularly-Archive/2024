@@ -46,7 +46,7 @@ public enum AgentEventType
     /// <summary>上下文占用快照（运行中为估算值，LLM 响应后为真实值）</summary>
     ContextUsage,
 
-    /// <summary>会话 todo 清单已变更（todo_write 成功后发出，Todos 为变更后的全量）</summary>
+    /// <summary>会话 todo 清单已变更（write_todo 成功后发出，Todos 为变更后的全量）</summary>
     TodosChanged
 }
 
@@ -240,7 +240,7 @@ public sealed record AgentContextUsageChangedEvent : AgentEvent
 }
 
 /// <summary>
-/// 会话 todo 清单已变更（#35 路线 D+）。todo_write 成功落盘 todos.json 后由工具发出，
+/// 会话 todo 清单已变更（#35 路线 D+）。write_todo 成功落盘 todos.json 后由工具发出，
 /// Todos 为变更后的完整清单（整表替换语义，消费端直接整表赋值，无需回读文件）。
 /// </summary>
 public sealed record AgentTodosChangedEvent : AgentEvent

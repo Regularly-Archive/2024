@@ -637,7 +637,7 @@ public class Agent : IDisposable
     {
         var sessionId = context?.SessionId ?? Guid.NewGuid().ToString("N");
 
-        // Turn 内 todo 变更标志（#35 视图一致性）：todo_write 回显全量清单且随消息流存续，
+        // Turn 内 todo 变更标志（#35 视图一致性）：write_todo 回显全量清单且随消息流存续，
         // 本 Turn 已发生变更时后续轮次跳过 Layer 4E 注入，避免同一清单在上下文出现两份。
         var todoChangedThisTurn = false;
 

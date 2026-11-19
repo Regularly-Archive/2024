@@ -1,4 +1,4 @@
-﻿using InsightaAI.Agent.Prompts;
+using InsightaAI.Agent.Prompts;
 using System.Text;
 
 namespace InsightaAI.Agent.Context.SystemPrompt;
@@ -89,8 +89,8 @@ public static class SystemPromptBuilder
                 new Dictionary<string, string> { ["activated_skills_list"] = instructionsText }));
         }
 
-        // Layer 4E: Todo 清单（#35 路线 D+：todo_write 的模型只读视图，权威源 todos.json；
-        // 空清单/从未写过不注入，注入与 todo_write 工具配套——工具被 Exclude 时调用方传 null）
+        // Layer 4E: Todo 清单（#35 路线 D+：write_todo 的模型只读视图，权威源 todos.json；
+        // 空清单/从未写过不注入，注入与 write_todo 工具配套——工具被 Exclude 时调用方传 null）
         // 只传 TodoSnapshot 未传 TodoInjection 的调用方（旧调用点/测试）回落默认配置；
         // 空清单/null 均不注入（null 也可能是「从未写过」，语义一致）
         var hasNonEmptySnapshot = p.TodoSnapshot is { Count: > 0 };

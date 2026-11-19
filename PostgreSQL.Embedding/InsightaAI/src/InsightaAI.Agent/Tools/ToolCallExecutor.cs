@@ -1,4 +1,4 @@
-﻿using InsightaAI.Agent.Abstractions;
+using InsightaAI.Agent.Abstractions;
 using InsightaAI.Agent.Context;
 using InsightaAI.Agent.Models;
 using InsightaAI.Agent.Security;
@@ -188,7 +188,7 @@ public class ToolCallExecutor
     }
 
     /// <summary>
-    /// 工具作用域的一等事件发射器（#35 路线 D+：todo_write 等工具向事件流发布权威变更事件）。
+    /// 工具作用域的一等事件发射器（#35 路线 D+：write_todo 等工具向事件流发布权威变更事件）。
     /// 使用 TryWrite：channel 满或已关闭时丢弃事件，不阻塞工具执行。
     /// </summary>
     private sealed class ToolCallEventEmitter(string agentId, ChannelWriter<AgentEvent> writer) : IToolEventEmitter

@@ -128,8 +128,9 @@ public sealed class CliAgentRuntime
 
 
     /// <summary>
-    /// 委派链装配（chat / run 单份）：dispatcher + handler + 两个委派工具
-    /// （DelegateTool / BatchDelegateTool，即 <see cref="DelegationToolNames"/> 全族）。
+    /// 委派链装配（chat / run 单份）：dispatcher + handler + 单一委派工具
+    /// （DelegateTool，delegations 数组 1..10，即 <see cref="DelegationToolNames"/> 全族；
+    /// 2026-11-19 由 delegate + delegate_batch 合并而来）。
     /// 子代理模板取独立新建的完整 host 池——静态预授权（descriptor 显式声明 toolNames
     /// 才授予）与主 Agent 的工具裁剪正交，实例隔离决策保持不变。
     /// adapter 是 runtime 级单例（基座设计 §3.0 单例化）：只持应用级服务，per-assembly
@@ -161,7 +162,6 @@ public sealed class CliAgentRuntime
         var handler = new CliSubagentDelegationHandler(
             catalog, dispatcher, delegationTemplate.UserId!, new CliHostTemplate(delegationTemplate, channel));
         target.Register(new DelegateTool(handler));
-        target.Register(new BatchDelegateTool(handler));
     }
 
     /// <summary>
