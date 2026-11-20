@@ -197,6 +197,10 @@ public static class CliStrings
     public static string ConfigInvalidIntFormat => Get(nameof(ConfigInvalidIntFormat));
     public static string ConfigInvalidBoolFormat => Get(nameof(ConfigInvalidBoolFormat));
     public static string ConfigInvalidThinkingFormat => Get(nameof(ConfigInvalidThinkingFormat));
+    public static string ConfigInvalidSubagentApprovalFormat => Get(nameof(ConfigInvalidSubagentApprovalFormat));
+    public static string ConfigInvalidSubagentRangeFormat => Get(nameof(ConfigInvalidSubagentRangeFormat));
+    public static string ConfigSubagentConcurrencyAboveDelegationsFormat => Get(nameof(ConfigSubagentConcurrencyAboveDelegationsFormat));
+    public static string ConfigInvalidPositiveIntFormat => Get(nameof(ConfigInvalidPositiveIntFormat));
     public static string ConfigProviderListDescription => Get(nameof(ConfigProviderListDescription));
     public static string ConfigProviderGetDescription => Get(nameof(ConfigProviderGetDescription));
     public static string ConfigProviderAddDescription => Get(nameof(ConfigProviderAddDescription));

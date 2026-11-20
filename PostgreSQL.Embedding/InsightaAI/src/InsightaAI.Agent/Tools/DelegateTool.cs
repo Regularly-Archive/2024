@@ -4,6 +4,19 @@ using InsightaAI.LLM.Models;
 
 namespace InsightaAI.Agent.Tools;
 
+/// <summary>DelegateTool / 子代理委派链的跨层默认值常量（subagent-config-design.md）。宿主经配置注入，此处为兜底默认。</summary>
+public static class DelegateToolDefaults
+{
+    /// <summary>单次 delegate 调用路数上限的硬护栏（配置不允许放开）。</summary>
+    public const int MaxDelegations = 10;
+
+    /// <summary>默认并发闸门（实弹验证：4 并发曾触发上游滚动限流）。</summary>
+    public const int DefaultMaxConcurrency = 4;
+
+    /// <summary>子代理 MaxToolRounds 缺省 fallback。</summary>
+    public const int DefaultSubagentMaxToolRounds = 15;
+}
+
 /// <summary>One validated entry of a delegate call. Immutable once parsed.</summary>
 public sealed record BatchDelegationItem
 {
@@ -84,29 +97,37 @@ public sealed record DelegationOutcome
 /// </summary>
 public sealed class DelegateTool : ITool, IToolResultProjector
 {
-    /// <summary>
-    /// Upper bound for one call: keeps parallel child sessions and the aggregated preview bounded.
-    /// The lower bound is intentionally 1 — a single delegation is a first-class shape, not an edge case.
-    /// </summary>
-    public const int MaxDelegations = 10;
+    private readonly int _maxDelegations;
 
-    /// <summary>
-    /// 并发闸门：同时运行的子委托上限（默认 4）。单次调用上限 MaxDelegations=10 约束的是请求体大小，
-    /// 不是资源占用——10 路同时起子会话/子进程（pi 外部子代理是 10 个 Node 进程）会压垮
-    /// 文件描述符与下游 API 限流；实弹记录中上游滚动窗口在 4 并发曾挂 3，故闸门取 4。
-    /// 合并后单条委托也过同一闸门：主代理并行发多个单条 delegate 调用不再绕过并发上限。
-    /// </summary>
-    public const int DefaultMaxConcurrency = 4;
+    /// <summary>Configured per-call delegation upper bound (1..MaxDelegationsCap).</summary>
+    public int MaxDelegations => _maxDelegations;
+
+    /// <summary>Default concurrency gate (legacy 4), kept for backward-compatible construction.</summary>
+    public const int DefaultMaxConcurrency = DelegateToolDefaults.DefaultMaxConcurrency;
 
     private readonly IAgentDelegationHandler _delegateHandler;
     private readonly SemaphoreSlim _gate;
 
-    /// <summary>Creates the delegate tool backed by a host-supplied invocation handler.</summary>
-    public DelegateTool(IAgentDelegationHandler delegateHandler, int maxConcurrency = DefaultMaxConcurrency)
+    /// <summary>
+    /// Creates the delegate tool backed by a host-supplied invocation handler.
+    /// maxDelegations / maxConcurrency come from host configuration (subagent-config-design.md);
+    /// defaults keep the legacy 10 / 4 behavior.
+    /// </summary>
+    public DelegateTool(
+        IAgentDelegationHandler delegateHandler,
+        int maxConcurrency = DelegateToolDefaults.DefaultMaxConcurrency,
+        int maxDelegations = DelegateToolDefaults.MaxDelegations)
     {
         ArgumentNullException.ThrowIfNull(delegateHandler);
         if (maxConcurrency < 1) throw new ArgumentOutOfRangeException(nameof(maxConcurrency));
+        if (maxDelegations is < 1 or > DelegateToolDefaults.MaxDelegations)
+            throw new ArgumentOutOfRangeException(nameof(maxDelegations),
+                $"Must be between 1 and {DelegateToolDefaults.MaxDelegations}, got {maxDelegations}.");
+        if (maxConcurrency > maxDelegations)
+            throw new ArgumentException(
+                $"maxConcurrency ({maxConcurrency}) must not exceed maxDelegations ({maxDelegations}).");
         _delegateHandler = delegateHandler;
+        _maxDelegations = maxDelegations;
         _gate = new SemaphoreSlim(maxConcurrency, maxConcurrency);
     }
 
@@ -136,32 +157,32 @@ public sealed class DelegateTool : ITool, IToolResultProjector
             $"session. Accepts 1 to {MaxDelegations} entries. Omit agent_id to spawn an ad-hoc " +
             "worker cloned from this agent's own configuration; a misspelled agent_id is an error, " +
             "not a silent clone.",
-        Schema = JsonSerializer.Deserialize<JsonElement>(@"{
+        Schema = JsonSerializer.Deserialize<JsonElement>($@"{{
             ""type"": ""object"",
-            ""properties"": {
-                ""delegations"": {
+            ""properties"": {{
+                ""delegations"": {{
                     ""type"": ""array"",
                     ""description"": ""The delegations to run: one entry for a single task, multiple independent entries run in parallel"",
                     ""minItems"": 1,
-                    ""maxItems"": 10,
-                    ""items"": {
+                    ""maxItems"": {MaxDelegations},
+                    ""items"": {{
                         ""type"": ""object"",
-                        ""properties"": {
-                            ""agent_id"": {
+                        ""properties"": {{
+                            ""agent_id"": {{
                                 ""type"": ""string"",
                                 ""description"": ""ID of a named subagent definition. Omit to spawn an ad-hoc worker cloned from this agent's own configuration (same model, tools and project instructions). Named definitions are usually leaner and better-fitted - prefer them when one matches the task.""
-                            },
-                            ""task"": {
+                            }},
+                            ""task"": {{
                                 ""type"": ""string"",
                                 ""description"": ""The task description for the agent""
-                            }
-                        },
+                            }}
+                        }},
                         ""required"": [""task""]
-                    }
-                }
-            },
+                    }}
+                }}
+            }},
             ""required"": [""delegations""]
-        }")
+        }}"),
     };
 
     public async Task<ToolResult> ExecuteAsync(IDictionary<string, object> args, ToolExecutionContext context)

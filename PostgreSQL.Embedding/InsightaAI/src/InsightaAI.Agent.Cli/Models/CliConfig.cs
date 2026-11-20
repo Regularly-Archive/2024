@@ -1,7 +1,9 @@
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Globalization;
 using System.Text.Json.Serialization;
+using InsightaAI.Agent.Tools;
 using InsightaAI.Agents.Subagents.Invocation;
 using InsightaAI.LLM.Models;
 
@@ -128,6 +130,76 @@ public sealed class SecurityConfig
 {
     [JsonPropertyName("deny_list")]
     public List<DenyEntry> DenyList { get; set; } = [];
+}
+
+/// <summary>
+/// 子代理治理配置（subagent-config-design.md）：委派链全局参数统一归置。
+/// per-definition 字段（model/tools/capabilities 等）不在此节点，留在各 subagent.json。
+/// </summary>
+public sealed class SubagentConfig
+{
+    /// <summary>审批策略：Silent 静态预授权 / Passthrough 经父通道透传审批。config.json 输出 camelCase 字符串。</summary>
+    [JsonPropertyName("approval")]
+    [CamelCaseEnumJson]
+    public SubagentApprovalPolicy Approval { get; set; } = SubagentApprovalPolicy.Silent;
+
+    /// <summary>
+    /// 单次 delegate 调用最大路数（1-10）。上限 10 是防请求体失控的护栏，不允许放开。
+    /// 注意：单次路数超过并发闸门时超出部分排队等待（SemaphoreSlim 既有语义）。
+    /// </summary>
+    [JsonPropertyName("max_delegations")]
+    public int MaxDelegations { get; set; } = DelegateToolDefaults.MaxDelegations;
+
+    /// <summary>
+    /// 并发闸门（1-max_delegations）。默认 4 是实弹验证过的保守值——pi 外部子代理
+    /// 是 Node 进程，4 并发曾触发上游滚动限流（2026-11-09 实弹记录）。
+    /// </summary>
+    [JsonPropertyName("max_concurrency")]
+    public int MaxConcurrency { get; set; } = DelegateToolDefaults.DefaultMaxConcurrency;
+
+    /// <summary>子代理 MaxToolRounds 未声明时的 fallback（per-definition 优先）。</summary>
+    [JsonPropertyName("default_max_tool_rounds")]
+    public int DefaultMaxToolRounds { get; set; } = DelegateToolDefaults.DefaultSubagentMaxToolRounds;
+
+    /// <summary>
+    /// 范围校验（写入与读取后统一调用）：违反时抛出，fail fast。
+    /// 消息经 <see cref="InvalidSubagentConfigException"/> 携带资源键与参数，
+    /// CLI 命令层翻译为当前语言；Load() 等非命令路径用 Exception.Message（英文）兜底。
+    /// </summary>
+    public void Validate()
+    {
+        if (MaxDelegations is < 1 or > DelegateToolDefaults.MaxDelegations)
+            throw new InvalidSubagentConfigException(
+                Localization.CliStrings.ConfigInvalidSubagentRangeFormat,
+                "subagent.max_delegations", MaxDelegations.ToString(CultureInfo.InvariantCulture),
+                "1", DelegateToolDefaults.MaxDelegations.ToString(CultureInfo.InvariantCulture));
+        if (MaxConcurrency < 1 || MaxConcurrency > MaxDelegations)
+            throw new InvalidSubagentConfigException(
+                Localization.CliStrings.ConfigSubagentConcurrencyAboveDelegationsFormat,
+                "subagent.max_concurrency", MaxConcurrency.ToString(CultureInfo.InvariantCulture),
+                MaxDelegations.ToString(CultureInfo.InvariantCulture));
+        if (DefaultMaxToolRounds < 1)
+            throw new InvalidSubagentConfigException(
+                Localization.CliStrings.ConfigInvalidPositiveIntFormat,
+                "subagent.default_max_tool_rounds", DefaultMaxToolRounds.ToString(CultureInfo.InvariantCulture));
+    }
+}
+
+/// <summary>
+/// subagent 配置范围校验失败。携带 CliStrings 资源键与格式化参数，供命令层本地化呈现；
+/// 直接读 Exception.Message 时为资源键占位替换后的英文默认。
+/// </summary>
+public sealed class InvalidSubagentConfigException : InvalidOperationException
+{
+    public string ResourceKey { get; }
+    public string[] Args { get; }
+
+    public InvalidSubagentConfigException(string resourceKey, params string[] args)
+        : base(string.Format(CultureInfo.InvariantCulture, resourceKey, args))
+    {
+        ResourceKey = resourceKey;
+        Args = args;
+    }
 }
 
 /// <summary>单条工具拒绝规则配置</summary>
@@ -378,13 +450,13 @@ public class CliConfig
     public bool ParallelToolExecution { get; set; } = true;
 
     /// <summary>
-    /// 子代理审批策略（subagent-approval-policy-design.md）。与 PermissionPolicy 不同，
+    /// 子代理治理配置（subagent-config-design.md）。与 PermissionPolicy 不同，
     /// 它可以入 config：Silent 是静态预授权基线，任何配置值只会从基线收紧控制，
     /// 不存在静默放宽方向；且它治理的是 Insighta 内部委派，不是宿主任务级授权，
     /// run 协议不携带（2026-11-16 元培拍板）。
     /// </summary>
-    [JsonPropertyName("subagent_approval")]
-    public SubagentApprovalPolicy SubagentApproval { get; set; } = SubagentApprovalPolicy.Silent;
+    [JsonPropertyName("subagent")]
+    public SubagentConfig Subagent { get; set; } = new();
 
     // 权限策略（PermissionPolicy）刻意不入 config：它是「一次会话或任务」的策略，
     // 只经 --permission-policy 显式指定；full_access 的风险自担语义要求每次可见的
@@ -526,6 +598,18 @@ public class CliConfig
 
         MigrateModelsIfNeeded(config, configPath, modelsPath);
         MigrateModelDefaultsIfNeeded(config, configPath);
+        // 手改 config 可能把 "subagent": null 写进来——置回默认而非抛裸 NRE
+        config.Subagent ??= new SubagentConfig();
+        // fail fast：范围外的委派参数会在运行时以更隐蔽的方式出错（限流/进程失控），
+        // 加载期直接拒绝并指向具体键（subagent-config-design.md §3）。
+        try
+        {
+            config.Subagent.Validate();
+        }
+        catch (InvalidOperationException exception)
+        {
+            throw new InvalidOperationException($"Invalid config file '{configPath}': {exception.Message}", exception);
+        }
 
         if (File.Exists(modelsPath))
         {

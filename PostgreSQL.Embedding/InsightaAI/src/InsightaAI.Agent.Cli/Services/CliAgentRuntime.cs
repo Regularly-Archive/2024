@@ -161,7 +161,10 @@ public sealed class CliAgentRuntime
         // null = 无通道，adapter 按设计 §7 降级 Silent + Warning。
         var handler = new CliSubagentDelegationHandler(
             catalog, dispatcher, delegationTemplate.UserId!, new CliHostTemplate(delegationTemplate, channel));
-        target.Register(new DelegateTool(handler));
+        target.Register(new DelegateTool(
+            handler,
+            maxConcurrency: _config.Subagent.MaxConcurrency,
+            maxDelegations: _config.Subagent.MaxDelegations));
     }
 
     /// <summary>

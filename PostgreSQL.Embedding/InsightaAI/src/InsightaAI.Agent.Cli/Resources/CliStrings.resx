@@ -827,6 +827,10 @@
   <data name="ConfigInvalidIntFormat" xml:space="preserve"><value>Invalid positive integer '{0}'</value></data>
   <data name="ConfigInvalidBoolFormat" xml:space="preserve"><value>Invalid boolean '{0}'. Use true or false.</value></data>
   <data name="ConfigInvalidThinkingFormat" xml:space="preserve"><value>Invalid thinking level '{0}'. Valid: default, fast, off, balance, deep</value></data>
+  <data name="ConfigInvalidSubagentApprovalFormat" xml:space="preserve"><value>Invalid subagent approval policy '{0}'. Valid: silent, passthrough</value></data>
+  <data name="ConfigInvalidSubagentRangeFormat" xml:space="preserve"><value>Invalid value '{1}' for '{0}'. Must be an integer between {2} and {3}</value></data>
+  <data name="ConfigSubagentConcurrencyAboveDelegationsFormat" xml:space="preserve"><value>Invalid value '{1}' for '{0}'. Must not exceed subagent.max_delegations ({2})</value></data>
+  <data name="ConfigInvalidPositiveIntFormat" xml:space="preserve"><value>Invalid value '{1}' for '{0}'. Must be a positive integer</value></data>
   <data name="ConfigProviderListDescription" xml:space="preserve"><value>List providers</value></data>
   <data name="ConfigProviderGetDescription" xml:space="preserve"><value>Show one provider</value></data>
   <data name="ConfigProviderAddDescription" xml:space="preserve"><value>Add a provider</value></data>

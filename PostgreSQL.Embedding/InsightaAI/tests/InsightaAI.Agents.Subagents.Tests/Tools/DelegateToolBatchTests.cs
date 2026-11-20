@@ -56,14 +56,14 @@ public sealed class DelegateToolBatchTests
     [Fact]
     public async Task ExecuteAsync_ExceedsMaxDelegations_ReturnsErrorWithoutInvoking()
     {
-        var ids = Enumerable.Range(0, DelegateTool.MaxDelegations + 1).Select(i => $"agent{i}");
+        var ids = Enumerable.Range(0, DelegateToolDefaults.MaxDelegations + 1).Select(i => $"agent{i}");
         var (_, registry) = CreateFixture(ids.ToArray());
         var delegations = string.Join(",", ids.Select(i => $$"""{ "agent_id": "{{i}}", "task": "T" }"""));
 
         var result = await ExecuteAsync(registry, $$"""{ "delegations": [ {{delegations}} ] }""");
 
         Assert.True(result.IsError);
-        Assert.Contains($"at most {DelegateTool.MaxDelegations}", Assert.IsType<TextBlock>(result.Content.Single()).Text);
+        Assert.Contains($"at most {DelegateToolDefaults.MaxDelegations}", Assert.IsType<TextBlock>(result.Content.Single()).Text);
     }
 
     [Fact]
