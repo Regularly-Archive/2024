@@ -473,7 +473,7 @@ Default IPC run 派生的任何子进程都不得继承宿主 stdin：spawn 必�
 - **D6 AllowAlways**：自然落子会话 permissions.json（复用 factory seeding/持久化，同会话同授权身份）；**D7**：run.started 不加 subagentApproval 字段（config 继承后漏传陷阱消失）。
 - **sequence 竞态修复**（desktop E2E 中 explorer 子代理发现，同 commit 修复）：帧序号分配从 CreateEnvelope（锁外 Interlocked.Increment）移入 WriteAsync 写锁（`++_sequence`），分配与落盘同临界区，并发发射流程序号单调无空洞；CreateEnvelope 留占位保 wire 字段序。RunJsonlWriterTests 2 项锁定（64 路并发）。
 - **ask_user 双形态**：descriptor 声明的 ask_user 在 Passthrough 激活时经父通道透传，否则 no-op；未声明者不获得询问能力（白名单语义不变）。
-- 验证：14 项新测试，Cli 207 / Subagents 82 / Orchestrator 51 / Agent 479 全绿；三轮实弹见最近验证。后续：run 级自动化集成测试、chat 侧透传、config 命令面（元培手动）、desktop source 身份展示。
+- 验证：14 项新测试，Cli 207 / Subagents 82 / Orchestrator 51 / Agent 479 全绿；三轮实弹见最近验证。后续：run 级自动化集成测试、chat 侧透传、config 命令面（元培手动）。desktop source 身份展示已完成（desktop `feat/permission-source-display` 5fb19cf，2026-11-23 更新至此）。
 
 ### Subagent 实时状态通道 + Details 落盘（#34 S1-P2，d60002a，2026-11-16）
 
@@ -508,7 +508,7 @@ Default IPC run 派生的任何子进程都不得继承宿主 stdin：spawn 必�
 ### 当前待办
 
 1. **Subagent 权限补齐（#34 S2）** — per-agent deny patterns、拒绝原因枚举化、`insighta subagents` 命令面查漏。审批透传 v1 已落地（#41），chat 侧透传与 run 级集成测试是其后续。
-2. **审批透传后续（#41）** — run 级自动化集成测试（RunProtocolTests 锁实弹路径）；chat 侧 Passthrough（先补既有串行+Live 实机回归，再 Live 暂停 + 提示锁 + TerminalSubagentChannel）；config 命令面（元培手动）；desktop source 身份展示。
+2. **审批透传后续（#41）** — run 级自动化集成测试（RunProtocolTests 锁实弹路径）；chat 侧 Passthrough（先补既有串行+Live 实机回归，再 Live 暂停 + 提示锁 + TerminalSubagentChannel）；config 命令面（元培手动）。desktop source 身份展示已完成（见「Subagent 审批透传」节）。
 3. **desktop §5 接线（另库）——已完成**（元培 2026-11-19 确认基于 details 消费）；start 占位判名点已随 delegate 合并改为数组优先（见「工具面收束」节）。剩余：回放旧会话的 delegate_batch 帧已有兜底，无需额外工作。
 4. **CLI 命令面与健壮性** — #40 根 --help 子命令清单；#38 sessions delete 文件锁友好提示；#29 遗留 chat 管道 stdin crash；#35 遗留 BOM 读取加固（待拍板）。
 5. **Memory 自动注入校准** — 用本地候选筛选日志和真实会话调整初始覆盖门槛。

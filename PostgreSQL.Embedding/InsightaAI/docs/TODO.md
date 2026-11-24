@@ -1015,7 +1015,7 @@ CliConfig (config.json) ←最终配置链路─ AgentFactory 映射 → AgentCo
 已完成：Dashboard 拆分与 Anthropic 归一化（#17），MCP Telemetry tag 命名分层与去重（#12），delegate_batch 并行委托（#36），pi 外部子代理派发形态（#37，RPC 明确不做），todo 工具与桌面任务面板（#35，验收全过 2026-11-12），run 通道 × 策略收束（Step 3，f034d1f），subagent 正向投影与 adapter 单例化（55ca548 / 2e43b62），subagent 审批透传 v1 run 侧（#41，da31aec），**subagent 实时状态通道 + Details 落盘（#34 S1-P2，d60002a，777 测试全绿 + 实弹冒烟验收 2026-11-16）**。#34 S1 全线主库侧完成（预览加宽 + Details 组装 + 事件结构化 + 实时快照 + 落盘回放）；desktop §5 接线已具备接入条件（另库另 PR，无阻塞）。后续可观测性工作保留 Agent Dashboard 的 Turn 指标、低基数行为指标评估和 Jaeger Trace Drilldown；见 `observability/observability-design.md` §8。
 
 1. Subagent 权限补齐（#34 S2）：per-agent deny patterns + 拒绝原因枚举化 + `insighta subagents` 命令面查漏；审批透传 v1 已落地（#41），chat 侧与 run 级集成测试是其后续。
-2. Subagent 审批透传后续（#41）：chat 侧 Passthrough（Live 暂停 + 全局提示锁 + TerminalSubagentChannel，先补既有串行+Live 实机回归）；run 级自动化集成测试（RunProtocolTests 锁实弹路径）；config 命令面（元培手动）；desktop source 身份展示。
+2. Subagent 审批透传后续（#41）：chat 侧 Passthrough（Live 暂停 + 全局提示锁 + TerminalSubagentChannel，先补既有串行+Live 实机回归）；run 级自动化集成测试（RunProtocolTests 锁实弹路径）；config 命令面（元培手动）。desktop source 身份展示已完成（见 #41 明细）。
 3. Agent 安全增强（#14）：优先完成 Phase 2 L1 敏感路径保护——按 `SecurityConfig.SensitivePaths` 拦截 `read_file` / `grep` / `write_file` 等结构化工具；L3 结果脱敏已完成。
 4. CLI 命令面与健壮性：#40 根 --help 子命令清单、#38 sessions delete 文件锁友好提示、#29 遗留 chat 管道 stdin crash、#35 遗留 BOM 读取加固（待拍板）。
 5. 运行时用量：区分流式模型未返回 token usage 与真实的 0，并继续推进 #16 的用户、会话与模型用量审计设计。
