@@ -61,13 +61,13 @@ public sealed class CliInsightaSubagentAdapter : ISubagentAdapter
             ?? throw new InvalidOperationException("CLI subagent invocations require a host template.");
         var template = hostTemplate.Template;
 
-        // 子代理审批策略（设计 §2/§7）：config 继承（CliConfig.SubagentApproval），run 协议不携带。
+        // 子代理审批策略（设计 §2/§7）：config 继承（CliConfig.Subagent.Approval），run 协议不携带。
         // Passthrough 需要父通道；无通道降级 Silent + Warning——Silent 是静态预授权基线，
         // 降级不是基线之上的权限放大。
         var approvalChannel = hostTemplate.Channel;
-        var passthroughActive = template.Config.SubagentApproval == SubagentApprovalPolicy.Passthrough
+        var passthroughActive = template.Config.Subagent.Approval == SubagentApprovalPolicy.Passthrough
             && approvalChannel is not null;
-        if (template.Config.SubagentApproval == SubagentApprovalPolicy.Passthrough && approvalChannel is null)
+        if (template.Config.Subagent.Approval == SubagentApprovalPolicy.Passthrough && approvalChannel is null)
         {
             Console.Error.WriteLine(
                 $"Warning: subagent_approval is passthrough but no interaction channel exists — '{definition.Id}' runs silently (static preauthorization).");
@@ -313,7 +313,7 @@ public sealed class CliInsightaSubagentAdapter : ISubagentAdapter
             Model = model.Entry.ModelId,
             CustomInstructions = AppendRuntimeConstraints(definition.Instructions, capabilities),
             MaxTokens = definition.MaxTokens,
-            MaxToolRounds = definition.MaxToolRounds ?? 15,
+            MaxToolRounds = definition.MaxToolRounds ?? template.Config.Subagent.DefaultMaxToolRounds,
             IncludeProjectInstructions = definition.IncludeProjectInstructions,
             // 硬规则无条件排除：todo（父会话状态，子会话清单对父不可见）。委派族已由
             // 正向投影结构性移出子代理 registry（设计 §4），黑名单不再承担该职责；

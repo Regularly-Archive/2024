@@ -575,7 +575,7 @@ public sealed class RunApplication
             allowedToolNames);
     }
 
-    private static AgentConfig CreateProfile(
+    private AgentConfig CreateProfile(
         InsightaSubagentDefinition definition,
         ModelEntry model,
         AgentCapabilityOptions capabilities)
@@ -587,7 +587,7 @@ public sealed class RunApplication
             Model = model.ModelId,
             CustomInstructions = AppendRuntimeConstraints(definition.Instructions, capabilities),
             MaxTokens = definition.MaxTokens,
-            MaxToolRounds = definition.MaxToolRounds ?? 15,
+            MaxToolRounds = ResolveSubagentMaxToolRounds(definition),
             IncludeProjectInstructions = definition.IncludeProjectInstructions,
             // 硬规则无条件排除：todo（子代理无会话清单语义）。委派族已由正向投影结构性
             // 移出子代理 registry（设计 §4），黑名单不再承担该职责；
@@ -595,6 +595,10 @@ public sealed class RunApplication
             ExcludedToolNames = [.. TodoToolNames]
         };
     }
+
+    /// <summary>子代理 MaxToolRounds fallback：per-definition 优先，缺省读全局配置（subagent-config-design.md §3.4）。</summary>
+    private int ResolveSubagentMaxToolRounds(InsightaSubagentDefinition definition) =>
+        definition.MaxToolRounds ?? _config.Subagent.DefaultMaxToolRounds;
 
     private static string AppendRuntimeConstraints(
         string instructions,

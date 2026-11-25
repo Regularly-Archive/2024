@@ -979,14 +979,16 @@ CliConfig (config.json) ←最终配置链路─ AgentFactory 映射 → AgentCo
 - [ ] 失败恢复策略集评估：RETRY / REPLAN / REASSIGN / DECOMPOSE / CREATE_WORKER（CAMEL 五级）作为 Orchestrator 词汇表；CREATE_WORKER = 运行时增节点的可行性参照
 - 安全约束：动态 spec 只能收紧不能放宽宿主能力；SecurityPolicyHook 无条件；深度限 1 结构性保证不变
 
-### 45. BashTool 内建危险命令过滤误伤 `-Format`（2026-11-19 发现，根因已定位）
+### 45. BashTool 内建危险命令过滤误伤 `-Format`（2026-11-24 已修复）
 
 - 现象：并发控制实验（5 个 ad-hoc 子代理带时间戳任务）中，`Get-Date -Format o` 全部被拒，错误消息 "This command is blocked for safety reasons..."；实测复现——bash 里 Python 脚本的字符串字面量含 `-Format` 同样中招。
-- 根因：`BashTool.IsDangerousCommand`（`src/InsightaAI.Agent/Tools/BuiltIn/BashTool.cs:166`）硬编码关键字表用**子串 Contains 匹配**，`"format "`（带尾空格）命中一切含 `format ` 的命令——`Get-Date -Format`、`-Format Table`、代码内 "format " 字面量等；本意只拦 Windows `format c:` 磁盘格式化。
-- 排除项：`SecurityPolicyHook` + `security.deny_list` 的 15 条规则经逐条模拟**无误伤**（glob 均为 `\A` 锚定前缀匹配）。子代理将拦截归因为"安全策略误判"，层归因错了——BashTool 内建过滤与 deny_list 是两套独立机制，前者不消费 deny_list。
-- 修法候选：a) `format ` 改命令首词锚定（只拦 `format x:` / `format /` 形态），`dd if=`、`mkfs` 同族子串规则一并审视；b) 整表迁入 deny_list 由 SecurityPolicyHook 统一裁决（单一事实源），但需评估无 hook 宿主的兜底面。
-- [ ] 修正匹配语义并补测试（`Get-Date -Format o` 必须放行、`format c:` 必须拦截）
-- [ ] 拦截错误消息附上命中的关键字（当前模型/子代理只能猜原因）
+- 根因：`BashTool.IsDangerousCommand` 硬编码关键字表用**子串 Contains 匹配**，`"format "`（带尾空格）命中一切含 `format ` 的命令；本意只拦 Windows `format c:` 磁盘格式化。
+- 修复（声明式规则引擎重写）：子串匹配 → `DangerousRule` record + `CommandRule` 工厂（首词锚定 + required flags + 目标谓词三要素），11 条规则带名字。修掉既有误伤（`format`/`rm -rf /`/`chmod -R 777 /`/`del|rd /s /q c:\` 改边界锚定），`dd if=` 重写为 `of=` 写块设备（豁免 `/dev/null`）；PowerShell 补齐：`Remove-Item` 族别名感知打根/家目录/自引用、`Format-Volume`、`Clear-Disk`、`irm|iex` 拉取执行，`-WhatIf` dry-run 豁免。拦截消息带命中规则名 + deny_list 指引。
+- 设计原则：底线集准入 = 误伤率≈0 且漏拦代价灾难性；有合法工作流的策略性规则（`.git` 删除、`Set-ExecutionPolicy`、force push 等）走 deny_list 不进内建表。已知局限（token 切分不解析引号/管道、`powershell -Command` 嵌套不展开）写入代码注释。
+- 测试：首轮新增 39 项；2026-11-25 reviewer 加固轮修复 H1 链式命令绕过 / H2 通配符盘根 / H3 父目录逃逸 / M1 dd 引号与物理盘 / M2 mkfs 前缀 / M3 OR 语义，守卫用例累计 63 项（40 拦截 + 22 放行 + 1 错误标注），BashTool 定向 70/70；全量 Agent.Tests 559/559。deny_list `dd if=*` → `dd of=*` 语义对齐。
+- [x] 修正匹配语义并补测试
+- [x] 拦截错误消息附上命中的规则名
+- [x] CLI 更新后实弹验证拦截生效（2026-11-24，workbuddy/auto 驱动 31 例：拦截面 21 例全 PASS——均落在模型拒绝层，模型安全对齐先行拦截、内建过滤器定位为最后防线；放行面 9 PASS + 1 边界（dd 纯读模型也拒，方向更严不算误伤）。结果与工程发现（批量 spawn >4 子进程挂死）已回填 agent-security-design.md §10）
 
 ### 46. .NET 9 → .NET 10 LTS 升级（2026-11-19 调研完成，待拍板）
 
@@ -1015,7 +1017,7 @@ CliConfig (config.json) ←最终配置链路─ AgentFactory 映射 → AgentCo
 已完成：Dashboard 拆分与 Anthropic 归一化（#17），MCP Telemetry tag 命名分层与去重（#12），delegate_batch 并行委托（#36），pi 外部子代理派发形态（#37，RPC 明确不做），todo 工具与桌面任务面板（#35，验收全过 2026-11-12），run 通道 × 策略收束（Step 3，f034d1f），subagent 正向投影与 adapter 单例化（55ca548 / 2e43b62），subagent 审批透传 v1 run 侧（#41，da31aec），**subagent 实时状态通道 + Details 落盘（#34 S1-P2，d60002a，777 测试全绿 + 实弹冒烟验收 2026-11-16）**。#34 S1 全线主库侧完成（预览加宽 + Details 组装 + 事件结构化 + 实时快照 + 落盘回放）；desktop §5 接线已具备接入条件（另库另 PR，无阻塞）。后续可观测性工作保留 Agent Dashboard 的 Turn 指标、低基数行为指标评估和 Jaeger Trace Drilldown；见 `observability/observability-design.md` §8。
 
 1. Subagent 权限补齐（#34 S2）：per-agent deny patterns + 拒绝原因枚举化 + `insighta subagents` 命令面查漏；审批透传 v1 已落地（#41），chat 侧与 run 级集成测试是其后续。
-2. Subagent 审批透传后续（#41）：chat 侧 Passthrough（Live 暂停 + 全局提示锁 + TerminalSubagentChannel，先补既有串行+Live 实机回归）；run 级自动化集成测试（RunProtocolTests 锁实弹路径）；config 命令面（元培手动）；desktop source 身份展示。
+2. Subagent 审批透传后续（#41）：chat 侧 Passthrough（Live 暂停 + 全局提示锁 + TerminalSubagentChannel，先补既有串行+Live 实机回归）；run 级自动化集成测试（RunProtocolTests 锁实弹路径）；config 命令面（元培手动）。desktop source 身份展示已完成（见 #41 明细）。
 3. Agent 安全增强（#14）：优先完成 Phase 2 L1 敏感路径保护——按 `SecurityConfig.SensitivePaths` 拦截 `read_file` / `grep` / `write_file` 等结构化工具；L3 结果脱敏已完成。
 4. CLI 命令面与健壮性：#40 根 --help 子命令清单、#38 sessions delete 文件锁友好提示、#29 遗留 chat 管道 stdin crash、#35 遗留 BOM 读取加固（待拍板）。
 5. 运行时用量：区分流式模型未返回 token usage 与真实的 0，并继续推进 #16 的用户、会话与模型用量审计设计。

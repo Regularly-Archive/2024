@@ -143,11 +143,13 @@ public class ConfigApplicationTests
     {
         var item = new ConfigApplication.ConfigJsonItem(
             "zh-CN", "p/m", null, null, "", 32, true, false,
-            new Dictionary<string, string>(), new SecurityConfig(), new ModelSelectionSet());
+            new Dictionary<string, string>(), new SecurityConfig(), new ModelSelectionSet(),
+            new SubagentConfig());
         var json = Serialize(item);
 
         Assert.Contains("\"primaryModel\"", json);
         Assert.Contains("\"secondaryModel\"", json);
+        Assert.Contains("\"subagent\"", json);
         Assert.Contains("\"maxToolRounds\"", json);
         Assert.Contains("\"enableBuiltinTools\"", json);
         Assert.Contains("\"parallelToolExecution\"", json);

@@ -444,6 +444,15 @@ Default IPC run 派生的任何子进程都不得继承宿主 stdin：spawn 必�
 - B 见 `docs/TODO.md` #39（wire 形状区分方式、映射建议 `fast→low / balance→medium / deep→xhigh`、`minimal` 在 Anthropic 侧不可用、可选前置探针）。
 - **教训**：目录按 `(adapter, model_id)` 建键这步是对的，真正的雷区是适配器把 wire 形状硬编码成单一供应商形状。新增模型条目前必须先核对该 provider 实际使用的 adapter 与对应协议文档，不能拿同名模型的另一种协议文档直接套。
 
+### BashTool 危险命令过滤：声明式规则引擎与 reviewer 加固轮（2026-11-25）
+
+- 起因（#45）：旧关键字表子串 Contains 匹配，`"format "` 误伤一切含 `format ` 的命令（`Get-Date -Format o` 中招）。重写为 `DangerousRule` record + `CommandRule` 工厂（命令名 + required flags + 目标谓词三要素），11 条带名规则，拦截错误附命中规则名 + deny_list 指引。准入原则 = 误伤率≈0 且漏拦代价灾难性；策略性规则（`.git` 删除、`Set-ExecutionPolicy`、force push）归 deny_list 不进内建表。
+- reviewer 加固轮（subagent 静态审查 + 全量单测回归）：**H1** 链式命令（`echo hi && rm -rf /`）绕过首 token 锚定 → `CommandRule` 默认任意 token 锚定（HasFlag/target 全 token 扫描）；**H2** 通配符盘根（`C:\*`、`c:/`、`/*/`、`~/*`、`/root/*`）→ 路径谓词覆盖变体；**H3** 父目录逃逸（`..\`、`../`）→ `IsSelfReference` 补齐；**M1** dd 引号包裹 + `\\.\PhysicalDrive*` → 引号 trim + Windows 物理盘前缀；**M2** mkfs 前缀匹配收编全族 + `mke2fs`；**M3** del/rd flags OR 语义（多拦方向）注释钉死。`Format-Volume`/`Clear-Disk` 经 `anyToken: false` 保持首 token 锚定（`Get-Help Format-Volume` 是合法自省）。
+- `-WhatIf` 豁免语义：`-WhatIf`/`-wi` 豁免 Remove-Item 族规则；`-WhatIf:$false` 是显式关闭 dry-run（真执行），不得豁免。已知局限：链式命令中任意位置的 `-WhatIf` 豁免整条命令；token 切分不解析引号文本；`powershell -Command` 嵌套不展开。
+- deny_list 对齐（`~/.insighta/config.json`）：`dd if=*` → `dd of=*`（原条目拦读放写，语义反转）；与内建重叠条目保留作纵深防御。deny_list（SecurityPolicyHook，\A 锚定前缀，仅 bash）与内建表（BashTool.ExecuteAsync，任意通道含子代理）是两层独立机制。
+- 实弹验证两轮（workbuddy/auto）：第一轮 31 例（2026-11-24）拦截面全落 model-refusal 层、放行面零误伤；第二轮（2026-11-25，加固后 CLI）三层防线首次同轮各拦一次——guard 层命中 3 例（含 `..\` 父目录逃逸与链式/通配符形态）、deny_list 层命中 1 例（`dd of=*` 修正的实弹验证）、模型层 6 例。判定经验：deny_list 拒绝消息是 "denied by security policy"，与内建 guard 的 "blocked for safety" 不同，事件流判定脚本需两者都识别。设计、用例清单与工程发现见 `docs/security/agent-security-design.md` §10。
+- 测试：BashTool 定向 70/70（40 拦截 + 22 放行 + 1 错误标注 + 7 既有，Theory 共享"executor 未执行"哨兵断言）；全量 Agent.Tests 559/559。
+
 ## 当前问题与改进方向
 
 ### run 通道 × 策略收束（Step 3，f034d1f，2026-11-13）
@@ -473,7 +482,7 @@ Default IPC run 派生的任何子进程都不得继承宿主 stdin：spawn 必�
 - **D6 AllowAlways**：自然落子会话 permissions.json（复用 factory seeding/持久化，同会话同授权身份）；**D7**：run.started 不加 subagentApproval 字段（config 继承后漏传陷阱消失）。
 - **sequence 竞态修复**（desktop E2E 中 explorer 子代理发现，同 commit 修复）：帧序号分配从 CreateEnvelope（锁外 Interlocked.Increment）移入 WriteAsync 写锁（`++_sequence`），分配与落盘同临界区，并发发射流程序号单调无空洞；CreateEnvelope 留占位保 wire 字段序。RunJsonlWriterTests 2 项锁定（64 路并发）。
 - **ask_user 双形态**：descriptor 声明的 ask_user 在 Passthrough 激活时经父通道透传，否则 no-op；未声明者不获得询问能力（白名单语义不变）。
-- 验证：14 项新测试，Cli 207 / Subagents 82 / Orchestrator 51 / Agent 479 全绿；三轮实弹见最近验证。后续：run 级自动化集成测试、chat 侧透传、config 命令面（元培手动）、desktop source 身份展示。
+- 验证：14 项新测试，Cli 207 / Subagents 82 / Orchestrator 51 / Agent 479 全绿；三轮实弹见最近验证。后续：run 级自动化集成测试、chat 侧透传、config 命令面（元培手动）。desktop source 身份展示已完成（desktop `feat/permission-source-display` 5fb19cf，2026-11-23 更新至此）。
 
 ### Subagent 实时状态通道 + Details 落盘（#34 S1-P2，d60002a，2026-11-16）
 
@@ -508,7 +517,7 @@ Default IPC run 派生的任何子进程都不得继承宿主 stdin：spawn 必�
 ### 当前待办
 
 1. **Subagent 权限补齐（#34 S2）** — per-agent deny patterns、拒绝原因枚举化、`insighta subagents` 命令面查漏。审批透传 v1 已落地（#41），chat 侧透传与 run 级集成测试是其后续。
-2. **审批透传后续（#41）** — run 级自动化集成测试（RunProtocolTests 锁实弹路径）；chat 侧 Passthrough（先补既有串行+Live 实机回归，再 Live 暂停 + 提示锁 + TerminalSubagentChannel）；config 命令面（元培手动）；desktop source 身份展示。
+2. **审批透传后续（#41）** — run 级自动化集成测试（RunProtocolTests 锁实弹路径）；chat 侧 Passthrough（先补既有串行+Live 实机回归，再 Live 暂停 + 提示锁 + TerminalSubagentChannel）；config 命令面（元培手动）。desktop source 身份展示已完成（见「Subagent 审批透传」节）。
 3. **desktop §5 接线（另库）——已完成**（元培 2026-11-19 确认基于 details 消费）；start 占位判名点已随 delegate 合并改为数组优先（见「工具面收束」节）。剩余：回放旧会话的 delegate_batch 帧已有兜底，无需额外工作。
 4. **CLI 命令面与健壮性** — #40 根 --help 子命令清单；#38 sessions delete 文件锁友好提示；#29 遗留 chat 管道 stdin crash；#35 遗留 BOM 读取加固（待拍板）。
 5. **Memory 自动注入校准** — 用本地候选筛选日志和真实会话调整初始覆盖门槛。
@@ -521,6 +530,10 @@ Default IPC run 派生的任何子进程都不得继承宿主 stdin：spawn 必�
 Agent 服务生命周期已明确：当前 Agent 私有 Provider 只支持 Singleton 和 Transient，不支持 Scoped；约定见 `docs/architecture/agent-service-lifetime.md`。
 
 ## 最近验证
+
+- 2026-11-25（晚）：bash guard 第二轮实弹（会话内直接执行，10 例全拦截零穿透）。判别命令确认会话即新 CLI；guard 层 3 例 / deny_list 1 例 / 模型层 6 例；format 双条件语义实弹确认（`Get-Date -Format o` 放行、`format X:` 拦截）；夹具完整性事后校验无损。全量测试 Agent.Tests 559 / Cli.Tests 241 绿。详见 security-design.md §10 第二轮记录。
+
+- 2026-11-25：BashTool 危险命令过滤声明式重写 + reviewer 加固轮收口。reviewer 抓出 H1 链式命令结构性绕过（`echo hi && rm -rf /` 穿过全表）等 6 项，全部修复；`anyToken` 参数解决 Get-Help 自省误伤。BashTool 70/70、Agent.Tests 559/559 全绿；deny_list `dd if=*`→`dd of=*` 修正。驱动脚本与证据保留在 `D:\test\guard-fixture\`。
 
 - 2026-11-19：工具面收束三件套（放行档接线 / write_todo 改名 / delegate 合并）全链路验证。三套测试全绿（Agent 496 / Cli 221 / Subagents 92）；实弹双场景 PASS：run IPC 下 whereami+search_memory+write_todo 顺序执行零 permission.request；delegate 单条（detailsRuns=1，原始结果透传）+ 双条（detailsRuns=2）经共享闸门与定序 emitter，11 帧 index 快照 queued→running→done，passthrough 配置下子代理 glob 审批带 source=subagent:explorer 标记、父 delegate 审批无标记。desktop 侧 reducer 数组优先改造 + 3 项新契约测试，相关 55 项 + typecheck 绿；desktop 真机回归通过（元培 2026-11-19 确认）。驱动脚本 `D:\temp\verify-tool-surface.py`（帧解包：agent.event 信封 event 字段 / progress 载荷名）。
 

@@ -1,4 +1,4 @@
-using System.Text.Json;
+﻿using System.Text.Json;
 using InsightaAI.Agent;
 using InsightaAI.Agent.Abstractions;
 using InsightaAI.Agent.Cli.Models;
@@ -49,7 +49,7 @@ public sealed class CliInsightaSubagentAdapterTests : IDisposable
         var factory = new RecordingAgentFactory();
         var adapter = new CliInsightaSubagentAdapter(factory, new JsonlMessageStorage(_storagePath), CreateLlmFactory());
         var template = CreateTemplate(new ToolRegistry());
-        template.Config.SubagentApproval = SubagentApprovalPolicy.Passthrough;
+        template.Config.Subagent.Approval = SubagentApprovalPolicy.Passthrough;
         var channel = new RecordingChannel();
         var baseRequest = CreateRequest(
             new InsightaSubagentDefinition { Id = "reviewer", Name = "Reviewer", ToolNames = ["ask_user"] },
@@ -62,7 +62,7 @@ public sealed class CliInsightaSubagentAdapterTests : IDisposable
         var result = await adapter.InvokeAsync(request);
 
         Assert.Equal(SubagentInvocationStatus.Completed, result.Status);
-        // descriptor 声明的 ask_user 经父通道透传（设计 §4.3），不再是 no-op。
+        // descriptor 澹版槑鐨?ask_user 缁忕埗閫氶亾閫忎紶锛堣璁?搂4.3锛夛紝涓嶅啀鏄?no-op銆?
         var askUser = factory.Options!.ToolRegistry.GetExecutor("ask_user");
         Assert.NotNull(askUser);
         var answer = await askUser!.ExecuteAsync(
@@ -81,9 +81,9 @@ public sealed class CliInsightaSubagentAdapterTests : IDisposable
         var factory = new RecordingAgentFactory();
         var adapter = new CliInsightaSubagentAdapter(factory, new JsonlMessageStorage(_storagePath), CreateLlmFactory());
         var template = CreateTemplate(new ToolRegistry());
-        template.Config.SubagentApproval = SubagentApprovalPolicy.Passthrough;
+        template.Config.Subagent.Approval = SubagentApprovalPolicy.Passthrough;
 
-        // CreateRequest 默认不带通道（CliHostTemplate.Channel = null）→ 设计 §7 降级 Silent。
+        // CreateRequest 榛樿涓嶅甫閫氶亾锛圕liHostTemplate.Channel = null锛夆啋 璁捐 搂7 闄嶇骇 Silent銆?
         var result = await adapter.InvokeAsync(CreateRequest(
             new InsightaSubagentDefinition { Id = "reviewer", Name = "Reviewer", ToolNames = ["ask_user"] },
             template));
@@ -234,9 +234,9 @@ public sealed class CliInsightaSubagentAdapterTests : IDisposable
     [Fact]
     public async Task InvokeAsync_MissingDescriptorTool_IsDroppedByIntersection()
     {
-        // 正向投影交集语义（设计 §4）：descriptor 列了池中不存在的工具 → 静默丢弃
-        // 而非报错（委派族同机制结构性消失）；越界 allowed-tools 仍显式报错
-        //（见 Rejects_Requested_Tool_Outside_Definition，先于建子会话失败的不变式由其保留）。
+        // 姝ｅ悜鎶曞奖浜ら泦璇箟锛堣璁?搂4锛夛細descriptor 鍒椾簡姹犱腑涓嶅瓨鍦ㄧ殑宸ュ叿 鈫?闈欓粯涓㈠純
+        // 鑰岄潪鎶ラ敊锛堝娲炬棌鍚屾満鍒剁粨鏋勬€ф秷澶憋級锛涜秺鐣?allowed-tools 浠嶆樉寮忔姤閿?
+        //锛堣 Rejects_Requested_Tool_Outside_Definition锛屽厛浜庡缓瀛愪細璇濆け璐ョ殑涓嶅彉寮忕敱鍏朵繚鐣欙級銆?
         var factory = new RecordingAgentFactory();
         var adapter = new CliInsightaSubagentAdapter(
             factory, new JsonlMessageStorage(_storagePath), CreateLlmFactory());
@@ -270,8 +270,8 @@ public sealed class CliInsightaSubagentAdapterTests : IDisposable
     [Fact]
     public async Task InvokeAsync_MissingHostTemplate_FailsFast()
     {
-        // adapter 单例化（基座设计 §3.0）：per-assembly 模板必须随请求传递；
-        // 缺失时启动即报错，与 InvocationId/UserId 校验同款 fail-fast。
+        // adapter 鍗曚緥鍖栵紙鍩哄骇璁捐 搂3.0锛夛細per-assembly 妯℃澘蹇呴』闅忚姹備紶閫掞紱
+        // 缂哄け鏃跺惎鍔ㄥ嵆鎶ラ敊锛屼笌 InvocationId/UserId 鏍￠獙鍚屾 fail-fast銆?
         var adapter = new CliInsightaSubagentAdapter(
             new RecordingAgentFactory(), new JsonlMessageStorage(_storagePath), CreateLlmFactory());
 
@@ -424,7 +424,7 @@ public sealed class CliInsightaSubagentAdapterTests : IDisposable
             UserId = "host-user",
             ParentSessionId = "parent-session",
             ParentInvocationId = "parent-call",
-            // adapter 单例化（基座设计 §3.0）：per-assembly 模板随请求传递
+            // adapter 鍗曚緥鍖栵紙鍩哄骇璁捐 搂3.0锛夛細per-assembly 妯℃澘闅忚姹備紶閫?
             HostTemplate = new CliHostTemplate(template)
         }
     };

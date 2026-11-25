@@ -827,6 +827,10 @@
   <data name="ConfigInvalidIntFormat" xml:space="preserve"><value>无效的正整数“{0}”</value></data>
   <data name="ConfigInvalidBoolFormat" xml:space="preserve"><value>无效的布尔值“{0}”，请使用 true 或 false</value></data>
   <data name="ConfigInvalidThinkingFormat" xml:space="preserve"><value>无效的推理强度“{0}”，可用值：default、fast、off、balance、deep</value></data>
+  <data name="ConfigInvalidSubagentApprovalFormat" xml:space="preserve"><value>无效的子代理审批策略“{0}”，可用值：silent、passthrough</value></data>
+  <data name="ConfigInvalidSubagentRangeFormat" xml:space="preserve"><value>“{0}”的值“{1}”无效，必须是 {2} 到 {3} 之间的整数</value></data>
+  <data name="ConfigSubagentConcurrencyAboveDelegationsFormat" xml:space="preserve"><value>“{0}”的值“{1}”无效，不能超过 subagent.max_delegations（{2}）</value></data>
+  <data name="ConfigInvalidPositiveIntFormat" xml:space="preserve"><value>“{0}”的值“{1}”无效，必须是正整数</value></data>
   <data name="ConfigProviderListDescription" xml:space="preserve"><value>列出供应商</value></data>
   <data name="ConfigProviderGetDescription" xml:space="preserve"><value>查看单个供应商</value></data>
   <data name="ConfigProviderAddDescription" xml:space="preserve"><value>添加供应商</value></data>

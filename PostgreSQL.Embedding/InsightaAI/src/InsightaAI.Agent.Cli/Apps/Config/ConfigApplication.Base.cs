@@ -3,10 +3,12 @@ using System.Globalization;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using InsightaAI.Agent.Tools;
 using InsightaAI.Agent.Cli.Commands;
 using InsightaAI.Agent.Cli.Localization;
 using InsightaAI.Agent.Cli.Models;
 using InsightaAI.Agent.Models;
+using InsightaAI.Agents.Subagents.Invocation;
 using InsightaAI.LLM.Models;
 using Spectre.Console;
 
@@ -25,7 +27,8 @@ public sealed partial class ConfigApplication
             var item = new ConfigJsonItem(
                 config.Language, config.PrimaryModel, config.SecondaryModel, config.VisionModel,
                 config.CustomInstructions, config.MaxToolRounds, config.EnableBuiltInTools,
-                config.ParallelToolExecution, config.Envs, config.Security, config.ModelDefaults);
+                config.ParallelToolExecution, config.Envs, config.Security, config.ModelDefaults,
+                config.Subagent);
             if (json)
             {
                 WriteJson(item);
@@ -43,6 +46,7 @@ public sealed partial class ConfigApplication
                 AnsiConsole.MarkupLine($"envs                 = {JsonSerializer.Serialize(config.Envs)}");
                 AnsiConsole.MarkupLine($"security             = {JsonSerializer.Serialize(config.Security)}");
                 AnsiConsole.MarkupLine($"model_defaults       = {Markup.Escape(FormatModelSelectionSet(config.ModelDefaults))}");
+                AnsiConsole.MarkupLine($"subagent             = {JsonSerializer.Serialize(config.Subagent)}");
             }
 
             return Task.FromResult(0);
@@ -175,6 +179,55 @@ public sealed partial class ConfigApplication
                 break;
             }
 
+            case "subagent.approval":
+            {
+                var trimmed = value.Trim().ToLowerInvariant();
+                if (trimmed is not ("silent" or "passthrough"))
+                {
+                    return Task.FromResult(Fail(CliStrings.ConfigInvalidSubagentApprovalFormat, value));
+                }
+
+                config.Subagent.Approval = trimmed == "passthrough"
+                    ? SubagentApprovalPolicy.Passthrough
+                    : SubagentApprovalPolicy.Silent;
+                break;
+            }
+
+            case "subagent.max_delegations":
+            {
+                if (!TryParseInRange(value, 1, DelegateToolDefaults.MaxDelegations, out var delegations))
+                {
+                    return Task.FromResult(Fail(
+                        CliStrings.ConfigInvalidSubagentRangeFormat, key, value, 1, DelegateToolDefaults.MaxDelegations));
+                }
+
+                config.Subagent.MaxDelegations = delegations;
+                break;
+            }
+
+            case "subagent.max_concurrency":
+            {
+                if (!TryParseInRange(value, 1, DelegateToolDefaults.MaxDelegations, out var concurrency))
+                {
+                    return Task.FromResult(Fail(
+                        CliStrings.ConfigInvalidSubagentRangeFormat, key, value, 1, DelegateToolDefaults.MaxDelegations));
+                }
+
+                config.Subagent.MaxConcurrency = concurrency;
+                break;
+            }
+
+            case "subagent.default_max_tool_rounds":
+            {
+                if (!int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var rounds) || rounds <= 0)
+                {
+                    return Task.FromResult(Fail(CliStrings.ConfigInvalidIntFormat, value));
+                }
+
+                config.Subagent.DefaultMaxToolRounds = rounds;
+                break;
+            }
+
             case "envs":
             case "security":
             case "models":
@@ -182,6 +235,15 @@ public sealed partial class ConfigApplication
 
             default:
                 return Task.FromResult(Fail(CliStrings.ConfigUnknownKeyFormat, key));
+        }
+
+        try
+        {
+            config.Subagent.Validate();
+        }
+        catch (InvalidSubagentConfigException ex)
+        {
+            return Task.FromResult(Fail(ex.Message));
         }
 
         config.Save();
@@ -209,6 +271,10 @@ public sealed partial class ConfigApplication
             case "max_tool_rounds": value = config.MaxToolRounds; return true;
             case "enable_builtin_tools": value = config.EnableBuiltInTools; return true;
             case "parallel_tool_execution": value = config.ParallelToolExecution; return true;
+            case "subagent.approval": value = config.Subagent.Approval.ToString().ToLowerInvariant(); return true;
+            case "subagent.max_delegations": value = config.Subagent.MaxDelegations; return true;
+            case "subagent.max_concurrency": value = config.Subagent.MaxConcurrency; return true;
+            case "subagent.default_max_tool_rounds": value = config.Subagent.DefaultMaxToolRounds; return true;
             case "envs": value = config.Envs; return true;
             case "security": value = config.Security; return true;
             default: value = null; return false;
@@ -235,6 +301,13 @@ public sealed partial class ConfigApplication
     }
 
     private static string FormatNullable(string? value) => value ?? "-";
+
+    private static bool TryParseInRange(string value, int min, int max, out int parsed)
+    {
+        parsed = 0;
+        return int.TryParse(value.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out parsed)
+            && parsed >= min && parsed <= max;
+    }
 
     private static string FormatModelSelectionSet(ModelSelectionSet set) =>
         $"primary={FormatModelSelection(set.Primary)}, secondary={FormatModelSelection(set.Secondary)}, vision={FormatModelSelection(set.Vision)}";
@@ -268,7 +341,8 @@ public sealed partial class ConfigApplication
         bool ParallelToolExecution,
         Dictionary<string, string> Envs,
         SecurityConfig Security,
-        ModelSelectionSet ModelDefaults);
+        ModelSelectionSet ModelDefaults,
+        SubagentConfig Subagent);
 
     /// <summary>config get &lt;key&gt; 单键投影。</summary>
     public sealed record ConfigKeyJsonItem(string Key, object? Value);
