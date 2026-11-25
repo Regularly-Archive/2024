@@ -76,157 +76,157 @@ public sealed partial class ConfigApplication
         switch (key)
         {
             case "language":
-            {
-                var lang = value.Trim().ToLowerInvariant() switch
                 {
-                    "auto" => CliCulture.Auto,
-                    "en" or "en-us" => CliCulture.English,
-                    "zh" or "zh-cn" => CliCulture.Chinese,
-                    _ => null
-                };
-                if (lang == null)
-                {
-                    return Task.FromResult(Fail(CliStrings.ConfigInvalidLanguageFormat, value));
-                }
+                    var lang = value.Trim().ToLowerInvariant() switch
+                    {
+                        "auto" => CliCulture.Auto,
+                        "en" or "en-us" => CliCulture.English,
+                        "zh" or "zh-cn" => CliCulture.Chinese,
+                        _ => null
+                    };
+                    if (lang == null)
+                    {
+                        return Task.FromResult(Fail(CliStrings.ConfigInvalidLanguageFormat, value));
+                    }
 
-                config.Language = lang;
-                break;
-            }
+                    config.Language = lang;
+                    break;
+                }
 
             case "primary_model":
-            {
-                if (string.IsNullOrWhiteSpace(value))
                 {
-                    return Task.FromResult(Fail(CliStrings.ConfigValueRequiredFormat, key));
-                }
+                    if (string.IsNullOrWhiteSpace(value))
+                    {
+                        return Task.FromResult(Fail(CliStrings.ConfigValueRequiredFormat, key));
+                    }
 
-                if (!config.Models.ContainsKey(value))
-                {
-                    return Task.FromResult(Fail(CliStrings.ConfigModelKeyNotFoundFormat, value));
-                }
+                    if (!config.Models.ContainsKey(value))
+                    {
+                        return Task.FromResult(Fail(CliStrings.ConfigModelKeyNotFoundFormat, value));
+                    }
 
-                config.PrimaryModel = value;
-                WarnIfModelDisabled(config, value);
-                break;
-            }
+                    config.PrimaryModel = value;
+                    WarnIfModelDisabled(config, value);
+                    break;
+                }
 
             case "primary_thinking":
-            {
-                if (!RunCommand.TryParseThinking(value, out var thinking))
                 {
-                    return Task.FromResult(Fail(CliStrings.ConfigInvalidThinkingFormat, value));
-                }
+                    if (!RunCommand.TryParseThinking(value, out var thinking))
+                    {
+                        return Task.FromResult(Fail(CliStrings.ConfigInvalidThinkingFormat, value));
+                    }
 
-                // "" 与显式 default 同语义：清除槽位思考档位，回落模型默认（与 run --thinking 一致）
-                config.ModelDefaults.Primary.Thinking = thinking;
-                break;
-            }
+                    // "" 与显式 default 同语义：清除槽位思考档位，回落模型默认（与 run --thinking 一致）
+                    config.ModelDefaults.Primary.Thinking = thinking;
+                    break;
+                }
 
             case "secondary_model":
             case "vision_model":
-            {
-                var trimmed = value.Trim();
-                if (trimmed.Length > 0 && !config.Models.ContainsKey(trimmed))
                 {
-                    return Task.FromResult(Fail(CliStrings.ConfigModelKeyNotFoundFormat, trimmed));
-                }
+                    var trimmed = value.Trim();
+                    if (trimmed.Length > 0 && !config.Models.ContainsKey(trimmed))
+                    {
+                        return Task.FromResult(Fail(CliStrings.ConfigModelKeyNotFoundFormat, trimmed));
+                    }
 
-                if (key == "secondary_model")
-                {
-                    config.SecondaryModel = trimmed.Length == 0 ? null : trimmed;
-                }
-                else
-                {
-                    config.VisionModel = trimmed.Length == 0 ? null : trimmed;
-                }
+                    if (key == "secondary_model")
+                    {
+                        config.SecondaryModel = trimmed.Length == 0 ? null : trimmed;
+                    }
+                    else
+                    {
+                        config.VisionModel = trimmed.Length == 0 ? null : trimmed;
+                    }
 
-                WarnIfModelDisabled(config, trimmed);
-                break;
-            }
+                    WarnIfModelDisabled(config, trimmed);
+                    break;
+                }
 
             case "custom_instructions":
                 config.CustomInstructions = value;
                 break;
 
             case "max_tool_rounds":
-            {
-                if (!int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var rounds) || rounds <= 0)
                 {
-                    return Task.FromResult(Fail(CliStrings.ConfigInvalidIntFormat, value));
-                }
+                    if (!int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var rounds) || rounds <= 0)
+                    {
+                        return Task.FromResult(Fail(CliStrings.ConfigInvalidIntFormat, value));
+                    }
 
-                config.MaxToolRounds = rounds;
-                break;
-            }
+                    config.MaxToolRounds = rounds;
+                    break;
+                }
 
             case "enable_builtin_tools":
             case "parallel_tool_execution":
-            {
-                if (!bool.TryParse(value, out var flag))
                 {
-                    return Task.FromResult(Fail(CliStrings.ConfigInvalidBoolFormat, value));
-                }
+                    if (!bool.TryParse(value, out var flag))
+                    {
+                        return Task.FromResult(Fail(CliStrings.ConfigInvalidBoolFormat, value));
+                    }
 
-                if (key == "enable_builtin_tools")
-                {
-                    config.EnableBuiltInTools = flag;
-                }
-                else
-                {
-                    config.ParallelToolExecution = flag;
-                }
+                    if (key == "enable_builtin_tools")
+                    {
+                        config.EnableBuiltInTools = flag;
+                    }
+                    else
+                    {
+                        config.ParallelToolExecution = flag;
+                    }
 
-                break;
-            }
+                    break;
+                }
 
             case "subagent.approval":
-            {
-                var trimmed = value.Trim().ToLowerInvariant();
-                if (trimmed is not ("silent" or "passthrough"))
                 {
-                    return Task.FromResult(Fail(CliStrings.ConfigInvalidSubagentApprovalFormat, value));
-                }
+                    var trimmed = value.Trim().ToLowerInvariant();
+                    if (trimmed is not ("silent" or "passthrough"))
+                    {
+                        return Task.FromResult(Fail(CliStrings.ConfigInvalidSubagentApprovalFormat, value));
+                    }
 
-                config.Subagent.Approval = trimmed == "passthrough"
-                    ? SubagentApprovalPolicy.Passthrough
-                    : SubagentApprovalPolicy.Silent;
-                break;
-            }
+                    config.Subagent.Approval = trimmed == "passthrough"
+                        ? SubagentApprovalPolicy.Passthrough
+                        : SubagentApprovalPolicy.Silent;
+                    break;
+                }
 
             case "subagent.max_delegations":
-            {
-                if (!TryParseInRange(value, 1, DelegateToolDefaults.MaxDelegations, out var delegations))
                 {
-                    return Task.FromResult(Fail(
-                        CliStrings.ConfigInvalidSubagentRangeFormat, key, value, 1, DelegateToolDefaults.MaxDelegations));
-                }
+                    if (!TryParseInRange(value, 1, DelegateToolDefaults.MaxDelegations, out var delegations))
+                    {
+                        return Task.FromResult(Fail(
+                            CliStrings.ConfigInvalidSubagentRangeFormat, key, value, 1, DelegateToolDefaults.MaxDelegations));
+                    }
 
-                config.Subagent.MaxDelegations = delegations;
-                break;
-            }
+                    config.Subagent.MaxDelegations = delegations;
+                    break;
+                }
 
             case "subagent.max_concurrency":
-            {
-                if (!TryParseInRange(value, 1, DelegateToolDefaults.MaxDelegations, out var concurrency))
                 {
-                    return Task.FromResult(Fail(
-                        CliStrings.ConfigInvalidSubagentRangeFormat, key, value, 1, DelegateToolDefaults.MaxDelegations));
-                }
+                    if (!TryParseInRange(value, 1, DelegateToolDefaults.MaxDelegations, out var concurrency))
+                    {
+                        return Task.FromResult(Fail(
+                            CliStrings.ConfigInvalidSubagentRangeFormat, key, value, 1, DelegateToolDefaults.MaxDelegations));
+                    }
 
-                config.Subagent.MaxConcurrency = concurrency;
-                break;
-            }
+                    config.Subagent.MaxConcurrency = concurrency;
+                    break;
+                }
 
             case "subagent.default_max_tool_rounds":
-            {
-                if (!int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var rounds) || rounds <= 0)
                 {
-                    return Task.FromResult(Fail(CliStrings.ConfigInvalidIntFormat, value));
-                }
+                    if (!int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var rounds) || rounds <= 0)
+                    {
+                        return Task.FromResult(Fail(CliStrings.ConfigInvalidIntFormat, value));
+                    }
 
-                config.Subagent.DefaultMaxToolRounds = rounds;
-                break;
-            }
+                    config.Subagent.DefaultMaxToolRounds = rounds;
+                    break;
+                }
 
             case "envs":
             case "security":

@@ -17,5 +17,5 @@ public interface ITool
     Task<ToolResult> ExecuteAsync(
         IDictionary<string, object> args,
         ToolExecutionContext context);
-    
+
 }

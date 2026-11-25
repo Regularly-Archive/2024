@@ -36,7 +36,8 @@ public sealed class StreamStartTests
         {
             using var stream = client.Streaming(new LlmRequest
             {
-                Model = "test-model", Messages = [Message.FromUser("hello")]
+                Model = "test-model",
+                Messages = [Message.FromUser("hello")]
             });
             var events = new List<StreamEvent>();
             await foreach (var item in stream)

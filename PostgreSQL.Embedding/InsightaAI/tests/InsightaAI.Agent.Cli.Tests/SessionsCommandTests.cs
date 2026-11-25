@@ -62,9 +62,9 @@ public class SessionsCommandTests : IDisposable
     }
 
     [Fact]
-    public void JsonProjection_ShouldFallback_ToSnapshotFields_WhenNoOverrides()
+    public async Task JsonProjection_ShouldFallback_ToSnapshotFields_WhenNoOverrides()
     {
-        var record = _storage.CreateSessionAsync("bare-model", "bare-provider").GetAwaiter().GetResult();
+        var record = await _storage.CreateSessionAsync("bare-model", "bare-provider");
 
         var item = SessionJsonItem.FromRecord(record);
 

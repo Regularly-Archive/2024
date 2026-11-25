@@ -52,7 +52,7 @@ public class ProjectStoreTests : IDisposable
 
         Assert.Equal(first.Id, second.Id);
         Assert.Equal(first.CreatedAt, second.CreatedAt);
-        Assert.Single((await _store.ListAsync()).Where(p => p.Id == first.Id));
+        Assert.Single((await _store.ListAsync()), p => p.Id == first.Id);
     }
 
     [Fact]
