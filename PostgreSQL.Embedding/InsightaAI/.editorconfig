@@ -1,0 +1,20 @@
+# InsightaAI 代码风格契约。
+# 门禁命令：dotnet format InsightaAI.sln --verify-no-changes（默认 severity）
+# 固化的是现有代码库的主流风格（CRLF / 4 空格 / 大括号新行），不引入新的风格要求。
+# charset 刻意不设：仓库 BOM 状态混合（101 有 / 648 无），设置会引发无谓的编码 churn。
+root = true
+
+[*]
+end_of_line = crlf
+insert_final_newline = true
+
+[*.{cs,csproj,props,targets,resx,json,yml,yaml,ps1,py}]
+indent_style = space
+indent_size = 4
+trim_trailing_whitespace = true
+
+[*.cs]
+csharp_new_line_before_open_brace = all
+
+[*.md]
+trim_trailing_whitespace = false

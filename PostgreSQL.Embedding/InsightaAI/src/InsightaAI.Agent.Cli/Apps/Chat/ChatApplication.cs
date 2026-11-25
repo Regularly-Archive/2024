@@ -75,7 +75,7 @@ public sealed class ChatApplication : IChatApplication
         _llmClientFactory = llmClientFactory;
         _config = config;
         _bootstrap = bootstrap;
-        _runtime = runtime ?? new CliAgentRuntime(config, storage, agentFactory, llmClientFactory, loggerFactory:loggerFactory);
+        _runtime = runtime ?? new CliAgentRuntime(config, storage, agentFactory, llmClientFactory, loggerFactory: loggerFactory);
     }
 
     /// <summary>
@@ -600,37 +600,37 @@ public sealed class ChatApplication : IChatApplication
 
     private static string PromptForUserAnswer(string question, string[]? choices, bool multipleSelect)
     {
-            AnsiConsole.WriteLine();
-            AnsiConsole.MarkupLine(CliStrings.Format("ChatAskUserPromptFormat", Markup.Escape(question)));
-            AnsiConsole.WriteLine();
+        AnsiConsole.WriteLine();
+        AnsiConsole.MarkupLine(CliStrings.Format("ChatAskUserPromptFormat", Markup.Escape(question)));
+        AnsiConsole.WriteLine();
 
-            // 如果没有提供选项，默认使用 Yes/No
-            var options = choices is { Length: > 0 } ? choices : [CliStrings.ChatAskUserYes, CliStrings.ChatAskUserNo];
+        // 如果没有提供选项，默认使用 Yes/No
+        var options = choices is { Length: > 0 } ? choices : [CliStrings.ChatAskUserYes, CliStrings.ChatAskUserNo];
 
 
-            if (multipleSelect)
-            {
-                // 多选模式
-                var selected = AnsiConsole.Prompt(
-                    new MultiSelectionPrompt<string>()
-                        .Title($"  {CliStrings.ChatAskUserMultiSelectTitle}")
-                        .UseConverter(option => $"  {option}")
-                        .NotRequired()
-                        .AddChoices(options));
+        if (multipleSelect)
+        {
+            // 多选模式
+            var selected = AnsiConsole.Prompt(
+                new MultiSelectionPrompt<string>()
+                    .Title($"  {CliStrings.ChatAskUserMultiSelectTitle}")
+                    .UseConverter(option => $"  {option}")
+                    .NotRequired()
+                    .AddChoices(options));
 
-                return selected.Count > 0 ? string.Join(", ", selected) : CliStrings.ChatAskUserNoSelection;
-            }
-            else
-            {
-                // 单选模式
-                var selected = AnsiConsole.Prompt(
-                    new SelectionPrompt<string>()
-                        .Title($"  {CliStrings.ChatAskUserSelectTitle}")
-                        .UseConverter(option => $"  {option}")
-                        .AddChoices(options));
+            return selected.Count > 0 ? string.Join(", ", selected) : CliStrings.ChatAskUserNoSelection;
+        }
+        else
+        {
+            // 单选模式
+            var selected = AnsiConsole.Prompt(
+                new SelectionPrompt<string>()
+                    .Title($"  {CliStrings.ChatAskUserSelectTitle}")
+                    .UseConverter(option => $"  {option}")
+                    .AddChoices(options));
 
-                return selected;
-            }
+            return selected;
+        }
     }
 
     private async Task<ChatSession?> GetOrCreateSessionAsync(string? sessionId, bool continueLast, CliConfig config, string providerName)

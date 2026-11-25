@@ -177,7 +177,8 @@ public sealed class CliInsightaSubagentAdapterTests : IDisposable
             Id = "explorer",
             Name = "Explorer",
             ToolNames = ["read_file", "grep"]
-        }, CreateTemplate(parentTools)) with { AllowedToolNames = ["grep"] };
+        }, CreateTemplate(parentTools)) with
+        { AllowedToolNames = ["grep"] };
 
         await adapter.InvokeAsync(request);
 
@@ -198,7 +199,8 @@ public sealed class CliInsightaSubagentAdapterTests : IDisposable
             Id = "explorer",
             Name = "Explorer",
             ToolNames = ["read_file"]
-        }, CreateTemplate(new ToolRegistry().Register(new NamedTool("read_file")))) with { AllowedToolNames = ["grep"] };
+        }, CreateTemplate(new ToolRegistry().Register(new NamedTool("read_file")))) with
+        { AllowedToolNames = ["grep"] };
 
         var exception = await Assert.ThrowsAsync<InvalidOperationException>(() => adapter.InvokeAsync(request));
 
@@ -335,7 +337,8 @@ public sealed class CliInsightaSubagentAdapterTests : IDisposable
             Id = "reviewer",
             Name = "Reviewer",
             ToolNames = ["report_progress"]
-        }, template) with { Progress = progress });
+        }, template) with
+        { Progress = progress });
 
         Assert.Contains(progress.Updates, update =>
             update.Kind == SubagentProgressKind.Output &&

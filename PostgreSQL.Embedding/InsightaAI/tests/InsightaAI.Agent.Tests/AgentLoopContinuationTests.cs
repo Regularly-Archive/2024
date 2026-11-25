@@ -81,7 +81,7 @@ public sealed class AgentLoopContinuationTests
 
         // 续写请求是请求级投影：历史 + assistant 草稿 + user 续写指令，且不带工具
         var continuationRequest = mockClient.Requests[1];
-        Assert.Equal(0, continuationRequest.Tools!.Length);
+        Assert.Empty(continuationRequest.Tools!);
         var draftMessage = continuationRequest.Messages[^2];
         Assert.Equal(MessageRole.Assistant, draftMessage.Role);
         Assert.Equal("The report begins.", TextOf(draftMessage));

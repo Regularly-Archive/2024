@@ -212,7 +212,7 @@ public sealed class SessionMemoryCompactStrategy : ICompactStrategy
     {
         return await PromptTemplate.RenderAsync("compacted-context", new Dictionary<string, string>
         {
-            ["compactStrategy"] =  Name,
+            ["compactStrategy"] = Name,
             ["preCompactMessages"] = preCompactMessages.ToString(),
             ["preCompactTokens"] = preCompactTokens.ToString("N0"),
             ["sessionMemory"] = sessionMemory

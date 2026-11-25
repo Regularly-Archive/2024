@@ -27,7 +27,7 @@ public sealed partial class ConfigApplication
         AnsiConsole.MarkupLine($"[green]{CliStrings.ConfigSaved}[/]");
         AnsiConsole.MarkupLine($"[dim]  Config: {Markup.Escape(CliConfig.ConfigPath)}[/]");
         AnsiConsole.MarkupLine($"[dim]  Models: {Markup.Escape(CliConfig.ModelsPath)}[/]");
-        return  Task.FromResult(0);
+        return Task.FromResult(0);
     }
 
     public Task<int> HandleLanguageDisplayAsync()
@@ -459,7 +459,7 @@ public sealed partial class ConfigApplication
         return selected == cancelResult ? null : selected;
     }
 
-    private sealed record 
+    private sealed record
         MenuChoice<TAction>(TAction Value, string Label)
         where TAction : struct, Enum;
 

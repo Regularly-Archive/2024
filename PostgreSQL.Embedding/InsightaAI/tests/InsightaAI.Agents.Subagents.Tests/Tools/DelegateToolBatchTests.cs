@@ -151,7 +151,7 @@ public sealed class DelegateToolBatchTests
         var names = new[] { new DelegateTool(handler).Name };
 
         Assert.Equal(DelegationToolNames.All, names);
-        Assert.Equal(1, DelegationToolNames.All.Distinct().Count());
+        Assert.Single(DelegationToolNames.All.Distinct());
     }
 
     // ─── ad-hoc 缺省克隆（2026-11-19）：agent_id 省略 = 工具层传 null，宿主决定克隆语义 ───

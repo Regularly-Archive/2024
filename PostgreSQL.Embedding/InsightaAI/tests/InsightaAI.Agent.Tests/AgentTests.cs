@@ -112,7 +112,7 @@ public class AgentTests
     }
 
     [Fact]
-    public void TerminateTool_Should_Return_Answer()
+    public async Task TerminateTool_Should_Return_Answer()
     {
         // Arrange
         var tool = new TerminateTool();
@@ -124,7 +124,7 @@ public class AgentTests
         };
 
         // Act
-        var result = tool.ExecuteAsync(args, context).Result;
+        var result = await tool.ExecuteAsync(args, context);
 
         // Assert
         Assert.NotNull(result);
@@ -135,7 +135,7 @@ public class AgentTests
     }
 
     [Fact]
-    public void GetCurrentTimeTool_Should_Return_Time()
+    public async Task GetCurrentTimeTool_Should_Return_Time()
     {
         // Arrange
         var tool = new GetCurrentTimeTool();
@@ -147,7 +147,7 @@ public class AgentTests
         };
 
         // Act
-        var result = tool.ExecuteAsync(args, context).Result;
+        var result = await tool.ExecuteAsync(args, context);
 
         // Assert
         Assert.NotNull(result);

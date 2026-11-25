@@ -87,7 +87,8 @@ public sealed class CliSubagentDelegationHandler : IAgentDelegationHandler
         {
             // Failed delegations burn real tokens too; keep their cost visible to telemetry.
             return ToolResult.FromError(result.Error ?? $"Subagent '{definition.Id}' ended with status '{result.Status}'.")
-                with { Metadata = BuildUsageMetadata(result.Usage), Details = BuildDetails(request, result, definition, displayAgent) };
+                with
+            { Metadata = BuildUsageMetadata(result.Usage), Details = BuildDetails(request, result, definition, displayAgent) };
         }
 
         var output = result.Output ?? string.Empty;

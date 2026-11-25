@@ -453,6 +453,15 @@ Default IPC run 派生的任何子进程都不得继承宿主 stdin：spawn 必�
 - 实弹验证两轮（workbuddy/auto）：第一轮 31 例（2026-11-24）拦截面全落 model-refusal 层、放行面零误伤；第二轮（2026-11-25，加固后 CLI）三层防线首次同轮各拦一次——guard 层命中 3 例（含 `..\` 父目录逃逸与链式/通配符形态）、deny_list 层命中 1 例（`dd of=*` 修正的实弹验证）、模型层 6 例。判定经验：deny_list 拒绝消息是 "denied by security policy"，与内建 guard 的 "blocked for safety" 不同，事件流判定脚本需两者都识别。设计、用例清单与工程发现见 `docs/security/agent-security-design.md` §10。
 - 测试：BashTool 定向 70/70（40 拦截 + 22 放行 + 1 错误标注 + 7 既有，Theory 共享"executor 未执行"哨兵断言）；全量 Agent.Tests 559/559。
 
+### Lint 门禁与 .editorconfig（2026-11-25）
+
+- 动机：元培要求"改完代码 → 跑单元测试 + lint"的工作流。linthis（`uv tool install linthis`，v0.28.7）已全局安装，但其 C# 后端就是 dotnet format 且逐文件调用（单文件 ~35s，487 个文件数小时级），故本仓库门禁直接用 `dotnet format InsightaAI.sln`（单次工作区加载 ~2 分钟）；linthis 留给多语言项目。
+- 门禁脚本 `lint-insighta.ps1`：默认 verify（`--verify-no-changes`，非零 exit = 有问题）、`-Fix` 修复、`-Include <path>` 快速迭代。命名与 build/install-insighta.ps1 对齐；执行需 `-ExecutionPolicy Bypass -File`。
+- `.editorconfig`（新增）：固化现有主流风格——CRLF、4 空格、大括号新行；charset 刻意不设（仓库 BOM 混合 101 有 / 648 无，设了引发编码 churn）；md 排除 trim_trailing（hard line break 惯例）。
+- 门禁范围 = 格式（ENDOFLINE/WHITESPACE）+ warning 级 analyzer（xUnit 规则等）；IDE0xxx/CAxxxx 建议级（基线 580 个，如 IDE0305 集合表达式）不进门禁，保持建议性，需要时可 `dotnet format --severity info --report` 产出清单做专项清理。
+- 一次性基线修复（dotnet format 默认 severity）：67 文件机械格式归一 + 6 个 xUnit 警告；其中 xUnit1031（`.Result` 阻塞）无 code fix，AgentTests.cs 两处 + SessionsCommandTests.cs 一处手动改 `async Task` + `await`。
+- 工作流约定：改完代码 → 全量单测 + `.\lint-insighta.ps1` 双绿即收工。
+
 ## 当前问题与改进方向
 
 ### run 通道 × 策略收束（Step 3，f034d1f，2026-11-13）

@@ -16,7 +16,9 @@ public sealed class AgentEventHookFailureTests
         using var llm = new MockLlmClient(response: "done");
         using var agent = new Agent(new AgentConfig
         {
-            Id = "hook-failure-test", Name = "Test", Model = "mock"
+            Id = "hook-failure-test",
+            Name = "Test",
+            Model = "mock"
         }, llm, new ToolRegistry());
         var observer = new CompletionHook();
         agent.AddAgentHook(new FailingHook(synchronous));
