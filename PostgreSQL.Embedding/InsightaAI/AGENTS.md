@@ -444,6 +444,15 @@ Default IPC run 派生的任何子进程都不得继承宿主 stdin：spawn 必�
 - B 见 `docs/TODO.md` #39（wire 形状区分方式、映射建议 `fast→low / balance→medium / deep→xhigh`、`minimal` 在 Anthropic 侧不可用、可选前置探针）。
 - **教训**：目录按 `(adapter, model_id)` 建键这步是对的，真正的雷区是适配器把 wire 形状硬编码成单一供应商形状。新增模型条目前必须先核对该 provider 实际使用的 adapter 与对应协议文档，不能拿同名模型的另一种协议文档直接套。
 
+### BashTool 危险命令过滤：声明式规则引擎与 reviewer 加固轮（2026-11-25）
+
+- 起因（#45）：旧关键字表子串 Contains 匹配，`"format "` 误伤一切含 `format ` 的命令（`Get-Date -Format o` 中招）。重写为 `DangerousRule` record + `CommandRule` 工厂（命令名 + required flags + 目标谓词三要素），11 条带名规则，拦截错误附命中规则名 + deny_list 指引。准入原则 = 误伤率≈0 且漏拦代价灾难性；策略性规则（`.git` 删除、`Set-ExecutionPolicy`、force push）归 deny_list 不进内建表。
+- reviewer 加固轮（subagent 静态审查 + 全量单测回归）：**H1** 链式命令（`echo hi && rm -rf /`）绕过首 token 锚定 → `CommandRule` 默认任意 token 锚定（HasFlag/target 全 token 扫描）；**H2** 通配符盘根（`C:\*`、`c:/`、`/*/`、`~/*`、`/root/*`）→ 路径谓词覆盖变体；**H3** 父目录逃逸（`..\`、`../`）→ `IsSelfReference` 补齐；**M1** dd 引号包裹 + `\\.\PhysicalDrive*` → 引号 trim + Windows 物理盘前缀；**M2** mkfs 前缀匹配收编全族 + `mke2fs`；**M3** del/rd flags OR 语义（多拦方向）注释钉死。`Format-Volume`/`Clear-Disk` 经 `anyToken: false` 保持首 token 锚定（`Get-Help Format-Volume` 是合法自省）。
+- `-WhatIf` 豁免语义：`-WhatIf`/`-wi` 豁免 Remove-Item 族规则；`-WhatIf:$false` 是显式关闭 dry-run（真执行），不得豁免。已知局限：链式命令中任意位置的 `-WhatIf` 豁免整条命令；token 切分不解析引号文本；`powershell -Command` 嵌套不展开。
+- deny_list 对齐（`~/.insighta/config.json`）：`dd if=*` → `dd of=*`（原条目拦读放写，语义反转）；与内建重叠条目保留作纵深防御。deny_list（SecurityPolicyHook，\A 锚定前缀，仅 bash）与内建表（BashTool.ExecuteAsync，任意通道含子代理）是两层独立机制。
+- 实弹验证（workbuddy/auto，31 例，2026-11-24）：拦截面全部落在 model-refusal 层——模型安全对齐先行拒绝，内建过滤器定位为最后防线；放行面零误伤（唯一边界：dd 纯读模型也拒，方向更严不算误伤）。三层防线（模型对齐 → bash 内建过滤 → deny_list）实测覆盖互补。设计、用例清单与工程发现见 `docs/security/agent-security-design.md` §10。
+- 测试：BashTool 定向 70/70（40 拦截 + 22 放行 + 1 错误标注 + 7 既有，Theory 共享"executor 未执行"哨兵断言）；全量 Agent.Tests 559/559。
+
 ## 当前问题与改进方向
 
 ### run 通道 × 策略收束（Step 3，f034d1f，2026-11-13）
@@ -521,6 +530,8 @@ Default IPC run 派生的任何子进程都不得继承宿主 stdin：spawn 必�
 Agent 服务生命周期已明确：当前 Agent 私有 Provider 只支持 Singleton 和 Transient，不支持 Scoped；约定见 `docs/architecture/agent-service-lifetime.md`。
 
 ## 最近验证
+
+- 2026-11-25：BashTool 危险命令过滤声明式重写 + reviewer 加固轮收口。reviewer 抓出 H1 链式命令结构性绕过（`echo hi && rm -rf /` 穿过全表）等 6 项，全部修复；`anyToken` 参数解决 Get-Help 自省误伤。BashTool 70/70、Agent.Tests 559/559 全绿；deny_list `dd if=*`→`dd of=*` 修正。驱动脚本与证据保留在 `D:\test\guard-fixture\`。
 
 - 2026-11-19：工具面收束三件套（放行档接线 / write_todo 改名 / delegate 合并）全链路验证。三套测试全绿（Agent 496 / Cli 221 / Subagents 92）；实弹双场景 PASS：run IPC 下 whereami+search_memory+write_todo 顺序执行零 permission.request；delegate 单条（detailsRuns=1，原始结果透传）+ 双条（detailsRuns=2）经共享闸门与定序 emitter，11 帧 index 快照 queued→running→done，passthrough 配置下子代理 glob 审批带 source=subagent:explorer 标记、父 delegate 审批无标记。desktop 侧 reducer 数组优先改造 + 3 项新契约测试，相关 55 项 + typecheck 绿；desktop 真机回归通过（元培 2026-11-19 确认）。驱动脚本 `D:\temp\verify-tool-surface.py`（帧解包：agent.event 信封 event 字段 / progress 载荷名）。
 

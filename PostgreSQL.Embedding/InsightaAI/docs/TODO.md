@@ -979,14 +979,16 @@ CliConfig (config.json) ←最终配置链路─ AgentFactory 映射 → AgentCo
 - [ ] 失败恢复策略集评估：RETRY / REPLAN / REASSIGN / DECOMPOSE / CREATE_WORKER（CAMEL 五级）作为 Orchestrator 词汇表；CREATE_WORKER = 运行时增节点的可行性参照
 - 安全约束：动态 spec 只能收紧不能放宽宿主能力；SecurityPolicyHook 无条件；深度限 1 结构性保证不变
 
-### 45. BashTool 内建危险命令过滤误伤 `-Format`（2026-11-19 发现，根因已定位）
+### 45. BashTool 内建危险命令过滤误伤 `-Format`（2026-11-24 已修复）
 
 - 现象：并发控制实验（5 个 ad-hoc 子代理带时间戳任务）中，`Get-Date -Format o` 全部被拒，错误消息 "This command is blocked for safety reasons..."；实测复现——bash 里 Python 脚本的字符串字面量含 `-Format` 同样中招。
-- 根因：`BashTool.IsDangerousCommand`（`src/InsightaAI.Agent/Tools/BuiltIn/BashTool.cs:166`）硬编码关键字表用**子串 Contains 匹配**，`"format "`（带尾空格）命中一切含 `format ` 的命令——`Get-Date -Format`、`-Format Table`、代码内 "format " 字面量等；本意只拦 Windows `format c:` 磁盘格式化。
-- 排除项：`SecurityPolicyHook` + `security.deny_list` 的 15 条规则经逐条模拟**无误伤**（glob 均为 `\A` 锚定前缀匹配）。子代理将拦截归因为"安全策略误判"，层归因错了——BashTool 内建过滤与 deny_list 是两套独立机制，前者不消费 deny_list。
-- 修法候选：a) `format ` 改命令首词锚定（只拦 `format x:` / `format /` 形态），`dd if=`、`mkfs` 同族子串规则一并审视；b) 整表迁入 deny_list 由 SecurityPolicyHook 统一裁决（单一事实源），但需评估无 hook 宿主的兜底面。
-- [ ] 修正匹配语义并补测试（`Get-Date -Format o` 必须放行、`format c:` 必须拦截）
-- [ ] 拦截错误消息附上命中的关键字（当前模型/子代理只能猜原因）
+- 根因：`BashTool.IsDangerousCommand` 硬编码关键字表用**子串 Contains 匹配**，`"format "`（带尾空格）命中一切含 `format ` 的命令；本意只拦 Windows `format c:` 磁盘格式化。
+- 修复（声明式规则引擎重写）：子串匹配 → `DangerousRule` record + `CommandRule` 工厂（首词锚定 + required flags + 目标谓词三要素），11 条规则带名字。修掉既有误伤（`format`/`rm -rf /`/`chmod -R 777 /`/`del|rd /s /q c:\` 改边界锚定），`dd if=` 重写为 `of=` 写块设备（豁免 `/dev/null`）；PowerShell 补齐：`Remove-Item` 族别名感知打根/家目录/自引用、`Format-Volume`、`Clear-Disk`、`irm|iex` 拉取执行，`-WhatIf` dry-run 豁免。拦截消息带命中规则名 + deny_list 指引。
+- 设计原则：底线集准入 = 误伤率≈0 且漏拦代价灾难性；有合法工作流的策略性规则（`.git` 删除、`Set-ExecutionPolicy`、force push 等）走 deny_list 不进内建表。已知局限（token 切分不解析引号/管道、`powershell -Command` 嵌套不展开）写入代码注释。
+- 测试：首轮新增 39 项；2026-11-25 reviewer 加固轮修复 H1 链式命令绕过 / H2 通配符盘根 / H3 父目录逃逸 / M1 dd 引号与物理盘 / M2 mkfs 前缀 / M3 OR 语义，守卫用例累计 63 项（40 拦截 + 22 放行 + 1 错误标注），BashTool 定向 70/70；全量 Agent.Tests 559/559。deny_list `dd if=*` → `dd of=*` 语义对齐。
+- [x] 修正匹配语义并补测试
+- [x] 拦截错误消息附上命中的规则名
+- [x] CLI 更新后实弹验证拦截生效（2026-11-24，workbuddy/auto 驱动 31 例：拦截面 21 例全 PASS——均落在模型拒绝层，模型安全对齐先行拦截、内建过滤器定位为最后防线；放行面 9 PASS + 1 边界（dd 纯读模型也拒，方向更严不算误伤）。结果与工程发现（批量 spawn >4 子进程挂死）已回填 agent-security-design.md §10）
 
 ### 46. .NET 9 → .NET 10 LTS 升级（2026-11-19 调研完成，待拍板）
 
