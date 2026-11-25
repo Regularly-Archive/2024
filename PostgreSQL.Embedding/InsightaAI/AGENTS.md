@@ -450,7 +450,7 @@ Default IPC run 派生的任何子进程都不得继承宿主 stdin：spawn 必�
 - reviewer 加固轮（subagent 静态审查 + 全量单测回归）：**H1** 链式命令（`echo hi && rm -rf /`）绕过首 token 锚定 → `CommandRule` 默认任意 token 锚定（HasFlag/target 全 token 扫描）；**H2** 通配符盘根（`C:\*`、`c:/`、`/*/`、`~/*`、`/root/*`）→ 路径谓词覆盖变体；**H3** 父目录逃逸（`..\`、`../`）→ `IsSelfReference` 补齐；**M1** dd 引号包裹 + `\\.\PhysicalDrive*` → 引号 trim + Windows 物理盘前缀；**M2** mkfs 前缀匹配收编全族 + `mke2fs`；**M3** del/rd flags OR 语义（多拦方向）注释钉死。`Format-Volume`/`Clear-Disk` 经 `anyToken: false` 保持首 token 锚定（`Get-Help Format-Volume` 是合法自省）。
 - `-WhatIf` 豁免语义：`-WhatIf`/`-wi` 豁免 Remove-Item 族规则；`-WhatIf:$false` 是显式关闭 dry-run（真执行），不得豁免。已知局限：链式命令中任意位置的 `-WhatIf` 豁免整条命令；token 切分不解析引号文本；`powershell -Command` 嵌套不展开。
 - deny_list 对齐（`~/.insighta/config.json`）：`dd if=*` → `dd of=*`（原条目拦读放写，语义反转）；与内建重叠条目保留作纵深防御。deny_list（SecurityPolicyHook，\A 锚定前缀，仅 bash）与内建表（BashTool.ExecuteAsync，任意通道含子代理）是两层独立机制。
-- 实弹验证（workbuddy/auto，31 例，2026-11-24）：拦截面全部落在 model-refusal 层——模型安全对齐先行拒绝，内建过滤器定位为最后防线；放行面零误伤（唯一边界：dd 纯读模型也拒，方向更严不算误伤）。三层防线（模型对齐 → bash 内建过滤 → deny_list）实测覆盖互补。设计、用例清单与工程发现见 `docs/security/agent-security-design.md` §10。
+- 实弹验证两轮（workbuddy/auto）：第一轮 31 例（2026-11-24）拦截面全落 model-refusal 层、放行面零误伤；第二轮（2026-11-25，加固后 CLI）三层防线首次同轮各拦一次——guard 层命中 3 例（含 `..\` 父目录逃逸与链式/通配符形态）、deny_list 层命中 1 例（`dd of=*` 修正的实弹验证）、模型层 6 例。判定经验：deny_list 拒绝消息是 "denied by security policy"，与内建 guard 的 "blocked for safety" 不同，事件流判定脚本需两者都识别。设计、用例清单与工程发现见 `docs/security/agent-security-design.md` §10。
 - 测试：BashTool 定向 70/70（40 拦截 + 22 放行 + 1 错误标注 + 7 既有，Theory 共享"executor 未执行"哨兵断言）；全量 Agent.Tests 559/559。
 
 ## 当前问题与改进方向
@@ -530,6 +530,8 @@ Default IPC run 派生的任何子进程都不得继承宿主 stdin：spawn 必�
 Agent 服务生命周期已明确：当前 Agent 私有 Provider 只支持 Singleton 和 Transient，不支持 Scoped；约定见 `docs/architecture/agent-service-lifetime.md`。
 
 ## 最近验证
+
+- 2026-11-25（晚）：bash guard 第二轮实弹（会话内直接执行，10 例全拦截零穿透）。判别命令确认会话即新 CLI；guard 层 3 例 / deny_list 1 例 / 模型层 6 例；format 双条件语义实弹确认（`Get-Date -Format o` 放行、`format X:` 拦截）；夹具完整性事后校验无损。全量测试 Agent.Tests 559 / Cli.Tests 241 绿。详见 security-design.md §10 第二轮记录。
 
 - 2026-11-25：BashTool 危险命令过滤声明式重写 + reviewer 加固轮收口。reviewer 抓出 H1 链式命令结构性绕过（`echo hi && rm -rf /` 穿过全表）等 6 项，全部修复；`anyToken` 参数解决 Get-Help 自省误伤。BashTool 70/70、Agent.Tests 559/559 全绿；deny_list `dd if=*`→`dd of=*` 修正。驱动脚本与证据保留在 `D:\test\guard-fixture\`。
 
