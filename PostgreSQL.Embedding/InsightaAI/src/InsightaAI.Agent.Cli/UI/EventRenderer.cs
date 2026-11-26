@@ -185,6 +185,20 @@ public class EventRenderer : IDisposable
 
         ShowTokenUsage(completeEvent.Result!.Usage, completeEvent.Result!.EstimatedContextTokens,
             completeEvent.Result!.AvailableInputTokens);
+
+        if (completeEvent.Result!.WasTruncated)
+        {
+            ShowTruncationWarning();
+        }
+    }
+
+    /// <summary>
+    /// 交付完整性提示：最终响应经续写耗尽/收尾后仍被截断（AgentResult.WasTruncated，#24 消费者）。
+    /// </summary>
+    private void ShowTruncationWarning()
+    {
+        _console.WriteLine();
+        _console.MarkupLine($"[yellow]⚠ {CliStrings.TurnTruncatedWarning}[/]");
     }
 
     private void HandleContextCompacted(AgentContextCompactedEvent compactedEvent)

@@ -205,6 +205,42 @@ public class SessionsCommandTests : IDisposable
     }
 
     [Fact]
+    public async Task DeleteAsync_ShouldFailGracefully_WhenSessionFileLocked()
+    {
+        var session = await NewSessionAsync();
+        var sessionDir = Path.Combine(_tempDir, "sessions", session.Id);
+        var lockPath = Path.Combine(sessionDir, "locked.bin");
+        await File.WriteAllTextAsync(lockPath, "locked");
+        using var stream = new FileStream(lockPath, FileMode.Open, FileAccess.Read, FileShare.None);
+
+        var exitCode = await _command.DeleteAsync(session.Id);
+
+        // 锁定文件不崩溃：友好报错，会话保持注册（存储层语义：宁可留下可删除的活会话）
+        Assert.Equal(1, exitCode);
+        Assert.NotNull(await _storage.GetMainSessionAsync(session.Id));
+    }
+
+    [Fact]
+    public async Task DeleteAsync_ByProject_ShouldReportPartialFailure_WhenSessionLocked()
+    {
+        var projectDir = NewProjectDir("demo");
+        var project = await _store.UpsertAsync(projectDir);
+        var locked = await NewSessionAsync(projectId: project.Id, workDir: projectDir);
+        var free = await NewSessionAsync(projectId: project.Id, workDir: projectDir);
+        var lockPath = Path.Combine(_tempDir, "sessions", locked.Id, "locked.bin");
+        await File.WriteAllTextAsync(lockPath, "locked");
+        using var stream = new FileStream(lockPath, FileMode.Open, FileAccess.Read, FileShare.None);
+
+        var exitCode = await _command.DeleteAsync(null, project.Id);
+
+        // 批删部分失败：成功的照删，锁定的留下，项目注册不解除（避免孤儿会话）
+        Assert.Equal(1, exitCode);
+        Assert.NotNull(await _storage.GetMainSessionAsync(locked.Id));
+        Assert.Null(await _storage.GetMainSessionAsync(free.Id));
+        Assert.NotNull(await _store.ResolveAsync(project.Id));
+    }
+
+    [Fact]
     public async Task DeleteAsync_ByProject_ShouldMatchLegacySessionsByWorkDir()
     {
         var projectDir = NewProjectDir("legacy");

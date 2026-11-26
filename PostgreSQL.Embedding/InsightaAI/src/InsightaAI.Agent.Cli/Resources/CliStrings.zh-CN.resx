@@ -141,6 +141,15 @@
   <data name="SessionsDeleteProjectPathDoneFormat" xml:space="preserve">
     <value>已删除 {0} 个会话，路径：{1}</value>
   </data>
+  <data name="TurnTruncatedWarning" xml:space="preserve">
+    <value>输出可能不完整：已达到模型输出上限，续写未能收敛。</value>
+  </data>
+  <data name="SessionsDeleteFileLockedFormat" xml:space="preserve">
+    <value>删除会话 {0} 失败：会话文件正被其他进程占用，关闭占用方后重试。</value>
+  </data>
+  <data name="SessionsDeletePartialFailureFormat" xml:space="preserve">
+    <value>已删除 {0} 个会话；{1} 个删除失败（文件被占用）：{2}</value>
+  </data>
   <data name="SessionsRenameDescription" xml:space="preserve">
     <value>重命名会话标题</value>
   </data>

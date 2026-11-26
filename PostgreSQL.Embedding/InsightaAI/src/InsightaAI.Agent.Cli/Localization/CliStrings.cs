@@ -27,6 +27,9 @@ public static class CliStrings
     public static string SessionsDeleteTargetRequired => Get(nameof(SessionsDeleteTargetRequired));
     public static string SessionsDeleteProjectDoneFormat => Get(nameof(SessionsDeleteProjectDoneFormat));
     public static string SessionsDeleteProjectPathDoneFormat => Get(nameof(SessionsDeleteProjectPathDoneFormat));
+    public static string SessionsDeleteFileLockedFormat => Get(nameof(SessionsDeleteFileLockedFormat));
+    public static string TurnTruncatedWarning => Get(nameof(TurnTruncatedWarning));
+    public static string SessionsDeletePartialFailureFormat => Get(nameof(SessionsDeletePartialFailureFormat));
     public static string SessionsRenameDescription => Get(nameof(SessionsRenameDescription));
     public static string SessionsRenameSessionIdOption => Get(nameof(SessionsRenameSessionIdOption));
     public static string SessionsRenameTitleOption => Get(nameof(SessionsRenameTitleOption));

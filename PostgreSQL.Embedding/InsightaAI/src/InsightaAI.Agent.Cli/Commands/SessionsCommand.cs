@@ -293,7 +293,18 @@ public class SessionsCommand
             return 1;
         }
 
-        await _storage.DeleteSessionAsync(sessionId);
+        try
+        {
+            await _storage.DeleteSessionAsync(sessionId);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or IOException or UnauthorizedAccessException)
+        {
+            // 存储层文件占用两路：目录删除失败抛 InvalidOperationException；
+            // sessions.jsonl 索引重写（AtomicFile 重试耗尽后）抛 IOException/UnauthorizedAccessException
+            _renderer.ShowError(CliStrings.Format("SessionsDeleteFileLockedFormat", sessionId));
+            return 1;
+        }
+
         _renderer.ShowSuccess(CliStrings.Format("SessionDeletedFormat", sessionId));
         return 0;
     }
@@ -308,9 +319,29 @@ public class SessionsCommand
         }
 
         var sessions = await GetAllAsync(scope);
+        var failedIds = new List<string>();
         foreach (var session in sessions)
         {
-            await _storage.DeleteSessionAsync(session.Id);
+            try
+            {
+                await _storage.DeleteSessionAsync(session.Id);
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or IOException or UnauthorizedAccessException)
+            {
+                // 单个会话失败不阻断批量：锁定的留下（索引仍在），其余继续
+                failedIds.Add(session.Id);
+            }
+        }
+
+        if (failedIds.Count > 0)
+        {
+            // 有失败则保留项目注册（会话还在，不能解除注册形成孤儿）
+            _renderer.ShowWarning(CliStrings.Format(
+                "SessionsDeletePartialFailureFormat",
+                sessions.Count - failedIds.Count,
+                failedIds.Count,
+                string.Join(", ", failedIds)));
+            return 1;
         }
 
         if (scope.Project != null)

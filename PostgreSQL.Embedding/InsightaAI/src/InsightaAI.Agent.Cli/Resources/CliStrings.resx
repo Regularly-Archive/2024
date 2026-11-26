@@ -141,6 +141,15 @@
   <data name="SessionsDeleteProjectPathDoneFormat" xml:space="preserve">
     <value>Deleted {0} sessions for path {1}</value>
   </data>
+  <data name="TurnTruncatedWarning" xml:space="preserve">
+    <value>Output may be incomplete: the response hit the model output limit (continuation did not converge).</value>
+  </data>
+  <data name="SessionsDeleteFileLockedFormat" xml:space="preserve">
+    <value>Failed to delete session {0}: session files are locked by another process. Close it and retry.</value>
+  </data>
+  <data name="SessionsDeletePartialFailureFormat" xml:space="preserve">
+    <value>Deleted {0} sessions; failed to delete {1} (files locked): {2}</value>
+  </data>
   <data name="SessionsRenameDescription" xml:space="preserve">
     <value>Rename a chat session title</value>
   </data>
