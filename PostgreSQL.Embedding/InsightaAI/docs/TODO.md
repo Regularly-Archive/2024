@@ -654,7 +654,7 @@ CliConfig (config.json) ←最终配置链路─ AgentFactory 映射 → AgentCo
 
 ---
 
-### 24. 输出收尾管线与 WasTruncated 消费缺口（已实装，消费者待接）
+### 24. 输出收尾管线与 WasTruncated 消费缺口（已闭环，2026-11-25 消费者落地）
 
 **已实现（2026-10-03，环境变量 `INSIGHTA_OUTPUT_CONTINUATION=1` 启用，默认关闭）：**
 
@@ -668,7 +668,8 @@ CliConfig (config.json) ←最终配置链路─ AgentFactory 映射 → AgentCo
 
 **待处理：**
 
-- [ ] **`AgentResult.WasTruncated` 当前无任何框架内消费者**——生产方为 AgentLoop 三条路径（正常完成 / 收尾终结 / max-rounds 兜底），消费方仅测试断言。候选消费者：① CLI EventRenderer 在 TurnEnd 渲染"输出被截断"提示；② Telemetry 增加 `insighta.turn.truncated` 指标。若需区分"过程发生过截断/续写"与"交付完整性"，另加过程性字段（如 `FinalizationRounds`，已评估暂不加）
+- [x] **消费者 ① 落地（2026-11-25）**：`EventRenderer` 在 TurnEnd 用量行后检查 `AgentResult.WasTruncated`，命中时渲染黄色 ⚠ 提示（`CliStrings.TurnTruncatedWarning` 双语："输出可能不完整：已达到模型输出上限，续写未能收敛"）。事件链零改动（`AgentTurnEndEvent.Result` 已携带该字段），纯渲染层消费
+- [ ] 消费者 ② Telemetry `insighta.turn.truncated` 指标仍开放（候选与过程性字段评估维持原状）
 
 ### 25. Run 会话中断恢复：悬空 tool_call 的投影修补（分析定论，修复暂缓）
 
@@ -906,7 +907,18 @@ CliConfig (config.json) ←最终配置链路─ AgentFactory 映射 → AgentCo
 ### 38. sessions delete 文件锁未处理崩溃（2026-11-12 发现）
 
 - 现象：`insighta sessions delete` 撞上瞬时文件占用（常驻 insighta 进程持 `sessions.jsonl` 句柄）时，`JsonlMessageStorage.WriteAllSessions` 的 MoveFile 抛 `UnauthorizedAccessException`，未处理一路冒到 CLI 顶层（裸栈 + exit 1）。`DeleteSessionAsync` 的注释其实预期了该场景（"关闭占用方后重试即可"），但命令层没有兜底；实测重试即成功，非永久性失败。
-- [ ] 修复：`SessionsCommand` 删除路径捕获存储层异常（文件占用语义），输出本地化友好提示"文件被占用，关闭占用方后重试"（CliStrings 双语资源；注意 resx 编辑陷阱——用显式 UTF-8 API，禁 PowerShell Get-Content/Set-Content）。
+- [x] 修复落地（2026-11-25）：`SessionsCommand` 单删捕获存储层占用异常 → `SessionsDeleteFileLockedFormat` 双语提示（会话保持注册，return 1）；批删逐会话容错——成功的照删、锁定的保留且**项目注册不解除**（避免孤儿会话），部分失败逐条汇报（`SessionsDeletePartialFailureFormat`）。测试 2 条（持 FileStream 模拟真实锁），SessionsCommandTests 42/42 绿
+
+---
+
+### 48. 写文件统一化：AtomicFile / JsonStateFile（2026-11-25，Phase 1+2 完成）
+
+- 起因：同一"tmp + Move(REPLACE_EXISTING) + finally 清理"模式被手抄三份且质量参差——`JsonlMessageStorage.WriteAllSessions`（FileIoRetry 包裹）、`SessionTodoStore`（1 次固定 50ms）、`SessionToolPermissionStore`（**无重试**）。正确轮子早已存在（`FileIoRetry`，FileMutex.cs，5 次指数退避、异常集含 UnauthorizedAccessException），但 `internal` 可见性把 CLI 挡在门外，是重复的根因。
+- Phase 1（core 原语）：`Storage/AtomicFile.cs`（public）——`Replace`/`ReplaceAsync`（tmp 带 GUID、FileIoRetry 包裹的 Move、finally 清理、`retry:false` 供外层已有重试的调用方防嵌套放大）、`ReplaceTextAsync`（UTF-8 无 BOM）、`ReadAllBytesSafe`（缺失→null + BOM 剥离）；`JsonStateFile.TryReadAsync/WriteAsync` 糖衣（缺失/损坏/BOM/瞬时冲突→default，`[JsonRequired]` 继续生效）。`FileIoRetry` 保持 internal。
+- Phase 2（四处迁移）：SessionTodoStore（白得 5 次退避，替换手写重试）、SessionToolPermissionStore（**白得重试，修掉真实缺口**——desktop 直读窗口此前直接写失败）、SessionMemoryHook（MEMORY.md/`metadata.json` 走原子替换，metadata 损坏从"反序列化抛异常打挂 hook"变自动重建）、`JsonlMessageStorage.WriteAllSessions`（重试层收敛进 AtomicFile）。**语义不动**：各 store DTO、`[JsonRequired]`、损坏→默认的业务语义（todo"从未写过" vs permission"未授权"）。messages.jsonl 追加与 SQLite memory 不属此类，保持原状。
+- 测试：AtomicFileTests 7 项（BOM/缺失/重试下界断言 ≥300ms 证明 5 次退避/临时文件清理/文本往返/JSON 往返）；Agent.Tests 566 / Cli.Tests 247 全绿。
+- **pi-coder 交叉 review（2026-11-26）**：无 H 级；4 M 已修（M1 SessionsCommand 删除路径 catch 扩宽 IOException/UnauthorizedAccessException——#38 原始故障源 sessions.jsonl 索引重写在 AtomicFile 重试耗尽后裸抛，批删循环会被非 IOE 异常中断；M2 ReplaceAsync 死语句 `File.Exists(tempFile);` 删除；M3 JsonStateFile.TryReadAsync 的 ReadAllBytesSafe 移入 try，契约"瞬时冲突→default"与行为一致；M4 finally 的 tmp 清理加 try/catch，清理失败不得吞 Move 原始异常）；L1 测试断言收紧 ≥45ms→≥300ms（FileIoRetry 实际退避 375ms，原断言 2 次尝试即可满足）。L2 重试内 Thread.Sleep 不可取消（375ms 有界，接受）；L3 `retry:false` 当前零调用方（防御性 API 保留）。
+- 遗留（范围外留档）：`CliConfig` 的 config.json / models.json 保存仍是裸 `WriteAllText`（低频但同族），迁移到 AtomicFile 是候选后续。**pi 复核另发现 5 处手搓 tmp+Move 同族实现未迁移**：`LocalFileSystem.cs:73`、`JsonMcpServerProvider.cs:68`、`SkillStateStore.cs:85`、`LocalSubagentCatalog.cs:209`、`ProjectStore.cs:247`。memory metadata 自动重建会丢原 CreatedAt（当前零消费方，若未来有人消费需改重建语义）。
 
 ---
 
@@ -1007,6 +1019,7 @@ CliConfig (config.json) ←最终配置链路─ AgentFactory 映射 → AgentCo
 - 缺 `todos` 属性 ≠ 损坏：`TodoFileState.Todos` 默认 `[]`，`{"version":1}` 这类缺属性的合法 JSON 反序列化为空清单，落入"显式清空"分支而非"从未写过"——与读取处注释声明不符；desktop 两种态展示不同（占位符态 vs 空面板态）。修法候选：`Todos` 加 `[JsonRequired]`，或 nullable 判空区分缺失与显式空。
 - `SaveAsync` 的 `File.Move` 阶段 `IOException` 无捕获：并发读者持有读句柄期间 replace 失败 → 整次 `todo_write` 报错（desktop 直读窗口撞上写入时偶发）。建议重试一次或捕获后降级处理。
 - 进程强杀残留 GUID 临时文件（finally 不执行）——已知取舍，与 `SessionToolPermissionStore` 同族，可接受，仅备忘。
+- [x] 修复落地（2026-11-25）：① `Todos` 加 `[JsonRequired]`——`{"version":1}` 回落"从未写过"（占位符态），`{"todos":[]}` 保持显式清空（空面板态）；② Move 失败重试——**实弹发现 FileShare.Read 读者阻塞 replace 抛 `UnauthorizedAccessException` 而非 IOException**，初版 catch 漏掉该分支已修；③ BOM 剥离同步落地（ReadAllBytes + 前缀剥离）。测试 4 条新增（含确定性重试断言：锁死目标断言耗时 ≥45ms 证明重试发生，不玩时序竞争），SessionTodoStoreTests 9/9 绿。**后续已统一迁移到 AtomicFile/JsonStateFile，见 #48**（此条目保留作决策记录）
 - 修复时机：与 #35 BOM 读取加固同文件（`src/InsightaAI.Agent.Cli/Services/SessionTodoStore.cs`），修 BOM 时顺带处理最省。
 - [ ] BOM 加固落地时一并处理缺属性语义与 Move 兜底
 

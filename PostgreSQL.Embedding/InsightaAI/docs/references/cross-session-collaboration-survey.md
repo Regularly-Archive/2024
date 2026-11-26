@@ -1,6 +1,6 @@
 # 跨会话协同与会话唤醒机制调研
 
-> 状态：调研方向文档（2026-11-16，元培与 Insighta 桌面侧会话讨论定稿）。供后期立项参考，**不是施工 handoff**。
+> 状态：调研方向文档（2026-11-16，元培与 Insighta 桌面侧会话讨论定稿）。供后期立项参考，**不是施工 handoff**。2026-11-26 补录 §4.8（纵向 delegate 后台化与完成通知，元培与 Insighta CLI 侧会话讨论）。
 > 范围：同一项目下对等会话之间的横向协作——一个会话唤起另一个会话并移交工作。与纵向委派（delegate/batch-delegate，见 [percho-subagent-analysis.md](percho-subagent-analysis.md)）、纵向状态通道（desktop `docs/subagent-live-status-handoff.md`）正交互补。
 > 证据纪律：所有「现状」结论均于 2026-11-16 经 desktop fork 代码核实，引用带 file:line；网络来源均附链接。§4 方案为讨论稿，决策点见 §5。
 
@@ -208,6 +208,25 @@ UI 捷径：composer `@会话名` typeahead 或「移交到…」选择器——
 
 收件箱走文件协议 → pi 后端 channel-watch 与 Insighta 新机制可共享目录格式，**新旧后端会话在迁移期即可互相 handoff**（各自 watcher/guard 独立，对端写入是合法外部变更，零额外协议）。
 
+### 4.8 纵向 delegate 的后台化与完成通知（2026-11-26 补录）
+
+与横向 handoff（§4.1-4.7）同族但更简单的一条线：delegate 家族（纵向委派，见 §8 关联文档）获得 background 变体——父会话把子代理派到后台后继续自己的事，子完成后**主动通知**父会话。2026-11-26 元培与 Insighta CLI 侧会话讨论，起于 pi 交叉 review 的实战收尾。
+
+**为什么不需要传话员**：横向场景（§4.1）必须靠桌面 bridge，因为 A 唤起 B 时 A 的进程早已退出、双方无进程关系，只能由常驻层代劳。纵向场景不同——父 run 进程本身就 spawn 了子进程，天然掌握孩子生命周期，**父会话自己就是宿主**。desktop 只在"父进程也退出了"的场景才需要补位（即 §4.7 迁移期红利的适用边界）。
+
+**Payload 已经存在**：`SubagentInvocationResult` 已携带 childSessionId / SessionReference / artifactsDir / TokenUsage；passthrough 协议的 invocationId 可作 correlation 键。缺的只是"送达"环节。
+
+**机制要点**：
+
+- 信箱：`sessions/{父sessionId}/inbox/{invocationId}.json`，后台 runner 完成时落一条（status / result 预览 / artifact 引用 / childSessionId）。符合 Insighta storage-first 基因（todos.json 直读、LAN observer 同族）：持久、离线不丢、desktop 可直读展示。
+- 排空时机：AgentLoop 的 turn 边界（不中断在途工具调用——七条不变量第 2 条）。busy 时排队，resume 时提示未读报告；父进程死了信箱留着，resume 补读，无需 liveness 管理。
+- 形态：新增事件类而非伪装用户消息（来源是系统不是人），注入走完整管线（脱敏、持久化、correlation 回链）。
+- 引擎无关：Insighta 子代理与 pi 派发（pi 侧本就缺 followUp，后台化顺带补齐 fire-and-forget）都可后台化。
+
+**哲学门（与 §5 决策 #2 同族）**：idle 状态下完成通知能否**主动触发新 turn**——允许则 agent 有了自主行动链（用户离场后自主接力），这是 Phase 2"自我监控"与 Phase 3 的边界；v1 建议先做被动可见 + turn 边界排队，idle 自动唤醒做成独立开关单独拍板。
+
+**体量估计**：比横向 MVP（§6）小一档——寻址（agent_id）、payload（SubagentInvocationResult）、静态预授权（profile）全部现成，增量只有信箱协议 + delegate background 变体 + turn 边界排空。2026-11-09 子代理路线定稿时把 background 委派变体放进不做清单（"`run --profile` 协议在，按需启用"），本次讨论即"需求已到"。
+
 ## 5. 决策清单（待元培拍板）
 
 1. **唤醒 run 权限档位**：沿用会话存档档位 / 强制保守档 / 按消息声明？
@@ -215,9 +234,12 @@ UI 捷径：composer `@会话名` typeahead 或「移交到…」选择器——
 3. **完成通知去向**：发送会话 / 仅人 / 两者？
 4. **记录扩展契约**：lifecycle / label / doing 字段形状，CLI 投影变更与桌面映射的时机。
 5. **MVP 范围确认**：零记录改动起步（title + 预览 + updatedAt + bridge liveness + 人确认）。
+6. **纵向后台化快车道**（§4.8）：delegate background 变体是否先于横向 MVP 落地，作为纵向完成通知的独立切片？
+7. **idle 自动唤醒**（§4.8 哲学门）：完成通知触发新 turn 的开关语义与默认值（v1 建议默认关，被动可见起步）。
 
 ## 6. 分期建议
 
+- **纵向后台化切片（候选先行，§4.8）**：delegate background 变体 + sessions/{id}/inbox 信箱 + turn 边界排空 + resume 未读提示。零桌面依赖，纯 CLI 内核 + 现有 invocation 资产。
 - **MVP（单向 handoff 唤醒）**：session_list / session_send + bridge 调度 + 文件收件箱 + LoopGuard + 发前确认 + 完成通知给人。
 - **P2**：label/doing 记录扩展、自报状态、steer（stdin 契约扩展）、主题频道、双向自主消息（Held 跑顺后放开）。
 - **明确不做**：共享任务列表 / teams 编排、嵌套 spawn、agent 间通信加密、跨机器（暂）。
