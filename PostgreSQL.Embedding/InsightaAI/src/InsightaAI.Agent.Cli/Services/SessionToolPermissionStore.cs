@@ -1,5 +1,6 @@
 ﻿using System.Text.Json;
 using System.Text.Json.Serialization;
+using InsightaAI.Agent.Storage;
 using InsightaAI.Agent.Security;
 
 namespace InsightaAI.Agent.Cli.Services;
@@ -33,16 +34,11 @@ public sealed class SessionToolPermissionStore : IToolPermissionStore
         ArgumentException.ThrowIfNullOrEmpty(sessionId);
 
         var path = GetStorePath(sessionId);
-        if (!File.Exists(path))
-        {
-            return [];
-        }
 
         try
         {
-            await using var stream = File.OpenRead(path);
-            var state = await JsonSerializer.DeserializeAsync<PermissionFileState>(
-                stream, SerializerOptions, cancellationToken).ConfigureAwait(false);
+            var state = await JsonStateFile.TryReadAsync<PermissionFileState>(
+                path, SerializerOptions, cancellationToken).ConfigureAwait(false);
 
             return state?.AlwaysAllowed is { Count: > 0 } tools
                 ? tools
@@ -81,32 +77,10 @@ public sealed class SessionToolPermissionStore : IToolPermissionStore
             UpdatedAt = DateTimeOffset.UtcNow
         };
 
-        // 原子替换：先写临时文件再 Move，避免进程中断留下半截 JSON
-        var tempPath = path + ".tmp";
-        try
-        {
-            await using (var stream = File.Create(tempPath))
-            {
-                await JsonSerializer.SerializeAsync(stream, state, SerializerOptions, cancellationToken)
-                    .ConfigureAwait(false);
-            }
-
-            File.Move(tempPath, path, overwrite: true);
-        }
-        finally
-        {
-            try
-            {
-                if (File.Exists(tempPath))
-                {
-                    File.Delete(tempPath);
-                }
-            }
-            catch (IOException)
-            {
-                // 清理失败无害；临时文件不会影响读取路径
-            }
-        }
+        // 原子替换 + 瞬时冲突重试：desktop 直读 permissions.json 的窗口现在由 FileIoRetry
+        // （5 次指数退避）兜底——此前这里没有重试，直读窗口会直接写失败
+        await JsonStateFile.WriteAsync(path, state, SerializerOptions, cancellationToken)
+            .ConfigureAwait(false);
     }
 
     private string GetStorePath(string sessionId) =>

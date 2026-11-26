@@ -35,16 +35,11 @@ public sealed class SessionTodoStore : ITodoStore
         EnsureSafeSessionId(sessionId);
 
         var path = GetStorePath(sessionId);
-        if (!File.Exists(path))
-        {
-            return null;
-        }
 
         try
         {
-            await using var stream = File.OpenRead(path);
-            var fileState = await JsonSerializer.DeserializeAsync<TodoFileState>(
-                stream, SerializerOptions, cancellationToken).ConfigureAwait(false);
+            var fileState = await JsonStateFile.TryReadAsync<TodoFileState>(
+                path, SerializerOptions, cancellationToken).ConfigureAwait(false);
 
             if (fileState?.Todos is not { Count: > 0 } fileItems)
             {
@@ -101,34 +96,11 @@ public sealed class SessionTodoStore : ITodoStore
 
         var fileState = TodoFileState.FromDomain(state);
 
-        // 原子替换：先写临时文件再 Move，避免进程中断留下半截 JSON。
-        // 临时名带 GUID：同一会话被两个进程并发写（chat + run、desktop 双开）时不会
-        // 互相踩同一个 .tmp（File.Move 只保证目标原子，不保证临时文件唯一）。
-        var tempPath = $"{path}.{Guid.NewGuid():N}.tmp";
-        try
-        {
-            await using (var stream = File.Create(tempPath))
-            {
-                await JsonSerializer.SerializeAsync(stream, fileState, SerializerOptions, cancellationToken)
-                    .ConfigureAwait(false);
-            }
-
-            File.Move(tempPath, path, overwrite: true);
-        }
-        finally
-        {
-            try
-            {
-                if (File.Exists(tempPath))
-                {
-                    File.Delete(tempPath);
-                }
-            }
-            catch (IOException)
-            {
-                // 清理失败无害；临时文件不会影响读取路径
-            }
-        }
+        // 原子替换 + 瞬时冲突重试（FileIoRetry：5 次指数退避，覆盖 IOException 与
+        // UnauthorizedAccessException——FileShare.Read 读者阻塞 replace 时报 ACCESS_DENIED）
+        // 统一由 AtomicFile 承担。todo_write 需要真实落盘结果，重试耗尽仍失败会如实抛出。
+        await JsonStateFile.WriteAsync(path, fileState, SerializerOptions, cancellationToken)
+            .ConfigureAwait(false);
     }
 
     /// <summary>
@@ -155,6 +127,7 @@ public sealed class SessionTodoStore : ITodoStore
         public int Version { get; init; } = 1;
 
         [JsonPropertyName("todos")]
+        [JsonRequired]
         public List<TodoFileItem> Todos { get; init; } = [];
 
         [JsonPropertyName("updatedAt")]

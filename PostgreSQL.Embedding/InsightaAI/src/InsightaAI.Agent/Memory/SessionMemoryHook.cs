@@ -3,6 +3,7 @@ using InsightaAI.Agent.Context.Summary;
 using InsightaAI.Agent.Hooks;
 using InsightaAI.Agent.Models;
 using InsightaAI.LLM.Models;
+using InsightaAI.Agent.Storage;
 using Microsoft.Extensions.Logging;
 
 namespace InsightaAI.Agent.Memory;
@@ -231,7 +232,8 @@ public sealed class SessionMemoryHook : IAgentEventHook
                 {
                     EnsureMemoryDir();
                     var memoryPath = Path.Combine(_memoryDir, "MEMORY.md");
-                    await File.WriteAllTextAsync(memoryPath, mergedSummary, cancellationToken);
+                    // 原子替换：崩溃在写一半时不再留下截断的 MEMORY.md
+                    await AtomicFile.ReplaceTextAsync(memoryPath, mergedSummary, cancellationToken: cancellationToken);
                 }
                 finally
                 {
@@ -253,11 +255,8 @@ public sealed class SessionMemoryHook : IAgentEventHook
         try
         {
             var metadataPath = Path.Combine(_memoryDir, "metadata.json");
-            if (!File.Exists(metadataPath))
-                return null;
-
-            var json = await File.ReadAllTextAsync(metadataPath, cancellationToken);
-            return JsonSerializer.Deserialize<SessionMemoryMetadata>(json);
+            // 缺失/损坏/BOM/瞬时冲突一律 null，与原 catch 语义一致
+            return await JsonStateFile.TryReadAsync<SessionMemoryMetadata>(metadataPath, cancellationToken: cancellationToken);
         }
         catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
         {
@@ -276,12 +275,11 @@ public sealed class SessionMemoryHook : IAgentEventHook
 
         SessionMemoryMetadata metadata;
 
-        if (File.Exists(metadataPath))
+        // TryRead + 自动重建：metadata.json 损坏此前会在反序列化处抛未捕获异常打挂 hook，现在重建
+        var existing = await JsonStateFile.TryReadAsync<SessionMemoryMetadata>(metadataPath, cancellationToken: cancellationToken);
+        if (existing is not null)
         {
-            var json = await File.ReadAllTextAsync(metadataPath, cancellationToken);
-            var existing = JsonSerializer.Deserialize<SessionMemoryMetadata>(json);
-
-            metadata = existing! with { UpdatedAt = now };
+            metadata = existing with { UpdatedAt = now };
         }
         else
         {
@@ -295,7 +293,6 @@ public sealed class SessionMemoryHook : IAgentEventHook
             };
         }
 
-        var metadataJson = JsonSerializer.Serialize(metadata, new JsonSerializerOptions { WriteIndented = true });
-        await File.WriteAllTextAsync(metadataPath, metadataJson, cancellationToken);
+        await JsonStateFile.WriteAsync(metadataPath, metadata, new JsonSerializerOptions { WriteIndented = true }, cancellationToken);
     }
 }

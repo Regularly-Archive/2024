@@ -293,20 +293,14 @@ public class JsonlMessageStorage : IMessageStorage
     {
         var sessionsFile = GetSessionsFilePath();
         var lines = sessions.Select(s => JsonSerializer.Serialize(s, JsonOptions)).ToList();
-        FileIoRetry.Run(() =>
+        // 统一走 AtomicFile：tmp 命名、Move 重试、finally 清理收敛到同一实现
+        AtomicFile.Replace(sessionsFile, stream =>
         {
-            var tempFile = sessionsFile + "." + Guid.NewGuid().ToString("N") + ".tmp";
-            try
+            using var writer = new StreamWriter(stream, leaveOpen: true);
+            foreach (var line in lines)
             {
-                File.WriteAllLines(tempFile, lines);
-                File.Move(tempFile, sessionsFile, overwrite: true);
+                writer.WriteLine(line);
             }
-            finally
-            {
-                if (File.Exists(tempFile))
-                    File.Delete(tempFile);
-            }
-            return true;
         });
     }
 }
