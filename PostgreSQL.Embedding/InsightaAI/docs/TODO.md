@@ -730,7 +730,7 @@ CliConfig (config.json) ←最终配置链路─ AgentFactory 映射 → AgentCo
 
 - [x] **welcome 显示 thinking 档位（已完成，2026-11-08）**：`ShowWelcome` 以 `Model: {model}/{thinking}` 格式展示合并后的最终生效档位（会话 override → 全局 `model_defaults`），default 也显式展示。实弹验证：无 override 会话显示 `glm-5.3/deep`（档位落全局层），会话 `--thinking fast` 显示 `glm-5.3-flash/fast`。
 - [x] **chat 内 thinking 切换入口（已完成，a47504a，2026-11-11）**：`/model` 扩展为 `/model provider/modelId [thinking]`。三参时 `RunCommand.TryParseThinking` 解析档位，非 null（即非 default）档位在**切换前**经 `ModelReasoningResolver.Supports()` 预检能力目录 + 部署覆盖，不支持则报 `ChatThinkingUnsupportedFormat` 且不切换、不释放旧 Agent（不静默降级）。显式 `default` 等价清除会话 override 回落全局默认；省略参数沿用会话 override 链。落盘只写 `session.ModelOverrides.Primary.Thinking`，不触碰全局配置。同日 `/model` 无参列表改为按 provider 分组、组间无空行、当前模型绿色高亮 + `← current` 标记。**关键陷阱**：`TryParseThinking("default")` 返回 `(null, true)`，null 表示清除 override，不是 `ReasoningPreference.Default` 枚举值——早期实现按枚举判断导致 `.Value` 空引用崩溃。CLI 测试 144/144。
-- [ ] **chat 非交互 unhandled crash**：chat 无非交互入口（run 才是协议化入口，属设计现状），但管道 stdin 下 `MultiLineTextPrompt` 抛异常一路冒到顶层 unhandled crash（`RunChatLoopAsync` 的 `PromptUser`），应捕获后友好退出。修复量级：小。
+- [ ] **chat 非交互 unhandled crash**：chat 无非交互入口（run 才是协议化入口，属设计现状），但管道 stdin 下 `MultiLineTextPrompt` 抛异常一路冒到顶层 unhandled crash（`RunChatLoopAsync` 的 `PromptUser`），应捕获后友好退出。修复量级：小。2026-11-27 验证 T4 复现（`echo | insighta chat --permission-policy full_access` → exit 1 + 异常栈，已排除 `--permission-policy` 参数解析问题）。
 
 ### 30. `run` 非交互模式长 thinking 阶段静默中断（2026-10-23，复现 3/3）
 
@@ -904,7 +904,7 @@ CliConfig (config.json) ←最终配置链路─ AgentFactory 映射 → AgentCo
 
 ---
 
-### 38. sessions delete 文件锁未处理崩溃（2026-11-12 发现）
+### 38. sessions delete 文件锁未处理崩溃（已完成，2026-11-25 修复落地）
 
 - 现象：`insighta sessions delete` 撞上瞬时文件占用（常驻 insighta 进程持 `sessions.jsonl` 句柄）时，`JsonlMessageStorage.WriteAllSessions` 的 MoveFile 抛 `UnauthorizedAccessException`，未处理一路冒到 CLI 顶层（裸栈 + exit 1）。`DeleteSessionAsync` 的注释其实预期了该场景（"关闭占用方后重试即可"），但命令层没有兜底；实测重试即成功，非永久性失败。
 - [x] 修复落地（2026-11-25）：`SessionsCommand` 单删捕获存储层占用异常 → `SessionsDeleteFileLockedFormat` 双语提示（会话保持注册，return 1）；批删逐会话容错——成功的照删、锁定的保留且**项目注册不解除**（避免孤儿会话），部分失败逐条汇报（`SessionsDeletePartialFailureFormat`）。测试 2 条（持 FileStream 模拟真实锁），SessionsCommandTests 42/42 绿
@@ -1025,9 +1025,11 @@ CliConfig (config.json) ←最终配置链路─ AgentFactory 映射 → AgentCo
 
 ---
 
-### 49. chat 交互模式 ask_user 卡住（2026-11-27 元培实弹反馈，原因待调查）
+### 49. chat 交互模式 ask_user 卡住（已完成，2026-11-27 串行 clamp 修复 + 实弹验收闭环）
 
 **现象**：`insighta chat`（命令行交互模式）会话中 `ask_user` 卡住；同会话后续又出现整个 CLI 无响应。
+
+**闭环（2026-11-27）**：根因为「交互 + Default 下并行工具执行」——模型单轮并发发多个 gated 工具时，两个 `SelectionPrompt` 无互斥抢终端（`ToolPermissionHook` 全文件无锁，glm-5.3-flash 实测会这么发），与 2026-08-21 串行消费边界记录同族。修复 = agentfactory-kernel 重构的串行 clamp：`ShouldSerializeTools(isInteractive, policy)` 纯函数 + 工厂内条件 clamp（交互 + Default 强制 `ParallelToolExecution = false`，其余象限不触碰配置值）。元培实弹验收通过：ask_user 两次实弹 + 审批链路 + permissions.json alwaysAllowed 免弹窗直通 + 拒绝路径全 PASS（其中一项为 D5=b 预期内未实现非回归）。`AgentFactoryJudgmentMatrixTests` 锁定四象限。
 
 **现场线索**（会话 `8017191d5c7c`，2026-11-27）：
 
@@ -1053,18 +1055,50 @@ CliConfig (config.json) ←最终配置链路─ AgentFactory 映射 → AgentCo
 
 **约束**：删除时不得回退 fail-toward-serialization 的默认方向（chat 侧遗漏的最坏后果必须是串行而非并行）；`AgentFactoryJudgmentMatrixTests` 的四象限断言随派生逻辑一同迁移到应用层测试。
 
+### 51. run 在 stdout 消费者死亡后挂死（2026-11-27 验证发现，两次复现）
+
+**现象**：`insighta run`（IPC Default）的宿主（事件流消费者）进程意外死亡后，run 子进程不退出而是**挂死**——agent loop 卡在下一轮 LLM 调用，日志止于 `Round N started`，todos 不再推进，CPU 缓慢增长。验证中两次独立复现（会话 `074f59a59af3`，driver 死后 run 分别卡 Round 8 / Round 9 各 10+ 分钟）。
+
+**根因分析**（互证推断）：宿主死 → run 的 stdout 管道读端关闭 → `RunJsonlWriter` 事件流写入阻塞（broken pipe）→ agent loop 停止推进。stdin EOF 有 fail-closed 处理（权限 Deny），**stdout broken pipe 无处理**。对照组：stdout 直落文件（无管道依赖）的 run 正常完成。
+
+**待办**：
+- [ ] `RunJsonlWriter.WriteAsync` 捕获管道写入失败 → 优雅退出（或降级为「仅日志/仅落盘」继续执行到任务结束再退出，拍板二选一）
+- [ ] 桌面宿主崩溃时 run 子进程泄漏的同族风险确认（desktop 侧长任务被宿主 kill 后进程树清理是否依赖此路径）
+
+**证据**：`D:\test\verify-20261127\`（REPORT.md §T5b/T5d、out/t5*.jsonl、logs 022/025/027）。driver 自身死亡原因（环境层面，无 traceback）列为开放项，与 CLI 无关。
+
+### 52. TodoStopPolicy 判据可被模型自行架空（2026-11-27 验证发现，设计局限记录）
+
+**现象**（会话 `074f59a59af3`，T5e）：40 篇笔记长任务中，模型中途用 `write_todo` **全表替换**清单（38 项替换成 1 项后清零），停止判定查 todos 时已空 → 轻推与 `MaxRoundsWithUnfinishedWork` 均未触发 → `Natural` 放行，剩余 20+ 项任务实际未完成。
+
+**定性**：`write_todo` 整表替换是设计语义（v2.6 路线 D+）、模型行为合规，但意味着 **TodoStopPolicy 的判据可被模型自身行为架空**——长任务下模型只要重建清单即可摆脱轻推。这是 Anthropic 长任务失败模式（模型见 todo 有剩余即宣布完成）的变体。
+
+**候选缓解**（未拍板，先记录）：
+- [ ] TodoStopPolicy 比对替换前后未完成项的任务语义（成本高，误判风险）
+- [ ] 对 turn 内清单替换计数，异常频次（如单 turn 多次全表替换且净减少未完成数）注入提醒
+- [ ] 仅记录为已知局限，观察真实会话出现频率后决定
+
+### 53. StopDecision 注入文本换行符混用（2026-11-27 验证发现，小修）
+
+`TodoStopPolicy` 注入的 `<system-reminder>` 文本中：标签与首行用 `\n`，todo 清单行用 `\r\n`（格式化时字符串来源不一致——清单行疑似 `Environment.NewLine`）。不影响功能，统一为 `\n` 即可。定位：`TodoStopPolicy` 构建注入文本处。验证证据：会话 `8d40e12c116f` messages.jsonl line 10。
+
+### 54. 空会话目录残留排查（2026-11-27 验证发现，低优先）
+
+`~/.insighta/sessions/e2485be636bf` 目录存在但无 `messages.jsonl`（也无任何文件），来源未明。候选：会话目录创建早于首条消息落盘 + 启动早期失败（如 chat 非交互 crash、run 快速失败）残留。排查方向：会话目录创建时机（是否应该惰性创建到首条消息落盘时）；顺带确认有无同族空目录积累。
+
 ## 当前优先级
 
-已完成：Dashboard 拆分与 Anthropic 归一化（#17），MCP Telemetry tag 命名分层与去重（#12），delegate_batch 并行委托（#36），pi 外部子代理派发形态（#37，RPC 明确不做），todo 工具与桌面任务面板（#35，验收全过 2026-11-12），run 通道 × 策略收束（Step 3，f034d1f），subagent 正向投影与 adapter 单例化（55ca548 / 2e43b62），subagent 审批透传 v1 run 侧（#41，da31aec），**subagent 实时状态通道 + Details 落盘（#34 S1-P2，d60002a，777 测试全绿 + 实弹冒烟验收 2026-11-16）**。#34 S1 全线主库侧完成（预览加宽 + Details 组装 + 事件结构化 + 实时快照 + 落盘回放）；desktop §5 接线已具备接入条件（另库另 PR，无阻塞）。后续可观测性工作保留 Agent Dashboard 的 Turn 指标、低基数行为指标评估和 Jaeger Trace Drilldown；见 `observability/observability-design.md` §8。
+已完成：Dashboard 拆分与 Anthropic 归一化（#17），MCP Telemetry tag 命名分层与去重（#12），delegate_batch 并行委托（#36），pi 外部子代理派发形态（#37，RPC 明确不做），todo 工具与桌面任务面板（#35，验收全过 2026-11-12），run 通道 × 策略收束（Step 3，f034d1f），subagent 正向投影与 adapter 单例化（55ca548 / 2e43b62），subagent 审批透传 v1 run 侧（#41，da31aec），subagent 实时状态通道 + Details 落盘（#34 S1-P2，d60002a）。**stop 判定 Step 1 + AgentFactory 通道无关化已合入（a24602b / 145843e，分支 refactor/agentfactory-kernel）并于 2026-11-27 完成自主实弹验证：T1 stop 轻推全链路 PASS（NudgedThenStopped + system_injection 注入落盘 + 官方脚本判定 PASS）、T2 full_access 无人值守 PASS（零审批 + delegate 子代理）、T3 resume 权限持久化零审批 PASS、T5c 对照组确认 ReasonHint 依赖管线装配；详见 `D:\test\verify-20261127\REPORT.md`。**#38 sessions delete 文件锁（b2808d2）与 #49 chat ask_user 卡住（串行 clamp）已闭环。后续可观测性工作保留 Agent Dashboard 的 Turn 指标、低基数行为指标评估和 Jaeger Trace Drilldown；见 `observability/observability-design.md` §8。
 
 1. Subagent 权限补齐（#34 S2）：per-agent deny patterns + 拒绝原因枚举化 + `insighta subagents` 命令面查漏；审批透传 v1 已落地（#41），chat 侧与 run 级集成测试是其后续。
-2. Subagent 审批透传后续（#41）：chat 侧 Passthrough（Live 暂停 + 全局提示锁 + TerminalSubagentChannel，先补既有串行+Live 实机回归）；run 级自动化集成测试（RunProtocolTests 锁实弹路径）；config 命令面（元培手动）。desktop source 身份展示已完成（见 #41 明细）。
-3. Agent 安全增强（#14）：优先完成 Phase 2 L1 敏感路径保护——按 `SecurityConfig.SensitivePaths` 拦截 `read_file` / `grep` / `write_file` 等结构化工具；L3 结果脱敏已完成。
-4. CLI 命令面与健壮性：#40 根 --help 子命令清单、#38 sessions delete 文件锁友好提示、#29 遗留 chat 管道 stdin crash、#35 遗留 BOM 读取加固（已于 #48 ReadAllBytesSafe 落地，2026-11-27 核实闭环）。
-5. 运行时用量：区分流式模型未返回 token usage 与真实的 0，并继续推进 #16 的用户、会话与模型用量审计设计。
-6. 可观测性：补充 Agent Dashboard 的 Turn 指标与 Jaeger Trace Drilldown；context compaction、每 Turn 工具链长度、AskUser 频率仅在确认语义后新增低基数指标。
-7. Memory 自动注入校准：基于已记录的候选与入选/淘汰原因，根据真实会话调整门槛与身份查询兜底策略。
-8. Hook：明确取消/中止场景的 Agent 事件契约。
-9. **run 取消传播修复**：stdin EOF → CancelAll 只 deny 挂起权限，不取消嵌套子代理 LLM 流式调用（AgentLoop 零 OCE 捕获 + IPC 权限 TCS 不响应 token）。后果：delegate_batch 运行中关 stdin，进程 30s 不退出，MarkAbortedAsync 无机会执行，aborted 终态帧产不出。修法：CancelAll 同时触发 run CTS.Cancel()；AgentLoop/ToolCallExecutor 在 LLM 调用层观察 token。冒烟实证：`tools/smoke-abort.py`（2026-11-16）。
+2. Subagent 审批透传后续（#41）：chat 侧 Passthrough（Live 暂停 + 全局提示锁 + TerminalSubagentChannel，先补既有串行+Live 实机回归——串行 clamp 落地后此回归条件已具备）；run 级自动化集成测试（RunProtocolTests 锁实弹路径，可将 2026-11-27 验证 driver `D:\test\verify-20261127\driver.py` 沉淀为测试资产）；config 命令面（元培手动）。desktop source 身份展示已完成（见 #41 明细）。
+3. **run 进程健壮性（#51 + run 取消传播，同族合并）**：① stdout broken pipe——宿主死亡后事件流写入阻塞导致 agent loop 挂死（#51，两次复现）；② stdin EOF → CancelAll 只 deny 挂起权限，不取消嵌套子代理 LLM 流式调用（AgentLoop 零 OCE 捕获 + IPC 权限 TCS 不响应 token），delegate_batch 运行中关 stdin 进程 30s 不退出。修法方向：写入失败/取消统一走 run CTS.Cancel()，AgentLoop/ToolCallExecutor 在 LLM 调用层观察 token。冒烟实证：`tools/smoke-abort.py`（2026-11-16）、`D:\test\verify-20261127\REPORT.md` §T5b/T5d。
+4. Stop Decision Step 2 Hard 档：裸 run/FullAccess + MaxStopHookBlocks + `StopHookGaveUp`（Step 1 Soft 档 2026-11-27 实弹全过，条件成熟）；desktop 消费 `Result.Reason`（「继续跑？」弹窗数据源已就绪）。#52 TodoStopPolicy 判据可被模型全表替换架空——先挂账观察真实频率，见 #52。
+5. Agent 安全增强（#14）：优先完成 Phase 2 L1 敏感路径保护——按 `SecurityConfig.SensitivePaths` 拦截 `read_file` / `grep` / `write_file` 等结构化工具；L3 结果脱敏已完成。
+6. CLI 命令面与健壮性：#40 根 --help 子命令清单、#29 遗留 chat 管道 stdin crash（2026-11-27 T4 再次复现）、#53 StopDecision 注入文本换行符统一（小修）、#54 空会话目录排查（低优先）。#35 遗留 BOM 读取加固已于 #48 ReadAllBytesSafe 落地（2026-11-27 核实闭环）。
+7. 运行时用量：区分流式模型未返回 token usage 与真实的 0，并继续推进 #16 的用户、会话与模型用量审计设计。
+8. 可观测性：补充 Agent Dashboard 的 Turn 指标与 Jaeger Trace Drilldown；context compaction、每 Turn 工具链长度、AskUser 频率仅在确认语义后新增低基数指标。
+9. Memory 自动注入校准：基于已记录的候选与入选/淘汰原因，根据真实会话调整门槛与身份查询兜底策略。
+10. Hook：明确取消/中止场景的 Agent 事件契约。
 
 Agent 服务生命周期已完成当前阶段决策：私有 Provider 支持 Singleton/Transient，不支持 Scoped；见 `architecture/agent-service-lifetime.md`。
