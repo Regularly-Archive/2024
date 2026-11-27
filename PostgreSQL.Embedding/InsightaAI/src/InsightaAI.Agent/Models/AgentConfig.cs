@@ -1,6 +1,7 @@
 using InsightaAI.LLM;
 using InsightaAI.Agent.Abstractions;
 using InsightaAI.Agent.Security;
+using InsightaAI.Agent.Stop;
 using InsightaAI.LLM.Models;
 
 namespace InsightaAI.Agent.Models;
@@ -76,6 +77,14 @@ public sealed record AgentConfig
     /// </summary>
     public bool EnableOutputContinuation { get; init; } = false;
 
+    /// <summary>
+    /// Stop 判定开关（stop-decision-design.md）：开启后模型想停（无 tool call）时询问
+    /// StopDecisionPipeline（TodoStopPolicy 等），有未完成工作则注入反馈继续。
+    /// 用户配置面唯一开关（全局，无会话覆盖）；策略集合与 Soft/Hard 档位归宿主装配——
+    /// 未装配管线时本开关无效果（行为零变化）。
+    /// </summary>
+    public bool EnableStopCheck { get; init; } = false;
+
     /// <summary>用户 ID（用于记忆系统）</summary>
     public string? UserId { get; init; }
 
@@ -131,6 +140,12 @@ public sealed record AgentResult
 
     /// <summary>最终输出是否因达到模型输出上限而不完整（续写次数耗尽或收尾轮截断）。</summary>
     public bool WasTruncated { get; init; }
+
+    /// <summary>收束原因（stop-decision-design.md §4.7）：宿主编排的抓手，desktop 依据 MaxRoundsWithUnfinishedWork 弹"继续跑？"。</summary>
+    public TurnEndReason Reason { get; init; } = TurnEndReason.Natural;
+
+    /// <summary>收束时未完成工作的一句话摘要（如 "todo: 2 pending"），来自最近一次策略拒绝；供宿主展示。</summary>
+    public string? UnfinishedWorkSummary { get; init; }
 }
 
 /// <summary>

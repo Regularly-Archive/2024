@@ -138,7 +138,7 @@ public static class AtomicFile
 /// </summary>
 public static class JsonStateFile
 {
-    /// <summary>JSON 读失败（缺失/损坏/BOM/瞬时 IO 冲突耗尽）一律返回 default。</summary>
+    /// <summary>JSON 读失败（缺失/损坏/瞬时 IO 冲突耗尽）一律返回 default；BOM 由 ReadAllBytesSafe 统一剥离。</summary>
     public static async Task<T?> TryReadAsync<T>(string path, JsonSerializerOptions? options = null, CancellationToken cancellationToken = default)
     {
         try

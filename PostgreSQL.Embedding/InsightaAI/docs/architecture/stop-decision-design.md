@@ -135,6 +135,8 @@ public sealed record StopDecision
 
 只用 Soft 的漏洞：无人值守模型学会说"我在等输入"骗放行，任务永远停在决策点。只用 Hard 的代价：desktop 用户在场时，模型被迫瞎选方向，错一步后面全白干。两者缺一不可，且都不可配——档位由宿主形态决定，用户只控制总开关。
 
+**CLI 装配判据（权限策略代理指标，2026-11-27 pi 二轮复审后落地）**：「屏幕前有没有人」在 CLI 侧不引入新的入口类型字段，而是用现成的权限策略做代理——`PermissionPolicy == Default` 意味着必然存在审批应答方（chat 终端 SelectionPrompt / run IPC 宿主应答；"Default 且无宿主启动即快速失败"保证二者必居其一），即有人能接住轻推后的"等输入"；`FullAccess` 跳过所有审批 = 无人值守，不装配。子代理/profile 用 `AgentConfigOverride is null` 排除：子代理经 `template with` 克隆父的 Default 策略，仅凭策略判据会误装配。**有意的不对称**：`chat --permission-policy full_access` 虽有人在终端，语义上"跳过所有审批 = 模型自由发挥"，不装配轻推。判据收敛为纯函数 `AgentFactory.ShouldAssembleStopCheck(enableStopCheck, permissionPolicy, agentConfigOverride, sessionId)`，七行矩阵测试锁定（Cli.Tests/StopCheckAssemblyMatrixTests）。
+
 **Step 1 过渡态**：Step 1 只交付 Soft 档。无人值守裸 run（无宿主 stdin、非 IPC）在 Step 2 之前**不装配任何策略**（`EnableStopCheck` 开启也不装配），保持现状行为——避免"无人值守提前享受 Soft 档"的隐性状态（模型学会"等输入"话术骗放行）。
 
 Hard 档的配套（Step 2）：ask_user 超时降级 UnansweredNote 已有，模型提问超时后系统替它回答"先按假设做"，与 block 机制天然衔接；`StopHookGaveUp` 必须作为独立收束原因暴露给宿主，受阻不能静默。Claude Code 的 stop hook 事故（`stop_hook_active` 标志缺失导致 50 分钟空转烧光配额，anthropics/claude-code#55754）是上限必配的直接依据。
@@ -178,6 +180,26 @@ stop 轻推必须是 `History` 模式（模型要在后续轮次看到它，渲�
 
 **desktop / LAN 发布时序**：内核落地后 messages.jsonl 即会出现 `Source=SystemInjection` 的 user 消息，而 desktop 回放与 LAN 种子**直读 messages.jsonl**。约束：desktop 渲染分流（按 Source 或 content 前缀兜底）必须与内核同批或先行上线；窗口期内旧版 desktop 的容错预期 = 不崩溃（未知字段忽略）但注入消息会被误渲染为用户气泡——验收清单含此项核对。
 
+**Source 的语义约束：null 即用户（2026-11-27 实弹验收后补强）**
+
+`MessageSource.User` 是显式占位成员，**无赋值点**：普通用户输入的 `Source` 恒为 null。三层行为：
+
+| 层 | 用户消息 | 注入消息 |
+|---|---|---|
+| 领域（`Message.Source`） | null | `SystemInjection` |
+| 存储投影（`MessageRecord.Source`） | null | `"system_injection"` |
+| messages.jsonl | **无 `source` 键**（`WhenWritingNull`） | `"source":"system_injection"` |
+
+设计理由：① 存量兼容——null 不落盘保证常规消息与全部旧会话逐字节一致；② 缺省安全——新消费方不认识 source 时把 null 当用户是最安全假设；③ 开放扩展——未来 inbox（subagent 回报 / cron / webhook）归 null 或新值均可，不被迫表态。
+
+**禁止事项**（读写两侧投影不对称是陷阱根源）：
+
+- 不得给用户消息赋 `MessageSource.User`：写投影 `_ => null` 兜底会静默吞掉——无效果纯噪音；
+- 不得只改写投影输出 `"user"`：读投影是精确匹配 `== "system_injection"`，读回变 null，往返不守恒——任何 `Source == User` 判断在 resume 后集体失效且无从排查；
+- 不得读写两侧同改 `"user"`：与存量会话产生不可弥合的新老分裂（存量 jsonl 永不重写、读回恒 null），且 desktop「非 null 即系统消息」的保守写法会把全部用户气泡误渲染为 system note。
+
+**消费方判定三分法**：`source` 缺失/null → 用户气泡；`"system_injection"` → 灰色 system note；**其他任何值 → 按各自来源渲染，禁止落进用户气泡兜底**。未来新增机制来源 = 新枚举成员 + 新字符串字面量（读写投影各加一个分支），永不复用 `User`。
+
 ### 4.7 事件契约：收束原因细化
 
 `AgentResult`（`AgentTurnEndEvent.Result`，与 `Status` / `WasTruncated` 同族）新增收束原因字段（宿主编排的抓手，desktop 经 `agentTurnEnd.result.*` 读取）：
@@ -215,6 +237,9 @@ stop 轻推必须是 `History` 模式（模型要在后续轮次看到它，渲�
 
 ### 4.10 分步实施
 
+**Step 1：骨架 + TodoStopPolicy（Soft 档）——✅ 已落地（76890b4，2026-11-27）**
+
+落地偏差记录（pi 二轮复审 + 文档同步）：装配判据按 §4.5 补段落地为权限策略代理指标；**第 5 项（HandleMaxRoundsExceededAsync 迁移统一管线）切割到后续**——收尾 prompt 仍走裸 FromUser，`CreateProjectionInjection` 注释不得超前实现；其余 5 项全部落地，Agent.Tests 593 / Cli.Tests 254 全绿。
 **Step 1：骨架 + TodoStopPolicy（Soft 档）——本设计主体**
 
 1. `IStopDecisionPolicy` / `StopDecision` / `StopEvaluationContext`（含 SessionId）+ 管线（合并、上限、模式、fail-open），默认策略空集合 = 行为零变化；

@@ -3,6 +3,21 @@ namespace InsightaAI.LLM.Models;
 using System.Text.Json.Serialization;
 
 /// <summary>
+/// 消息来源标记（stop-decision-design.md §4.6）。null = 真人输入或运行时常规消息；
+/// SystemInjection = 系统注入（stop 轻推、max-rounds 投影等机制消息）。
+/// 领域层保留供存储投影与渲染分流；适配器只序列化 Role+Content，不进 LLM 请求
+/// （与 Details 同族的纵深防御）。落盘经 ToMessageRecord → MessageRecord.Source（字符串），
+/// 读回经 ToLlmMessage 还原。
+/// </summary>
+public enum MessageSource
+{
+    User = 0,
+
+    /// <summary>系统注入的机制消息（user role + system-reminder 包裹，绝不渲染为真人发言）。</summary>
+    SystemInjection = 1
+}
+
+/// <summary>
 /// 对话消息
 /// </summary>
 public sealed record Message
@@ -34,6 +49,13 @@ public sealed record Message
     /// </summary>
     [JsonIgnore]
     public object? Details { get; init; }
+
+    /// <summary>
+    /// 消息来源（领域标记）。null = 真人输入或常规运行时消息；SystemInjection = 系统注入。
+    /// 渲染层据此分流（system note 行，绝不显示为真人发言）；适配器只序列化 Role+Content。
+    /// </summary>
+    [JsonIgnore]
+    public MessageSource? Source { get; init; }
 
     /// <summary>时间戳</summary>
     public DateTimeOffset Timestamp { get; init; } = DateTimeOffset.UtcNow;

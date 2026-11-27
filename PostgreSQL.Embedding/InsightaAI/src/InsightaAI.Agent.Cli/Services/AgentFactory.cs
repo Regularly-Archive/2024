@@ -16,6 +16,7 @@ using InsightaAI.Agent.Skills;
 using InsightaAI.Agent.Storage;
 using InsightaAI.Agent.Security;
 using InsightaAI.Agent.Extensions;
+using InsightaAI.Agent.Stop;
 using InsightaAI.Agent.Vision;
 using InsightaAI.LLM.Abstractions;
 using InsightaAI.LLM.Models;
@@ -115,6 +116,13 @@ public sealed class AgentFactory : IAgentFactory
             EnableOutputContinuation = environment.Get("INSIGHTA_OUTPUT_CONTINUATION") == "1"
         };
 
+        // Stop 判定开关（stop-decision-design.md）：config 偏好 || 环境变量
+        // （INSIGHTA_STOP_CHECK=1 可临时开启，不需要改配置文件）。
+        agentConfig = agentConfig with
+        {
+            EnableStopCheck = options.Config.EnableStopCheck || environment.Get("INSIGHTA_STOP_CHECK") == "1"
+        };
+
         SessionMemoryHook? sessionMemoryHook = null;
         if (!string.IsNullOrEmpty(options.SessionId))
         {
@@ -173,6 +181,23 @@ public sealed class AgentFactory : IAgentFactory
                 if (!string.IsNullOrEmpty(options.SessionId))
                 {
                     services.AddSingleton<ITodoStore>(new SessionTodoStore());
+                }
+                // Stop 判定管线装配（stop-decision-design.md §4.2/§4.5）。判据 = 权限策略：
+                // Default 意味着必然存在审批应答方（chat 终端 / run IPC 宿主在环——"Default 且无宿主
+                // 启动即快速失败"）→ 有人能接住轻推后的"等输入"；FullAccess 跳过所有审批 = 无人值守，
+                // Step 1 不装配（Step 2 Hard 档再面向它）。子代理/profile（AgentConfigOverride 非空）
+                // 即便继承父的 Default 策略也排除——无人在场。管线未注册 = Agent 行为零变化。
+                if (ShouldAssembleStopCheck(
+                        agentConfig.EnableStopCheck, options.PermissionPolicy,
+                        options.AgentConfigOverride, options.SessionId))
+                {
+                    services.AddSingleton(sp => new StopDecisionOptions
+                    {
+                        Mode = StopCheckMode.Soft,
+                        Policies = [new TodoStopPolicy(
+                            sp.GetRequiredService<ITodoStore>(),
+                            _loggerFactory.CreateLogger<TodoStopPolicy>())]
+                    });
                 }
                 // 注册内置工具的容器服务（IFileSystem/IVisionService 等），供工具经 context.Services 解析
                 services.AddBuiltInToolServices();
@@ -250,6 +275,23 @@ public sealed class AgentFactory : IAgentFactory
 
         return agent;
     }
+
+    /// <summary>
+    /// Stop 判定管线装配判据（stop-decision-design.md §4.5"屏幕前有没有人"的 CLI 代理指标）。
+    /// 判据 = 权限策略而非入口类型：Default 策略必然存在审批应答方（chat 终端 / run IPC 宿主），
+    /// FullAccess 跳过所有审批 = 无人值守（Step 1 不装配，Step 2 Hard 档再面向它）；
+    /// AgentConfigOverride 非空 = 子代理/profile（即便克隆父的 Default 策略也排除——无人在场）。
+    /// 抽为纯函数供装配判据矩阵测试锁定（pi review 盲区：判据内联时 chat 对、run 全错无人能测出）。
+    /// </summary>
+    internal static bool ShouldAssembleStopCheck(
+        bool enableStopCheck,
+        PermissionPolicy permissionPolicy,
+        AgentConfig? agentConfigOverride,
+        string? sessionId) =>
+        enableStopCheck
+        && permissionPolicy == PermissionPolicy.Default
+        && agentConfigOverride is null
+        && !string.IsNullOrEmpty(sessionId);
 
     private IMemoryManager CreateMemoryManager()
     {

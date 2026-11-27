@@ -444,6 +444,23 @@ Default IPC run 派生的任何子进程都不得继承宿主 stdin：spawn 必�
 - B 见 `docs/TODO.md` #39（wire 形状区分方式、映射建议 `fast→low / balance→medium / deep→xhigh`、`minimal` 在 Anthropic 侧不可用、可选前置探针）。
 - **教训**：目录按 `(adapter, model_id)` 建键这步是对的，真正的雷区是适配器把 wire 形状硬编码成单一供应商形状。新增模型条目前必须先核对该 provider 实际使用的 adapter 与对应协议文档，不能拿同名模型的另一种协议文档直接套。
 
+### Stop 判定机制 Step 1（76890b4，2026-11-27）
+
+- **背景与问题**：Anthropic 长任务失败模式（模型见 todo 有剩余即宣布完成）+ claude-code #55754 stop hook 无限 block 事故 → 轻推必须有上限。设计定稿 `docs/architecture/stop-decision-design.md`（§4.10 分步、§4.5 判据、§4.6 Source 语义）。
+- **核心机制**：模型停止（无 tool call）→ `StopDecisionPipeline` 评估策略 → `TodoStopPolicy` 查 todos.json 有 pending/in_progress → 以 user role + `<system-reminder>` 注入轻推（`Source=SystemInjection`，存储保留、LLM 投影丢弃）。Step 1 仅 Soft 档：轻推 1 次后模型再停即放行（`NudgedThenStopped`）。
+- **装配判据 = 权限策略代理指标（元培拍板）**：`ShouldAssembleStopCheck(enableStopCheck, permissionPolicy, agentConfigOverride, sessionId)` 纯函数——`Default` 必然存在审批应答方（chat 终端 / run IPC 宿主，"Default 且无宿主启动即快速失败"保证）= 有人；`FullAccess` = 无人值守不装配（Step 2 Hard 档再面向）；子代理经 `template with` **克隆父的 Default 策略**，靠 `AgentConfigOverride is null` 排除。`chat --permission-policy full_access` 有意不装配（跳过审批 = 模型自由发挥语义）。
+- **Source 语义（§4.6 补强小节）**：null 即用户——`MessageSource.User` 是无赋值点的显式占位；写投影 `_ => null` + `WhenWritingNull` 保证常规消息与存量 jsonl 逐字节一致；读投影精确匹配 `"system_injection"`。禁止事项：不得给 User 赋值 / 不得写 `"user"` 字符串（读写投影不对称 → 往返不守恒 + desktop「非 null 即系统消息」误渲染 + 存量新老分裂）。消费方三分法：null → 用户气泡；`system_injection` → 灰 system note；其他值按各自来源渲染。
+- **收束原因五值**：Natural / NudgedThenStopped / MaxRounds / MaxRoundsWithUnfinishedWork / StopHookGaveUp（Step 2）。`AgentResult.Reason` + `UnfinishedWorkSummary` 落 run JSONL（camelCase，additive 对 desktop 安全）。最后一轮停止与空文本止损出口均读管线状态（越界放行走 `ReasonHintForAllow()`，防轻推被抹平为 Natural）。
+- **pi 两轮 review 教训**：
+  - **Major#1 判据内联测不出错**：守卫"无 SessionId 不装配"对 chat 对、对 run 全错（run 恒建会话），实弹只有 chat 暴露不了。抽纯函数 + 8 行矩阵测试（Cli.Tests/StopCheckAssemblyMatrixTests）是判据类逻辑的最低配置；
+  - **Major#2 越界防御抹平轻推**：`round < MaxToolRounds` 守卫让"轻推后最后一轮停"的 NudgedThenStopped 丢失为 Natural——防御路径也要感知状态；
+  - Major#3 CLI 分流缺失：resume 回放注入显示成用户气泡 → ChatRenderer 灰 `◇` 行 + 剥标签 + `Markup.Escape`；
+  - Minor：OCE 必须在 fail-open catch 前 rethrow（取消是宿主中止信号不是策略异常）；`ITodoStore` 走 `sp.GetRequiredService` 不绕容器；
+  - **BOM 修复误报（最重要）**：pi 一轮 Minor#8 称"todos.json 带 BOM 静默回落"——实际 #48 的 `ReadAllBytesSafe` 早在 2026-11-25 就剥离 BOM，pi 没追调用链，我没查既有落地就"修复"了不存在的问题（不可达死代码 + 虚构 Bug 场景注释），二轮复审也没抓到，直到收尾查 TODO.md 时才对出冲突。**教训：接受外部 review 发现前必须核实调用链与既有实现；review 结论里"某行为缺失"要区分"没实现"和"在更底层实现了"**。
+- **实弹验证**：三场景闭环（8017191d5c7c）——停 → 注入（jsonl source=system_injection）→ 轻推继续 → NudgedThenStopped 放行日志；全清零注入；纯聊天零干预。验证脚本 `tools/verify-stop-decision.py`（注意：CLI 日志按进程分文件 `YYYYMMDD_NNN.log`，脚本曾按单文件匹配漏检；日志行带 `[sessionId]` 前缀可过滤）。assembled 每 turn 一行（每轮重建管线的实现使然）。
+- **开关**：config `enable_stop_check`（默认 false）+ `INSIGHTA_STOP_CHECK=1` 环境变量覆盖。
+- **遗留**：Step 2 Hard 档（裸 run/FullAccess + MaxStopHookBlocks + StopHookGaveUp）；desktop 消费 `Result.Reason`（"继续跑？"弹窗依据已就绪，文案勿据滞后 summary 声称 pending）；TODO #49 chat ask_user 卡住（Live/SelectionPrompt 时序嫌疑，与 2026-08-21 串行边界"未完成实机回归"同族）；max-rounds 收尾 prompt 迁移统一管线（Step 1 切割项）。
+
 ### BashTool 危险命令过滤：声明式规则引擎与 reviewer 加固轮（2026-11-25）
 
 - 起因（#45）：旧关键字表子串 Contains 匹配，`"format "` 误伤一切含 `format ` 的命令（`Get-Date -Format o` 中招）。重写为 `DangerousRule` record + `CommandRule` 工厂（命令名 + required flags + 目标谓词三要素），11 条带名规则，拦截错误附命中规则名 + deny_list 指引。准入原则 = 误伤率≈0 且漏拦代价灾难性；策略性规则（`.git` 删除、`Set-ExecutionPolicy`、force push）归 deny_list 不进内建表。

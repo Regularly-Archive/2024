@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.Globalization;
 using System.Text.Encodings.Web;
 using System.Text.Json;
@@ -38,7 +38,7 @@ public sealed partial class ConfigApplication
     [
         "language", "primary_model", "primary_thinking", "secondary_model", "vision_model",
         "custom_instructions", "max_tool_rounds", "enable_builtin_tools",
-        "parallel_tool_execution", "envs", "security"
+        "parallel_tool_execution", "enable_stop_check", "envs", "security"
     ];
 
 
