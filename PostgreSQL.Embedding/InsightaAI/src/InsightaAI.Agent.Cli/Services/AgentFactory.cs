@@ -68,14 +68,6 @@ public sealed class AgentFactory : IAgentFactory
             WorkingDirectory = Directory.GetCurrentDirectory(),
             DenyRules = CreateDenyRules(options.Config.Security),
             ParallelToolExecution = options.Config.ParallelToolExecution,
-            // 主 Agent 始终注入清单本体（跨轮 prefix 稳定）；子 Agent 默认按需注入——
-            // 子会话清单短、轮次少，省下的 token 比 cache 稳定性更值。
-            TodoInjection = new InsightaAI.Agent.Context.SystemPrompt.TodoContextInjectionOptions
-            {
-                Strategy = options.EnableInteractiveToolPermission
-                    ? InsightaAI.Agent.Context.SystemPrompt.TodoInjectionStrategy.Always
-                    : InsightaAI.Agent.Context.SystemPrompt.TodoInjectionStrategy.OnDemand
-            },
             ReasoningPreference = options.ThinkingPreference ?? ReasoningPreference.Default
         };
         // Output finalization pipeline is opt-in via environment variable.
@@ -86,9 +78,21 @@ public sealed class AgentFactory : IAgentFactory
 
         // Subagents are non-interactive and have no UI rendering constraint, so they
         // always run tools in parallel regardless of the parent agent's setting or profile.
-        if (!options.EnableInteractiveToolPermission)
+        if (!options.IsInteractiveSession)
         {
             agentConfig = agentConfig with { ParallelToolExecution = true };
+        }
+
+        // Interactive + Default = blocking terminal prompts in the tool loop (chat's
+        // ToolPermissionHook): parallel execution would race two SelectionPrompts, or a
+        // Live progress region against a prompt, on one console (TODO #49). Serialize that
+        // quadrant unconditionally — interactive correctness outranks the parallel
+        // throughput preference. The other two quadrants keep the config value:
+        // - !IsInteractiveSession: IPC approval is id-keyed and concurrency-safe, no terminal;
+        // - interactive + FullAccess: no blocking prompts exist, user preference is honored.
+        if (ShouldSerializeTools(options.IsInteractiveSession, options.PermissionPolicy))
+        {
+            agentConfig = agentConfig with { ParallelToolExecution = false };
         }
 
         // Capability switches (§3.1): translate switched-off groups into tool exclusions
@@ -110,6 +114,19 @@ public sealed class AgentFactory : IAgentFactory
         {
             agentConfig = agentConfig with { IncludeProjectInstructions = false };
         }
+
+        // Todo 注入策略（post-merge，两条装配路径的唯一 enforcement point）：判据是
+        // main-ness（AgentConfigOverride is null）而非交互与否——与 ShouldAssembleStopCheck
+        // 同轴。主代理始终注入清单本体（跨轮 prefix 稳定，Turn 内 cache 有利）；子代理/克隆
+        // 按需注入（回显即权威态；子会话清单恒空，注入结果与 Always 一致）。注入策略是宿主
+        // 装配决策，无条件覆写，不留给 profile 模板定制空间（模板只声明工具白名单）。
+        agentConfig = agentConfig with
+        {
+            TodoInjection = new InsightaAI.Agent.Context.SystemPrompt.TodoContextInjectionOptions
+            {
+                Strategy = ResolveTodoInjectionStrategy(options.AgentConfigOverride)
+            }
+        };
 
         agentConfig = agentConfig with
         {
@@ -231,13 +248,10 @@ public sealed class AgentFactory : IAgentFactory
             .Build();
 
         agent.AddHook(new SecurityPolicyHook(agentConfig.DenyRules));
-        // Permission policy answers "whether to ask at all" (permission-policy-design.md §5.1):
-        // the terminal approval hook only attaches when both a channel exists and the policy
-        // wants questions. SecurityPolicyHook above is unconditional — it is the safety floor.
-        if (options.EnableInteractiveToolPermission && options.PermissionPolicy == PermissionPolicy.Default)
-        {
-            agent.AddHook(new ToolPermissionHook("bash", "write_file", "read_file", "edit_file", "web_fetch", "capture_screen"));
-        }
+        // Terminal approval gating is chat-owned (ChatApplication.CreateAgentAsync attaches
+        // ToolPermissionHook) and run-owned (RunApplication attaches IpcPermissionHook) —
+        // the factory has zero knowledge of interaction channels. SecurityPolicyHook above
+        // is unconditional; it is the safety floor for every channel and policy.
 
         // 会话恢复时预填持久化的授权列表；须在任何审批 hook 之前完成，
         // 首个工具调用即可短路。Load 失败不阻断 Agent 创建（回到逐次授权）。
@@ -275,6 +289,30 @@ public sealed class AgentFactory : IAgentFactory
 
         return agent;
     }
+
+    /// <summary>
+    /// 工具执行串行化判据：交互会话 + Default 策略 = 工具循环里有阻塞式终端审批
+    /// （chat 的 ToolPermissionHook），并行执行会在单个 console 上竞态（两个
+    /// SelectionPrompt 并发、或 Live 进度区域与 Prompt 抢终端，TODO #49）→ 串行。
+    /// 其余象限不触碰配置值：非交互（run IPC id 键控并发安全）、交互 + FullAccess
+    /// （无阻塞 Prompt）。抽为纯函数供装配判据矩阵测试锁定（判据内联测不出错的教训，
+    /// 见 StopCheckAssemblyMatrixTests）。
+    /// </summary>
+    internal static bool ShouldSerializeTools(
+        bool isInteractiveSession,
+        PermissionPolicy permissionPolicy) =>
+        isInteractiveSession && permissionPolicy == PermissionPolicy.Default;
+
+    /// <summary>
+    /// Todo 注入策略判据：main-ness（AgentConfigOverride is null）而非交互与否——
+    /// 与 <see cref="ShouldAssembleStopCheck"/> 的"屏幕前有没有人"同轴。主代理 Always
+    /// （跨轮 prefix 稳定）；子代理/克隆 OnDemand（回显即权威态）。
+    /// </summary>
+    internal static InsightaAI.Agent.Context.SystemPrompt.TodoInjectionStrategy ResolveTodoInjectionStrategy(
+        AgentConfig? agentConfigOverride) =>
+        agentConfigOverride is null
+            ? InsightaAI.Agent.Context.SystemPrompt.TodoInjectionStrategy.Always
+            : InsightaAI.Agent.Context.SystemPrompt.TodoInjectionStrategy.OnDemand;
 
     /// <summary>
     /// Stop 判定管线装配判据（stop-decision-design.md §4.5"屏幕前有没有人"的 CLI 代理指标）。

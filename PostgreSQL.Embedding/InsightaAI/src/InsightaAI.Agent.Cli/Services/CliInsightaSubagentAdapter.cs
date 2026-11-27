@@ -89,7 +89,7 @@ public sealed class CliInsightaSubagentAdapter : ISubagentAdapter
             ToolRegistry = tools,
             SessionId = session.Id,
             UserId = request.Context.UserId,
-            EnableInteractiveToolPermission = false,
+            IsInteractiveSession = false,
             AgentConfigOverride = profile,
             // Definition 的请求语义（Enable*=true 意为"我要用"）映射为授予语义，
             // 并按 host 池实际暴露过滤——请求了池中没有的组保持关闭而非事后报错
@@ -101,7 +101,7 @@ public sealed class CliInsightaSubagentAdapter : ISubagentAdapter
         if (passthroughActive)
         {
             // 创建后注入（设计 §4.2）：SecurityPolicyHook 已在 factory 内链首，Deny 立即返回，
-            // deny_list 不可绕过；EnableInteractiveToolPermission 保持 false（不翻转）。
+            // deny_list 不可绕过；IsInteractiveSession 保持 false（不翻转）。
             agent.AddHook(new SubagentPassthroughHook(approvalChannel!, definition.Id, request.Context.InvocationId));
         }
         await ReportProgressAsync(request.Progress, new SubagentProgressUpdate

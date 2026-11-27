@@ -1043,6 +1043,16 @@ CliConfig (config.json) ←最终配置链路─ AgentFactory 映射 → AgentCo
 
 **待办**：先复现最小用例区分「ask_user UI 自身卡住」vs「bash 子进程拖死 CLI」→ 按根因走 D5 方案（Live 暂停 + 全局提示锁）或 bash 子进程 stdin/stdout 隔离加固。
 
+### 50. 移除 `IsInteractiveSession` 装配参数（方向备忘，2026-11-27）
+
+**背景**：agentfactory-kernel 重构（refactor/agentfactory-kernel 分支）后，`AgentCreationOptions.IsInteractiveSession`（原名 `EnableInteractiveToolPermission`）职责收窄为单一语义：告诉 AgentFactory「这个会话有没有交互终端在环」，驱动工具执行的串行/并行派生——交互 + Default 强制串行（TODO #49 根因修复），非交互强制并行（run IPC id 键控并发安全、子代理无 UI）。
+
+**问题**：它本质是「通道能力」被压缩成一个 bool 塞在装配参数里，且默认值 true（chat 形状）要求 run 三个构造点 + subagent adapter 记得显式传 false——fail 方向虽安全（chat 忘传走串行、run 忘传丢并行优化），但属于靠约定维持的状态。
+
+**移除方向**：审批 hook 已归通道所有者（chat 挂 ToolPermissionHook / run 挂 IpcPermissionHook），工具执行调度同样是通道决策——后续把调度决策上移到应用层（chat 传串行、run/subagent 传并行，例如 AgentConfig 显式 ToolExecutionPolicy 或 AgentCreationOptions 直接传最终值），工厂不再派生，此字段即可删除。时机建议与 D5=b（chat 子代理审批透传，ITerminalLease 前置项）或下一次装配面调整一起做；单独做收益小。
+
+**约束**：删除时不得回退 fail-toward-serialization 的默认方向（chat 侧遗漏的最坏后果必须是串行而非并行）；`AgentFactoryJudgmentMatrixTests` 的四象限断言随派生逻辑一同迁移到应用层测试。
+
 ## 当前优先级
 
 已完成：Dashboard 拆分与 Anthropic 归一化（#17），MCP Telemetry tag 命名分层与去重（#12），delegate_batch 并行委托（#36），pi 外部子代理派发形态（#37，RPC 明确不做），todo 工具与桌面任务面板（#35，验收全过 2026-11-12），run 通道 × 策略收束（Step 3，f034d1f），subagent 正向投影与 adapter 单例化（55ca548 / 2e43b62），subagent 审批透传 v1 run 侧（#41，da31aec），**subagent 实时状态通道 + Details 落盘（#34 S1-P2，d60002a，777 测试全绿 + 实弹冒烟验收 2026-11-16）**。#34 S1 全线主库侧完成（预览加宽 + Details 组装 + 事件结构化 + 实时快照 + 落盘回放）；desktop §5 接线已具备接入条件（另库另 PR，无阻塞）。后续可观测性工作保留 Agent Dashboard 的 Turn 指标、低基数行为指标评估和 Jaeger Trace Drilldown；见 `observability/observability-design.md` §8。

@@ -474,7 +474,7 @@ public sealed class ChatApplication : IChatApplication
             PermissionPolicy = permissionPolicy
         };
         _runtime.AttachDelegationTools(toolRegistry, agentOptions);
-        var newAgent = await _agentFactory.CreateAsync(agentOptions);
+        var newAgent = await CreateAgentAsync(agentOptions, permissionPolicy);
 
         // 落盘切换（设计 §7）：overrides 固化基准（§6.5 旧会话）+ 新主模型；兼容字段由 UpdateModelOverridesAsync 同步。
         // thinking 同步落盘：显式参数写入（null 即 default，清除 override 回落全局默认），缺省保留原值。
@@ -580,6 +580,35 @@ public sealed class ChatApplication : IChatApplication
             cts.Cancel(); // 确保 ESC 监听任务退出
             try { await escListenerTask; } catch { }
         }
+    }
+
+    /// <summary>
+    /// Tools requiring terminal confirmation before execution in interactive chat
+    /// (Default policy). FullAccess skips this hook entirely — SecurityPolicyHook
+    /// (deny_list) remains the unconditional floor. The default-allow tier and ask_user
+    /// are exempt via ApprovalGateExemptions inside the hook itself (defense-in-depth).
+    /// </summary>
+    internal static readonly string[] TerminalApprovalTools =
+        ["bash", "write_file", "read_file", "edit_file", "web_fetch", "capture_screen"];
+
+    /// <summary>
+    /// Create the agent and attach the terminal approval hook — chat-owned interaction
+    /// concern (AgentFactory is channel-agnostic; RunApplication attaches its IPC hook
+    /// the same way). BOTH agent construction sites (initial run + /model rebuild) must
+    /// go through this helper: bypassing it silently drops approval gating after a
+    /// model switch. Hook attachment happens after CreateAsync, so the factory-internal
+    /// SeedAlwaysAllowedTools prefill precedes any approval hook — first tool call
+    /// short-circuits on persisted permissions.
+    /// </summary>
+    internal async Task<Agent> CreateAgentAsync(AgentCreationOptions options, PermissionPolicy policy)
+    {
+        var agent = await _agentFactory.CreateAsync(options);
+        if (policy == PermissionPolicy.Default)
+        {
+            agent.AddHook(new ToolPermissionHook(TerminalApprovalTools));
+        }
+
+        return agent;
     }
 
     private ToolRegistry CreateToolRegistry(PermissionPolicy permissionPolicy)

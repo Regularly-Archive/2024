@@ -444,7 +444,20 @@ Default IPC run 派生的任何子进程都不得继承宿主 stdin：spawn 必�
 - B 见 `docs/TODO.md` #39（wire 形状区分方式、映射建议 `fast→low / balance→medium / deep→xhigh`、`minimal` 在 Anthropic 侧不可用、可选前置探针）。
 - **教训**：目录按 `(adapter, model_id)` 建键这步是对的，真正的雷区是适配器把 wire 形状硬编码成单一供应商形状。新增模型条目前必须先核对该 provider 实际使用的 adapter 与对应协议文档，不能拿同名模型的另一种协议文档直接套。
 
-### Stop 判定机制 Step 1（76890b4，2026-11-27）
+### AgentFactory 通道无关化：审批 hook 归位应用层（refactor/agentfactory-kernel，2026-11-27）
+
+第一轮底座重构（cli-runtime-foundation-design.md，Step 1-4）收敛了无策略维度的装配，交互设施当时刻意留下。本轮是收尾：让 AgentFactory 对"交互"零认知，差异归通道所有者。
+
+- **① 纯移动**：`ToolPermissionHook` 从 AgentFactory 删除，ChatApplication 新增 `CreateAgentAsync` helper 统一挂载——**两个构造点（ExecuteAsync 初始创建 + HandleModelSwitchAsync /model 重建）都必须走 helper**，漏一处 = 切模型后静默丢审批（pi 一轮 review 抓出的双构造点陷阱）。run 的 IpcPermissionHook 本就在 RunApplication，两侧自此完全对称（factory 内 SecurityPolicyHook 仍无条件链首）。
+- **② 串行 clamp（TODO #49 根因修复）**：`ShouldSerializeTools(isInteractive, policy)` 纯函数 + 工厂内条件 clamp——交互 + Default 强制 `ParallelToolExecution = false`，其余象限不触碰配置值（FullAccess 无阻塞 Prompt 尊重用户配置；run IPC id 键控并发安全强制并行）。**病灶不是 Live 冲突而是更裸的并发缺陷**：chat 并行执行下模型单轮发两个 gated 工具 = 两个 SelectionPrompt 无 mutex 抢终端（ToolPermissionHook 全文件无锁，glm-5.3-flash 实测会这么发），连 Live 参与都不需要。2026-08-21 的串行 executor 机制早就在，chat 从未切过去。**独立提交**，实弹验收是 chat 审批 + ask_user + /model 切换后 hook 存续。
+- **③ TodoInjection 换轴 + post-merge**：原判据（`EnableInteractiveToolPermission`）存在三重注释-实现错位（pi 二轮发现）——子代理实际拿 Always（ApplyProfile 的 `with` 不覆写 TodoInjection → builder null-fallback Default=Always，OnDemand 死代码）、run 主代理误拿 OnDemand（注释说主代理 Always，反）、chat 主代理碰巧对。修复：赋值挪到 merge 后 enforcement point，判据换 `AgentConfigOverride is null`（与 ShouldAssembleStopCheck 的 main-ness 同轴）。行为变更仅 run 主代理 OnDemand→Always；ad-hoc 克隆 Always→OnDemand 在真实路径无感（子会话 todos.json 恒空，`ResolveSnapshot` 对空清单两策略都返回 null）。
+- **④ 豁免共享 helper**：core 新增 `ApprovalGateExemptions.IsApprovalExempt()`（ask_user 协议冗余 + AgentOwnToolNames 放行档），IpcPermissionHook / SubagentPassthroughHook 的逐字重复 guard 收敛到它，chat ToolPermissionHook 加同 guard 纵深防御（原"by omission"升级为局部不变量）。**不提 core 审批循环**（pi 二轮否决）：core hook 循环无法区分 gate 与 policy，上提 = 整循环跳过，SecurityPolicyHook 照常执行只靠"bash ∉ 放行档"的集合巧合——`ApprovalGateConsistencyTests` 把巧合升级为契约（放行档 ∩ deny floor = ∅、豁免工具 ∉ chat 终端名单）。
+- **flag 改名**：`EnableInteractiveToolPermission` → `IsInteractiveSession`（hook 挂载职责移走后旧名误导）。语义 = "会话有没有交互终端在环"（TTY 渲染约束），**不是**"能不能交互"——桌面 IPC 宿主能应答审批但非终端，交互性与终端性正交。不能删的原因：run 主代理非交互但非子代理，main-ness 判据不覆盖。**移除方向记 TODO #50**（调度决策上移应用层后字段消失，时机挂 D5=b 或下次装配面调整），代码有 LONG-TERM remarks。
+- **pi 两轮 review 否决的三个抽象（不要复辟）**：`AgentInteractionChannel` record（AskUserFactory 冗余——工厂从不注册工具；两槽判据轴不同捆一起是伪装；record 制造非法组合面再为它建测试）、ToolPermissionHook 决策/呈现拆分（allowAlways 决策早已在 core Agent.cs:562-578，真实重复仅 ~20 行豁免 guard，第二个消费者 D5=b 才出现）、ITerminalLease（串行修复消灭现存冲突场景；唯一残余 delegate 嵌套审批 = D5=b 同场景，届时窄接口足够）。
+- **教训：同一文件的多个 edit 禁止并行**——对 Adapter 并行发两个 edit，第二个基于旧快照应用把第一个的改动覆盖回去（grep 注释是新的、编译器在赋值行看到旧名，"修了却还报错"的真因）。同文件编辑必须串行。
+- **验证**：构建绿，全量 1152 全绿（Agent 595 / Cli 268 / Subagents 96 / LLM 142 / Orchestrator 51，含新增 AgentFactoryJudgmentMatrixTests 四象限 + 豁免一致性测试 + factory 通道无关双向断言）；lint verify 过；chat 实弹验收通过（元培 2026-11-27 人工验收，inbox 报告：5 PASS / 1 项为 D5=b 预期内未实现非回归；ask_user 两次实弹 + 审批链路 + permissions.json alwaysAllowed 免弹窗直通 + 拒绝路径，TODO #49 闭环）；/model 补验闭环——`ChatApprovalHookAttachmentTests` 2/2（helper 行为锁定 = 双构造点含 /model 重建）+ 运行时观察（源会话 cf0638a0cc76 热切换后响应正常、上下文/记忆/todo 无丢失 = HandleModelSwitchAsync 与 AddHook 路径无异常）。
+
+
 
 - **背景与问题**：Anthropic 长任务失败模式（模型见 todo 有剩余即宣布完成）+ claude-code #55754 stop hook 无限 block 事故 → 轻推必须有上限。设计定稿 `docs/architecture/stop-decision-design.md`（§4.10 分步、§4.5 判据、§4.6 Source 语义）。
 - **核心机制**：模型停止（无 tool call）→ `StopDecisionPipeline` 评估策略 → `TodoStopPolicy` 查 todos.json 有 pending/in_progress → 以 user role + `<system-reminder>` 注入轻推（`Source=SystemInjection`，存储保留、LLM 投影丢弃）。Step 1 仅 Soft 档：轻推 1 次后模型再停即放行（`NudgedThenStopped`）。
@@ -542,7 +555,8 @@ Default IPC run 派生的任何子进程都不得继承宿主 stdin：spawn 必�
 
 ### 当前待办
 
-1. **Subagent 权限补齐（#34 S2）** — per-agent deny patterns、拒绝原因枚举化、`insighta subagents` 命令面查漏。审批透传 v1 已落地（#41），chat 侧透传与 run 级集成测试是其后续。
+1. **AgentFactory 通道无关化收尾（refactor/agentfactory-kernel）** — 代码与测试全绿（1152）+ chat 实弹验收通过（含 /model 补验 `ChatApprovalHookAttachmentTests` 2/2），剩双 commit 提交（①③④⑤ 一个、②串行 clamp 独立一个，等元培指令）。`IsInteractiveSession` 长期移除方向记 TODO.md #50。
+2. **Subagent 权限补齐（#34 S2）** — per-agent deny patterns、拒绝原因枚举化、`insighta subagents` 命令面查漏。审批透传 v1 已落地（#41），chat 侧透传与 run 级集成测试是其后续。
 2. **审批透传后续（#41）** — run 级自动化集成测试（RunProtocolTests 锁实弹路径）；chat 侧 Passthrough（先补既有串行+Live 实机回归，再 Live 暂停 + 提示锁 + TerminalSubagentChannel）；config 命令面（元培手动）。desktop source 身份展示已完成（见「Subagent 审批透传」节）。
 3. **desktop §5 接线（另库）——已完成**（元培 2026-11-19 确认基于 details 消费）；start 占位判名点已随 delegate 合并改为数组优先（见「工具面收束」节）。剩余：回放旧会话的 delegate_batch 帧已有兜底，无需额外工作。
 4. **CLI 命令面与健壮性** — #40 根 --help 子命令清单；#38 sessions delete 文件锁友好提示；#29 遗留 chat 管道 stdin crash；#35 遗留 BOM 读取加固（待拍板）。
@@ -556,6 +570,8 @@ Default IPC run 派生的任何子进程都不得继承宿主 stdin：spawn 必�
 Agent 服务生命周期已明确：当前 Agent 私有 Provider 只支持 Singleton 和 Transient，不支持 Scoped；约定见 `docs/architecture/agent-service-lifetime.md`。
 
 ## 最近验证
+
+- 2026-11-27：AgentFactory 通道无关化（refactor/agentfactory-kernel）——构建绿 + 全量 1152 全绿（Agent 595 / Cli 268 / Subagents 96 / LLM 142 / Orchestrator 51，新增判据矩阵与豁免一致性测试）+ lint verify 过（-Include 全部改动文件）。chat 实弹待元培人工验收（审批 / ask_user / /model 后 hook 存续）。详见「AgentFactory 通道无关化」节。
 
 - 2026-11-25（晚）：bash guard 第二轮实弹（会话内直接执行，10 例全拦截零穿透）。判别命令确认会话即新 CLI；guard 层 3 例 / deny_list 1 例 / 模型层 6 例；format 双条件语义实弹确认（`Get-Date -Format o` 放行、`format X:` 拦截）；夹具完整性事后校验无损。全量测试 Agent.Tests 559 / Cli.Tests 241 绿。详见 security-design.md §10 第二轮记录。
 
