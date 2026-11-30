@@ -574,6 +574,9 @@
   <data name="ChatContextCleared" xml:space="preserve">
     <value>Context cleared</value>
   </data>
+  <data name="ChatStdinUnavailableFormat" xml:space="preserve">
+    <value>Standard input is not readable (redirected or non-interactive); exiting the chat session. ({0})</value>
+  </data>
   <data name="ChatModelUsageHint" xml:space="preserve">
     <value>Usage: /model provider/model_key thinking (thinking: default, fast, off, balance, deep; omitted = default)</value>
   </data>
