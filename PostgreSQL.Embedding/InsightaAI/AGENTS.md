@@ -411,11 +411,11 @@ Default IPC run 派生的任何子进程都不得继承宿主 stdin：spawn 必�
 
 ### 当前待办
 
-1. **AgentFactory 通道无关化收尾（refactor/agentfactory-kernel）** — 代码与测试全绿（1152）+ chat 实弹验收通过（含 /model 补验 `ChatApprovalHookAttachmentTests` 2/2），剩双 commit 提交（①③④⑤ 一个、②串行 clamp 独立一个，等元培指令）。`IsInteractiveSession` 长期移除方向记 TODO.md #50。
+1. **AgentFactory 通道无关化——已完成并合入主线**（2026-11-30 元培指令 merge `f1d20de` 进 research/desktop-ui，--no-ff 无冲突；工作分支 refactor/agentfactory-kernel 保留）。`IsInteractiveSession` 长期移除方向记 TODO.md #50。
 2. **Subagent 权限补齐（#34 S2）** — per-agent deny patterns、拒绝原因枚举化、`insighta subagents` 命令面查漏。审批透传 v1 已落地（#41），chat 侧透传与 run 级集成测试是其后续。
 2. **审批透传后续（#41）** — run 级自动化集成测试（RunProtocolTests 锁实弹路径）；chat 侧 Passthrough（先补既有串行+Live 实机回归，再 Live 暂停 + 提示锁 + TerminalSubagentChannel）；config 命令面（元培手动）。desktop source 身份展示已完成（见「Subagent 审批透传」节）。
 3. **desktop §5 接线（另库）——已完成**（元培 2026-11-19 确认基于 details 消费）；start 占位判名点已随 delegate 合并改为数组优先（见「工具面收束」节）。剩余：回放旧会话的 delegate_batch 帧已有兜底，无需额外工作。
-4. **CLI 命令面与健壮性** — #40 根 --help 子命令清单；#38 sessions delete 文件锁友好提示；#29 遗留 chat 管道 stdin crash；#35 遗留 BOM 读取加固（待拍板）。
+4. **CLI 命令面与健壮性** — #40 根 --help（2026-11-18 已修，当时清单未同步）、#29 chat 管道 stdin crash（2026-11-30 已修）、#53 StopDecision 注入文本换行符（2026-11-30 已修）、#38 sessions delete 文件锁提示（b2808d2）、#35 BOM 加固（#48 ReadAllBytesSafe 已闭环）；剩余 #54 空会话目录惰性创建时机排查（低优先）。
 5. **Memory 自动注入校准** — 用本地候选筛选日志和真实会话调整初始覆盖门槛。
 6. **Hook 事件契约** — 细化取消/中止场景（`DoneReason.Aborted`、`OperationCanceledException`）。
 7. **Telemetry** — Agent Dashboard 补 Turn 指标、Jaeger Trace Drilldown；低基数行为指标（工具链长度、AskUser 频率、compaction）确认语义后新增。
@@ -428,6 +428,8 @@ Agent 服务生命周期已明确：当前 Agent 私有 Provider 只支持 Singl
 ## 最近验证
 
 
+- 2026-11-30（晚）：#53 模板化迁移——元培指出轻推 feedback 应走提示词模板（它是机制文本中唯一代码内联异类）。新增 Prompts/stop-nudge.txt + stop-fallback.txt，PromptTemplate.Load/LoadAsync 加 NormalizeNewlines（加载层统一 LF，根治 #53 类 bug），TodoStopPolicy 换 RenderAsync。PromptTemplateTests 4 项（含嵌入资源真实加载路径锁 LF），全量 1158 全绿 + lint 绿。**pi-coder 交叉 review（approve，0 Major / 3 Minor / 4 Nit）**：M1 值路径规范化缺口（模型输出的 todo 内容可携带 CRLF）→ Render 对替换值同规则 NormalizeNewlines + 测试锁定；M2 catch 宽度可把渲染器真异常误诊为 stdin 不可用 → RunChatLoopAsync 加 Console.IsInputRedirected 前置判别（catch 降级为中途断开防御）；M3 MaxFeedbackLength=300 会截掉轻推行动指令尾巴（固定文案 ≈240 + 列表 >1-2 项即超）→ 提至 700（截断测试以常量引用自动适应）；N2「新模板带 BOM」经字节级复核为误报（pi review 结论要核实的老教训再次应验）。pi 正面观察：15 个存量模板 10 个 CRLF 保存，CR 一直漏进 prompt 与 Layer 4 文本，本次加载层归一化消灭整类问题（消费者逐一核实行为安全）。修复后全量 1159 全绿（Agent 600）+ lint 绿。todo 清单自主收尾纪律记入长期记忆（轻推 = 一口气跑完清单，非再动一步）。
+- 2026-11-30：CLI 杂项收口（fix/cli-robustness，2026-11-30 凌晨）——前置：元培指令合并 refactor/agentfactory-kernel → research/desktop-ui（f1d20de --no-ff）+ 拉新分支。#53 注入文本换行符：根因修正为 raw string literal 吃源文件 CRLF（非 TODO 原猜测的 Environment.NewLine），显式 \n 拼接 + TodoStopPolicyTests 补 DoesNotContain("\r") 锁定（Stop 6/6）。#29 chat 管道 stdin crash：RunChatLoopAsync 的 PromptUser 处捕获 InvalidOperationException/IOException（栈顶 Spectre DefaultInput）+ ChatStdinUnavailableFormat 双语提示，实弹 `'' | chat` → 友好退出 exit 0（修复前 exit 1 异常栈）；未补单测（_renderer 硬编码 + 方法 private，构造成本超修复本身）。#40 核实已在 2026-11-18 修复（清单滞后纠正）。#54 补实证：crash 残留空会话目录坐实（d8101cdfafb6 等，已清理），全量盘点 11 个空目录跨月积累（最早 2026-07-09）。教训重演：inline python -c 在 PowerShell 传输层剥 \r\n 字面序列产出假结果，验证一律走 .py 脚本文件；同文件多 edit 必须串行（第 2 次触发）；edit_file 的 freshness 只在当轮有效（read 与 edit 跨轮即失效）。
 - 2026-11-27：stop 判定 + 双通道自主实弹验证（Insighta 独立执行，full-access）——T1 stop 轻推全链路 PASS（system_injection 注入落盘 + NudgedThenStopped 放行 + 官方脚本判定 PASS）、T2 full_access 无人值守 PASS（零审批 + delegate ad-hoc 子代理）、T3 resume 权限持久化零审批 PASS、T4 chat 管道 stdin 确认为 #29 已知遗留非新回归；新发现 TODO #51（run stdout broken pipe 挂死，两次复现）、#52（TodoStopPolicy 判据可被模型全表替换架空）、#53/#54。报告结论已提炼进 TODO.md，验证工作区 D:\test\verify-20261127。
 - 2026-11-27：AgentFactory 通道无关化（refactor/agentfactory-kernel）——构建绿 + 全量 1152 全绿（Agent 595 / Cli 268 / Subagents 96 / LLM 142 / Orchestrator 51，新增判据矩阵与豁免一致性测试）+ lint verify 过（-Include 全部改动文件）。chat 实弹已验收（2026-11-27 元培人工：审批 / ask_user / permissions.json 直通 / 拒绝路径，5 PASS / 1 项 D5=b 预期内）。详见「AgentFactory 通道无关化」节。
 
