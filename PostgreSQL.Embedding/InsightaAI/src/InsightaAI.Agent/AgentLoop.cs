@@ -29,6 +29,7 @@ public sealed class AgentLoop
     private readonly ToolCallExecutor _toolCallExecutor;
     private readonly Func<CancellationToken, Task<string>> _systemPromptBuilder;
     private readonly ILogger? _logger;
+    private readonly Stop.StopDecisionPipeline? _stopPipeline;
 
     public AgentLoop(
         AgentConfig config,
@@ -36,7 +37,8 @@ public sealed class AgentLoop
         ToolRegistry toolRegistry,
         ToolCallExecutor toolCallExecutor,
         Func<CancellationToken, Task<string>> buildSystemPrompt,
-        ILogger? logger = null)
+        ILogger? logger = null,
+        Stop.StopDecisionPipeline? stopPipeline = null)
     {
         ArgumentNullException.ThrowIfNull(config);
         ArgumentNullException.ThrowIfNull(llmClient);
@@ -50,6 +52,7 @@ public sealed class AgentLoop
         _toolCallExecutor = toolCallExecutor;
         _systemPromptBuilder = buildSystemPrompt;
         _logger = logger;
+        _stopPipeline = stopPipeline;
     }
 
     /// <summary>
@@ -66,6 +69,11 @@ public sealed class AgentLoop
         // 上一份已上报的上下文占用估算（token）。RunAsync 每次调用即一个新 turn，
         // 局部变量天然实现「turnStart 重置为 0」的去抖语义。
         var lastReportedContextUsage = 0;
+
+        // Stop 判定收束状态（stop-decision-design.md §4.7）：管线 per-turn 实例内部跟踪
+        // 拒绝记录，撞 MaxToolRounds 时据此区分 MaxRounds 与 MaxRoundsWithUnfinishedWork。
+        var endReason = Stop.TurnEndReason.Natural;
+        var unfinishedSummary = (string?)null;
 
         // 发送开始事件（Input 取刚追加的用户消息，供宿主渲染用户行）
         var lastMessage = context.Messages.Count > 0 ? context.Messages[^1] : null;
@@ -262,8 +270,14 @@ public sealed class AgentLoop
                             round, _config.Id);
 
                         stopwatch.Stop();
+                        // 止损是产出失败路径而非模型停止决策，但若管线已发生轻推，
+                        // 收束原因与未完成摘要必须保留给宿主（NudgedThenStopped + summary），
+                        // 否则 desktop 无法提示"任务未完成"（pi review Major#2 同源）。
+                        endReason = _stopPipeline?.CurrentReasonHint ?? endReason;
+                        unfinishedSummary ??= _stopPipeline?.UnfinishedWorkSummary;
                         yield return CreateCompletedTurnEndEvent(
-                            context, totalUsage, stopwatch, round, assistantMessage, wasTruncated);
+                            context, totalUsage, stopwatch, round, assistantMessage, wasTruncated,
+                            endReason, unfinishedSummary);
                         yield break;
                     }
 
@@ -284,10 +298,41 @@ public sealed class AgentLoop
                     break;
                 }
 
+                // Stop 判定（stop-decision-design.md §4.3）：模型想停 → 询问管线是否放行。
+                // 最后一轮同样询问：无下一轮可 continue，但收束原因必须经过管线
+                // （越界放行 + ReasonHint 感知轻推状态），否则 NudgedThenStopped 会被
+                // 静默抹平为 Natural（pi review Major#2）。空文本止损出口不询问，
+                // 单独读管线状态（见上方止损分支）。管线为 null = 未装配，行为零变化。
+                if (_stopPipeline is not null)
+                {
+                    var verdict = await _stopPipeline.EvaluateAsync(
+                        round, _config.MaxToolRounds, assistantMessage, cancellationToken);
+                    if (!verdict.AllowStop && verdict.InjectionMessage is not null)
+                    {
+                        // History 模式注入：入历史 + 落 MessageRecord（Source=SystemInjection），
+                        // 消耗一个新 round，受 MaxToolRounds 总护栏约束。
+                        await context.AddMessageAsync(verdict.InjectionMessage);
+                        continue;
+                    }
+
+                    if (!verdict.AllowStop)
+                    {
+                        // 病态防御（pi review Nit#11）：策略拒绝但无注入消息（策略契约违规）——
+                        // 当放行处理，Debug 留痕便于发现管线/策略实现漂移。
+                        _logger?.LogDebug(
+                            "Stop check of agent {AgentId} rejected without injection message; treating as allow-stop.",
+                            _config.Id);
+                    }
+
+                    endReason = verdict.ReasonHint;
+                    unfinishedSummary = verdict.UnfinishedWorkSummary;
+                }
+
                 // 无工具调用，Agent 完成
                 stopwatch.Stop();
                 yield return CreateCompletedTurnEndEvent(
-                    context, totalUsage, stopwatch, round, assistantMessage, wasTruncated);
+                    context, totalUsage, stopwatch, round, assistantMessage, wasTruncated,
+                    endReason, unfinishedSummary);
                 yield break;
             }
 
@@ -325,7 +370,8 @@ public sealed class AgentLoop
         }
 
         // 超过最大轮次，让 LLM 生成最终回复
-        await foreach (var evt in HandleMaxRoundsExceededAsync(context, totalUsage, stopwatch, cancellationToken))
+        await foreach (var evt in HandleMaxRoundsExceededAsync(
+            context, totalUsage, stopwatch, _stopPipeline, cancellationToken))
         {
             yield return evt;
         }
@@ -338,12 +384,18 @@ public sealed class AgentLoop
         ILoopContext context,
         TokenUsage totalUsage,
         Stopwatch stopwatch,
+        Stop.StopDecisionPipeline? stopPipeline,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
 
         var snapshot = context.Messages.ToList();
         var prompt = await PromptTemplate.RenderAsync("reached-max-rounds");
-        snapshot.Add(Message.FromUser(prompt));
+        // 统一注入管线（RequestProjection 模式，stop-decision-design.md §4.6）：
+        // SystemInjection 标记 + system-reminder 包裹，仅进请求快照、不入历史。
+        // stopPipeline 未装配时退回裸 FromUser（保持旧会话/旧测试行为零变化）。
+        snapshot.Add(stopPipeline is not null
+            ? stopPipeline.CreateProjectionInjection(prompt)
+            : Message.FromUser(prompt));
 
         // 最后一次调用 LLM 获取总结
         var finalRequest = new LlmRequest
@@ -430,7 +482,11 @@ public sealed class AgentLoop
                 EstimatedContextTokens = context.EstimateTokens(),
                 MaxContextTokens = context.MaxContextTokens,
                 AvailableInputTokens = context.AvailableInputTokens,
-                WasTruncated = finalResponse.FinishReason == DoneReason.MaxTokens
+                WasTruncated = finalResponse.FinishReason == DoneReason.MaxTokens,
+                Reason = stopPipeline is { SawRejection: true }
+                    ? Stop.TurnEndReason.MaxRoundsWithUnfinishedWork
+                    : Stop.TurnEndReason.MaxRounds,
+                UnfinishedWorkSummary = stopPipeline?.UnfinishedWorkSummary
             }
         };
     }
@@ -466,10 +522,11 @@ public sealed class AgentLoop
             }
         };
 
-    /// <summary>构造成功完成的回合结束事件（正常文本完成与止损收束共用）。</summary>
+    /// <summary>构造成功完成的回合结束事件（正常文本完成与止损收束共用）。收束原因默认 Natural。</summary>
     private static AgentTurnEndEvent CreateCompletedTurnEndEvent(
         ILoopContext context, TokenUsage usage, Stopwatch stopwatch, int round,
-        Message assistantMessage, bool wasTruncated) => new()
+        Message assistantMessage, bool wasTruncated,
+        Stop.TurnEndReason reason = Stop.TurnEndReason.Natural, string? unfinishedWorkSummary = null) => new()
         {
             AgentId = context.AgentId,
             Result = new AgentResult
@@ -482,7 +539,9 @@ public sealed class AgentLoop
                 EstimatedContextTokens = context.EstimateTokens(),
                 MaxContextTokens = context.MaxContextTokens,
                 AvailableInputTokens = context.AvailableInputTokens,
-                WasTruncated = wasTruncated
+                WasTruncated = wasTruncated,
+                Reason = reason,
+                UnfinishedWorkSummary = unfinishedWorkSummary
             }
         };
 

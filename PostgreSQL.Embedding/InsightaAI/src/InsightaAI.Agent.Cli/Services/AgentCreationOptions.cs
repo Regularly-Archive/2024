@@ -37,14 +37,27 @@ public sealed record AgentCreationOptions
     /// <summary>Host-validated user identity for this Agent instance.</summary>
     public string? UserId { get; init; }
     /// <summary>
-    /// Whether this Agent may request interactive confirmation for selected tools.
-    /// Hosts must set this to false for statically preauthorized subagents.
+    /// Whether an interactive terminal is in the loop for this session (blocking prompts
+    /// possible: chat's approval hook and ask_user). Drives tool-serialization in the
+    /// factory (interactive + Default → serial, TODO #49) and the subagent parallel-forcing
+    /// branch. Hosts must set this to false for statically preauthorized subagents and for
+    /// run (IPC approval is id-keyed, no terminal). Renamed from
+    /// EnableInteractiveToolPermission: after approval-hook attachment moved to the channel
+    /// owners (chat/run applications), this flag no longer controls any hook — it only
+    /// describes the session's terminal situation.
     /// </summary>
-    public bool EnableInteractiveToolPermission { get; init; } = true;
+    /// <remarks>
+    /// LONG-TERM: slated for removal (docs/TODO.md #50). Tool-execution scheduling is a
+    /// channel decision just like approval-hook attachment; once hosts pass the final
+    /// policy instead of a capability hint, this bool and the factory-side derivation
+    /// disappear. Until then keep the fail-toward-serialization default (true): a chat
+    /// site forgetting to opt out degrades to serial (safe), never parallel (TODO #49).
+    /// </remarks>
+    public bool IsInteractiveSession { get; init; } = true;
     /// <summary>
     /// Tool permission policy (permission-policy-design.md §4.2). Answers "whether to
-    /// ask at all" — orthogonal to <see cref="EnableInteractiveToolPermission"/> which
-    /// answers "whether a channel exists". FullAccess skips approval hooks entirely and
+    /// ask at all" — orthogonal to <see cref="IsInteractiveSession"/> which answers
+    /// "whether a terminal is in the loop". FullAccess skips approval hooks entirely and
     /// degrades ask_user to a no-op; SecurityPolicyHook (deny_list) still applies.
     /// </summary>
     public PermissionPolicy PermissionPolicy { get; init; } = PermissionPolicy.Default;

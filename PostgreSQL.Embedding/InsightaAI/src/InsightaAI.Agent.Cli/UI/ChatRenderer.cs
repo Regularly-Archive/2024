@@ -1,5 +1,6 @@
-using InsightaAI.Agent.Cli.Localization;
+﻿using InsightaAI.Agent.Cli.Localization;
 using InsightaAI.Agent.Storage;
+using InsightaAI.Agent.Stop;
 using Spectre.Console;
 
 namespace InsightaAI.Agent.Cli.UI;
@@ -11,6 +12,7 @@ public class ChatRenderer
 {
     private const string RoleUser = "user";
     private const string RoleAssistant = "assistant";
+    private const string SourceSystemInjection = "system_injection";
 
     /// <summary>
     /// 显示欢迎信息。thinking 为归一化档位（default/fast/off/balance/deep），
@@ -48,6 +50,18 @@ public class ChatRenderer
         var text = message.Content.OfType<TextContent>().FirstOrDefault()?.Text ?? "";
         if (string.IsNullOrEmpty(text)) return;
 
+        // 系统注入（stop 轻推等）绝不渲染成用户气泡（stop-decision-design.md §4.6）：
+        // 灰色 ◇ 行 + 剥离 reminder 标签，与桌面 system note 形态对齐。
+        if (message.Source == SourceSystemInjection)
+        {
+            AnsiConsole.WriteLine();
+            var writer = new HangingIndentWriter(AnsiConsole.Console, "[grey]◇ [/]", "  ");
+            writer.Write($"[grey]{Markup.Escape(StripReminderTags(text))}[/]");
+            writer.EnsureLineBreak();
+            AnsiConsole.WriteLine();
+            return;
+        }
+
         if (message.Role == RoleUser)
         {
             AnsiConsole.WriteLine();
@@ -64,6 +78,11 @@ public class ChatRenderer
             AnsiConsole.WriteLine();
         }
     }
+
+    private static string StripReminderTags(string text) => text
+        .Replace(StopDecisionPipeline.ReminderOpenTag + "\n", string.Empty, StringComparison.Ordinal)
+        .Replace("\n" + StopDecisionPipeline.ReminderCloseTag, string.Empty, StringComparison.Ordinal)
+        .Trim();
 
     /// <summary>
     /// 提示用户输入（支持多行：粘贴换行不会触发提交，Shift+Enter 手动换行，Enter 发送）

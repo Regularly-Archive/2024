@@ -214,7 +214,7 @@ public sealed class RunApplication
                     SkillRegistry = _runtime.CreateSkillRegistry(),
                     SummaryService = _runtime.CreateSummaryService(_auth, modelReference: secondaryRef),
                     McpRegistry = _runtime.CreateMcpRegistry(),
-                    EnableInteractiveToolPermission = false,
+                    IsInteractiveSession = false,
                     ThinkingPreference = primaryThinking,
                     VisionModelOverride = visionRef,
                     SessionId = session.SessionId,
@@ -439,7 +439,7 @@ public sealed class RunApplication
             SkillRegistry = _runtime.CreateSkillRegistry(),
             SummaryService = _runtime.CreateSummaryService(auth, modelReference),
             McpRegistry = _runtime.CreateMcpRegistry(),
-            EnableInteractiveToolPermission = false,
+            IsInteractiveSession = false,
             // profile 隐含 FullAccess（静态预授权，设计 §2 矩阵）；显式 Default 已在 ValidateRequest 拒绝。
             PermissionPolicy = PermissionPolicy.FullAccess,
             CapabilityOptions = capabilities,

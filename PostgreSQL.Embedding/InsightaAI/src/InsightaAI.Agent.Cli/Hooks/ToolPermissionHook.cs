@@ -7,6 +7,7 @@ using InsightaAI.Agent.Cli.Extensions;
 using InsightaAI.Agent.Cli.Localization;
 using InsightaAI.Agent.Cli.Models;
 using InsightaAI.Agent.Hooks;
+using InsightaAI.Agent.Tools;
 using Spectre.Console;
 
 namespace InsightaAI.Agent.Cli.Hooks;
@@ -35,6 +36,14 @@ public class ToolPermissionHook : IToolHook
         string arguments,
         ToolExecutionContext context)
     {
+        // Defense-in-depth: the terminal approval list deliberately omits the default-allow
+        // tier and ask_user, but that safety is "by omission" — one edit to the list would
+        // silently start gating them. The shared guard keeps the invariant local to the hook.
+        if (ApprovalGateExemptions.IsApprovalExempt(toolName))
+        {
+            return Task.FromResult(ToolHookResult.Allow);
+        }
+
         return Task.FromResult(PromptForPermission(toolName, arguments));
     }
 

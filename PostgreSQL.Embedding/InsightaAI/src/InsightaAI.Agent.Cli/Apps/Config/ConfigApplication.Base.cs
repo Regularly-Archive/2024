@@ -43,6 +43,7 @@ public sealed partial class ConfigApplication
                 AnsiConsole.MarkupLine($"max_tool_rounds      = {config.MaxToolRounds}");
                 AnsiConsole.MarkupLine($"enable_builtin_tools = {config.EnableBuiltInTools}");
                 AnsiConsole.MarkupLine($"parallel_tool_execution = {config.ParallelToolExecution}");
+                AnsiConsole.MarkupLine($"enable_stop_check    = {config.EnableStopCheck}");
                 AnsiConsole.MarkupLine($"envs                 = {JsonSerializer.Serialize(config.Envs)}");
                 AnsiConsole.MarkupLine($"security             = {JsonSerializer.Serialize(config.Security)}");
                 AnsiConsole.MarkupLine($"model_defaults       = {Markup.Escape(FormatModelSelectionSet(config.ModelDefaults))}");
@@ -161,6 +162,7 @@ public sealed partial class ConfigApplication
 
             case "enable_builtin_tools":
             case "parallel_tool_execution":
+            case "enable_stop_check":
                 {
                     if (!bool.TryParse(value, out var flag))
                     {
@@ -171,9 +173,13 @@ public sealed partial class ConfigApplication
                     {
                         config.EnableBuiltInTools = flag;
                     }
-                    else
+                    else if (key == "parallel_tool_execution")
                     {
                         config.ParallelToolExecution = flag;
+                    }
+                    else
+                    {
+                        config.EnableStopCheck = flag;
                     }
 
                     break;
@@ -271,6 +277,7 @@ public sealed partial class ConfigApplication
             case "max_tool_rounds": value = config.MaxToolRounds; return true;
             case "enable_builtin_tools": value = config.EnableBuiltInTools; return true;
             case "parallel_tool_execution": value = config.ParallelToolExecution; return true;
+            case "enable_stop_check": value = config.EnableStopCheck; return true;
             case "subagent.approval": value = config.Subagent.Approval.ToString().ToLowerInvariant(); return true;
             case "subagent.max_delegations": value = config.Subagent.MaxDelegations; return true;
             case "subagent.max_concurrency": value = config.Subagent.MaxConcurrency; return true;

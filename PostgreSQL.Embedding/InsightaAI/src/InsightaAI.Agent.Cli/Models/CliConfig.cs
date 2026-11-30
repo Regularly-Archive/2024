@@ -450,6 +450,13 @@ public class CliConfig
     public bool ParallelToolExecution { get; set; } = true;
 
     /// <summary>
+    /// Stop 判定开关（stop-decision-design.md）：todo 有未完成项时模型想停会被轻推继续。
+    /// 用户配置面唯一开关（全局）；策略集合与 Soft/Hard 档位归宿主装配，未装配时无效果。
+    /// </summary>
+    [JsonPropertyName("enable_stop_check")]
+    public bool EnableStopCheck { get; set; } = false;
+
+    /// <summary>
     /// 子代理治理配置（subagent-config-design.md）。与 PermissionPolicy 不同，
     /// 它可以入 config：Silent 是静态预授权基线，任何配置值只会从基线收紧控制，
     /// 不存在静默放宽方向；且它治理的是 Insighta 内部委派，不是宿主任务级授权，

@@ -167,8 +167,10 @@ public sealed class AgentFactoryTests
     }
 
     [Fact]
-    public async Task CreateAsync_PreAuthorizedAgent_ShouldSkipInteractivePermissionButKeepSecurityHook()
+    public async Task CreateAsync_FactoryIsChannelAgnostic_NeverAttachesApprovalHook()
     {
+        // 审批 hook 归通道所有者（chat 挂 ToolPermissionHook / run 挂 IpcPermissionHook）——
+        // factory 无论交互与否都不挂任何审批 hook；SecurityPolicyHook 是唯一无条件底线。
         var storage = new JsonlMessageStorage(Path.Combine(Path.GetTempPath(), "insighta-agent-permission-tests", Guid.NewGuid().ToString("N")));
         using var loggerFactory = LoggerFactory.Create(_ => { });
         using var llmClient = new MockLlmClient();
@@ -183,7 +185,36 @@ public sealed class AgentFactoryTests
             ToolRegistry = new ToolRegistry(),
             SkillRegistry = new SkillRegistry(),
             SummaryService = new SummaryService(new SummaryOptions { Model = "test/model", ClientFactory = _ => new MockLlmClient() }),
-            EnableInteractiveToolPermission = false
+            IsInteractiveSession = false
+        });
+
+        var hooks = GetToolHooks(agent);
+
+        Assert.DoesNotContain(hooks, hook => hook is ToolPermissionHook);
+        Assert.Contains(hooks, hook => hook is SecurityPolicyHook);
+    }
+
+    [Fact]
+    public async Task CreateAsync_InteractiveSession_FactoryStillDoesNotAttachApprovalHook()
+    {
+        // 对称断言：交互会话的审批 hook 由 ChatApplication.CreateAgentAsync 在应用层挂载，
+        // factory 不因 IsInteractiveSession=true 回归挂载行为（通道无关性锁双向）。
+        var storage = new JsonlMessageStorage(Path.Combine(Path.GetTempPath(), "insighta-agent-permission-interactive-tests", Guid.NewGuid().ToString("N")));
+        using var loggerFactory = LoggerFactory.Create(_ => { });
+        using var llmClient = new MockLlmClient();
+        var factory = new AgentFactory(storage, loggerFactory, new InsightaAI.LLM.LlmClientFactory());
+
+        using var agent = await factory.CreateAsync(new AgentCreationOptions
+        {
+            Config = new CliConfig { PrimaryModel = "test/model" },
+            Auth = new AuthConfig(),
+            LlmClient = llmClient,
+            Model = new ModelEntry { ModelId = "test-model", MaxTokens = 128, ContextWindow = 4096 },
+            ToolRegistry = new ToolRegistry(),
+            SkillRegistry = new SkillRegistry(),
+            SummaryService = new SummaryService(new SummaryOptions { Model = "test/model", ClientFactory = _ => new MockLlmClient() }),
+            IsInteractiveSession = true,
+            PermissionPolicy = PermissionPolicy.Default
         });
 
         var hooks = GetToolHooks(agent);
@@ -209,7 +240,7 @@ public sealed class AgentFactoryTests
             ToolRegistry = new ToolRegistry(),
             SkillRegistry = new SkillRegistry(),
             SummaryService = new SummaryService(new SummaryOptions { Model = "test/model", ClientFactory = _ => new MockLlmClient() }),
-            EnableInteractiveToolPermission = false
+            IsInteractiveSession = false
         });
 
         Assert.True(agent.Config.ParallelToolExecution);
@@ -232,7 +263,7 @@ public sealed class AgentFactoryTests
             ToolRegistry = new ToolRegistry(),
             SkillRegistry = new SkillRegistry(),
             SummaryService = new SummaryService(new SummaryOptions { Model = "test/model", ClientFactory = _ => new MockLlmClient() }),
-            EnableInteractiveToolPermission = false,
+            IsInteractiveSession = false,
             AgentConfigOverride = new AgentConfig
             {
                 Id = "subagent",

@@ -63,6 +63,11 @@ public static class MessageConverters
             ToolName = message.ToolName,
             ToolResultState = message.ToolResultState,
             Details = message.Details,
+            Source = message.Source switch
+            {
+                (MessageSource?)MessageSource.SystemInjection => "system_injection",
+                _ => null
+            },
             CreatedAt = message.Timestamp.UtcDateTime,
         };
     }
@@ -96,11 +101,14 @@ public static class MessageConverters
             _ => new TextBlock { Text = "" }
         }).ToList();
 
+        // Source 读回：所有 role 分支共用（SystemInjection 恒为 user role，但防御性带全）。
+        var source = record.Source == "system_injection" ? MessageSource.SystemInjection : (MessageSource?)null;
+
         return record.Role switch
         {
-            RoleUser => new Message { Id = record.Id, Role = MessageRole.User, Content = contentBlocks.ToArray(), Timestamp = record.CreatedAt },
-            RoleAssistant => new Message { Id = record.Id, Role = MessageRole.Assistant, Content = contentBlocks.ToArray(), Timestamp = record.CreatedAt },
-            "system" => new Message { Id = record.Id, Role = MessageRole.System, Content = contentBlocks.ToArray(), Timestamp = record.CreatedAt },
+            RoleUser => new Message { Id = record.Id, Role = MessageRole.User, Content = contentBlocks.ToArray(), Timestamp = record.CreatedAt, Source = source },
+            RoleAssistant => new Message { Id = record.Id, Role = MessageRole.Assistant, Content = contentBlocks.ToArray(), Timestamp = record.CreatedAt, Source = source },
+            "system" => new Message { Id = record.Id, Role = MessageRole.System, Content = contentBlocks.ToArray(), Timestamp = record.CreatedAt, Source = source },
             "tool" => new Message
             {
                 Id = record.Id,
@@ -110,9 +118,10 @@ public static class MessageConverters
                 Content = contentBlocks.ToArray(),
                 ToolResultState = record.ToolResultState,
                 Details = record.Details,
-                Timestamp = record.CreatedAt
+                Timestamp = record.CreatedAt,
+                Source = source
             },
-            _ => new Message { Id = record.Id, Role = MessageRole.User, Content = contentBlocks.ToArray(), Timestamp = record.CreatedAt }
+            _ => new Message { Id = record.Id, Role = MessageRole.User, Content = contentBlocks.ToArray(), Timestamp = record.CreatedAt, Source = source }
         };
     }
 }

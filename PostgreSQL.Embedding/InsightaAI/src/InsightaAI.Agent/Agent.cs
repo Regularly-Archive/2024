@@ -682,8 +682,17 @@ public class Agent : IDisposable
             handler = ToolCallHandlerProxyFactory(handler);
         var toolCallExecutor = new ToolCallExecutor(_config.Id, sessionId, handler, _serviceProvider);
         var llmClient = LlmClientProxyFactory != null ? LlmClientProxyFactory(_llmClient) : _llmClient;
+        // Stop 判定管线（stop-decision-design.md §4.2）：宿主装配 StopDecisionOptions 时创建
+        // per-turn 管线实例（携带 sessionId，策略经 StopEvaluationContext 读取状态源）。
+        // 未装配 = null = AgentLoop 行为零变化。
+        Stop.StopDecisionPipeline? stopPipeline = null;
+        var stopOptions = _serviceProvider.GetService<Stop.StopDecisionOptions>();
+        if (stopOptions is not null)
+        {
+            stopPipeline = new Stop.StopDecisionPipeline(stopOptions, sessionId, _logger);
+        }
         var agentLoop = new AgentLoop(_config, llmClient, _toolRegistry, toolCallExecutor,
-            cancellationToken => BuildSystemPromptAsync(memorySnapshot, todoSnapshot, todoChangedThisTurn, cancellationToken), _logger);
+            cancellationToken => BuildSystemPromptAsync(memorySnapshot, todoSnapshot, todoChangedThisTurn, cancellationToken), _logger, stopPipeline);
 
         // 构建 LoopContext（System Prompt + History + User Input）
         var loopContext = new LoopContext(sessionId, _config.Id, _contextManager);

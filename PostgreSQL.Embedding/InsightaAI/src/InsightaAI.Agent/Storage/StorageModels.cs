@@ -117,6 +117,16 @@ public class MessageRecord
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public object? Details { get; set; }
 
+    /// <summary>
+    /// 消息来源（stop-decision-design.md §4.6）。null 不写字段（旧记录与常规消息
+    /// messages.jsonl 逐字节不变）；"system_injection" = 系统注入，渲染层据此分流。
+    /// 存字符串而非枚举：JSONL/desktop 直读稳定，避免 enum 序列化形态漂移。
+    /// </summary>
+    [SugarColumn(IsNullable = true, Length = 30)]
+    [JsonPropertyName("source")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Source { get; set; }
+
     [JsonPropertyName("created_at")]
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 }

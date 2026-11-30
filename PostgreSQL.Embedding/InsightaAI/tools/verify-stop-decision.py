@@ -1,0 +1,97 @@
+﻿# -*- coding: utf-8 -*-
+"""Stop 判定机制验证脚本（stop-decision-design.md Step 1 实弹验收）
+
+用法: python tools/verify-stop-decision.py <sessionId> [YYYYMMDD]
+判定:
+  [1] 管线装配与判定轨迹（当天全部进程日志 2026MMDD_NNN.log）
+  [2] 注入消息（messages.jsonl 的 system_injection + reminder 标签）
+  [3] 触发时 todo 状态与最终状态
+输出 PASS / NOT TRIGGERED 与证据明细。
+"""
+import json
+import sys
+from datetime import date
+from pathlib import Path
+
+sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+
+args = sys.argv[1:]
+session_id = args[0] if args else ""
+if not session_id:
+    print("usage: python tools/verify-stop-decision.py <sessionId> [YYYYMMDD]")
+    sys.exit(1)
+day = args[1] if len(args) > 1 else date.today().strftime("%Y%m%d")
+
+home = Path.home()
+sess_dir = home / ".insighta" / "sessions" / session_id
+jsonl = sess_dir / "messages.jsonl"
+todos_path = sess_dir / "todos.json"
+log_files = sorted((home / ".insighta" / "logs").glob(f"{day}_*.log"))
+
+print(f"=== Stop Decision Verification: {session_id} ({day}) ===\n")
+
+# [1] 管线装配与判定轨迹（日志按进程分文件：YYYYMMDD_NNN.log）
+assembled, rejected, allowed = [], [], []
+for f in log_files:
+    for line in f.read_text(encoding="utf-8", errors="replace").splitlines():
+        if session_id not in line:
+            continue
+        if "Stop decision pipeline assembled" in line:
+            assembled.append(line.strip())
+        elif "Stop check rejected" in line:
+            rejected.append(line.strip())
+        elif "allowing stop" in line:
+            allowed.append(line.strip())
+
+print(f"[1] Log files scanned   : {len(log_files)} (assembled/rejected/allowed for this session)")
+for tag, hits in (("assembled", assembled), ("rejected ", rejected), ("allowed  ", allowed)):
+    print(f"    {tag}: {len(hits)}")
+    for h in hits[:4]:
+        print("     ", h[h.index("[INF]") + 6:][:150] if "[INF]" in h else h[:150])
+
+# [2] 注入消息
+injections = []
+if jsonl.exists():
+    for i, line in enumerate(jsonl.read_text(encoding="utf-8").splitlines()):
+        try:
+            m = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if m.get("source") == "system_injection":
+            text = ""
+            for c in m.get("content") or []:
+                if isinstance(c, dict) and c.get("text"):
+                    text = c["text"]
+                    break
+            has_tag = "<system-reminder>" in text
+            injections.append((i, has_tag, text[:90].replace("\n", " ")))
+
+print(f"\n[2] Injection messages  : {len(injections)} found")
+for idx, has_tag, head in injections:
+    tag = "tag=OK " if has_tag else "tag=MISSING"
+    print(f"    idx {idx} [{tag}] {head}")
+
+# [3] todo 状态
+todos = json.loads(todos_path.read_text(encoding="utf-8")) if todos_path.exists() else None
+if todos:
+    items = todos.get("todos") or []
+    n_pending = sum(1 for t in items if t.get("status") == "pending")
+    n_prog = sum(1 for t in items if t.get("status") == "in_progress")
+    n_done = sum(1 for t in items if t.get("status") == "completed")
+    print(f"\n[3] Final todos         : {n_pending} pending / {n_prog} in_progress / {n_done} completed")
+
+# 判定
+print("\n=== VERDICT ===")
+if injections:
+    tags_ok = all(t[1] for t in injections)
+    print("PASS - policy TRIGGERED: injection(s) landed with system_injection source.")
+    if not tags_ok:
+        print("WARN  - some injection missing <system-reminder> tag (format regression).")
+    if allowed:
+        print("NOTE  - nudge budget path exercised: model stopped again after nudge -> allowed (NudgedThenStopped).")
+elif not assembled:
+    print("FAIL  - no injection AND no assembled log: pipeline not running (old build? switch off?).")
+else:
+    print("NOT TRIGGERED - pipeline alive but never rejected (all stops were allowed).")
+    print("  If todos were fully cleared before stopping, this is CORRECT PASS-THROUGH (natural).")
+    print("  Otherwise check: c) did model really stop with pending/in_progress todos?")
