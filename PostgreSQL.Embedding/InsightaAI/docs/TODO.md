@@ -871,6 +871,14 @@ CliConfig (config.json) ←最终配置链路─ AgentFactory 映射 → AgentCo
 
 **2026-11-30 全量盘点**：sessions 下完全空目录共 **11 个**（无任何文件），最早 2026-07-09、11-25（bash guard 实弹验证日）3 个、11-30（本次复现）2 个——残留是跨月长期积累，非偶发，佐证"会话目录创建早于首条消息落盘"的路径长期存在（chat crash 之外的早期失败入口待查）。旧 9 个空目录保留作排查样本。
 
+### 55. Gemini 单 chunk 多 functionCall 只取第一个（2026-11-30 pi review 发现，官方文档核实后暂缓修复）
+
+**2026-11-30 magpie 实测**（双工具并行探针）：① 非流式 `generateContent` 返回单响应**双 functionCall parts**（`get_weather`+`get_time`，带 OpenAI 风格 id）；② 流式 SSE 把两个调用**分装在两个独立 chunk**（各含一个完整 functionCall part + finishReason chunk），非单 chunk 双 part。当前实现两条路径都不丢：非流式遍历 parts 全收集；流式每 chunk 产出一对 [Start,End] 复合，聚合器按不同 id 收两个调用（泵级测试 `Pump_Should_Aggregate_Two_Chunked_FunctionCalls` 锁定实测形态，聚合 2 个完整 ToolCallBlock）。
+
+**官方文档核实（Google Cloud function calling 文档，2026-11-30）**：并行调用是 Gemini 原生特性（"the model may propose several parallel function calls"），官方形态 = 单响应 parts 数组多个 functionCall part，**Gemini 3 系列激进发射并行调用**；"每 chunk 一个 functionCall"是 magpie 转译层行为而非官方承诺——**原生端点下单 chunk 多 part 导致流式丢第二个调用是真实风险**，暂不修的原因：当前仅接 magpie（分 chunk 形态），风险未兑现。修复路径已验证可行（聚合器无需改动）：流式循环收集全部 functionCall part，产出单个复合含 N 对顺序 [Start,End]（聚合器 pending 覆盖 + id 去重已支持；ContentIndex 恒 0 不撞），改动集中在 `ParseStreamEvent` 流式循环，`MultipleFunctionCalls_TakesFirstOnly` pin 测试改断言。
+
+**附属发现（接原生 Gemini 时要复核）**：① functionResponse 配对规则——v1beta + Gemini 3+ 按 id 配对（无视 parts 顺序，name 仍须匹配否则 400）、无 id 按 name+顺序；本仓库 `ResolveToolCallId` 上游 id 优先 ✅。② 所有 functionResponse 必须放单个 Content 一次性回传，不许跨 turn 交错（Agent 层消息组装的事，接原生端点时检查）。③ Gemini 3 流式引入 `partialArgs` 增量参数形态（litellm PR #23815 佐证），本 adapter 只认完整对象形态。现状 pin 测试：`GeminiTests.ParseStreamEvent_MultipleFunctionCalls_TakesFirstOnly`。
+
 ## 当前优先级
 
 已完成（近期）：stop 判定 Step 1 + AgentFactory 通道无关化合入并完成自主实弹验证（2026-11-27，T1 轻推全链路 / T2 full_access / T3 resume 权限持久化 / T5c 对照组全部 PASS，报告 `D:\test\verify-20261127\REPORT.md`）；#49 chat ask_user 卡住闭环（串行 clamp + 实弹验收）；#38 sessions delete 文件锁（b2808d2）。更早完成项（#17/#12/#35/#36/#37/#41/#34 S1-P2、run Step 3、subagent 投影与单例化、审批透传 v1、实时状态通道）——清单见 git log 与 archives/TODO-archive.md。可观测性后续保留 Agent Dashboard Turn 指标、低基数指标评估和 Jaeger Drilldown（见 observability-design.md §8）。

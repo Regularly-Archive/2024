@@ -215,6 +215,29 @@ internal class DefaultLlmClient : ILlmClient
                     continue;
                 }
 
+                if (parsedEvent is CompositeStreamEvent composite)
+                {
+                    // 复合事件（如 Gemini functionCall 的 Start+End 对）在泵边界展开为
+                    // 标准事件序列，下游（Agent / CLI / desktop）只消费标准事件。
+                    // 复合内按约定不携带 DoneEvent / StreamStartEvent；违规项过滤并告警
+                    // （静默吞 Done 会掩盖上游违约，仍转发则绕过 Done 处理产生双 Done）。
+                    foreach (var evt in composite.Events)
+                    {
+                        if (evt is StreamStartEvent or DoneEvent)
+                        {
+                            _logger?.LogWarning(
+                                "CompositeStreamEvent contains {EventType}, violating the composite contract; filtered at pump boundary.",
+                                evt.Type);
+                            continue;
+                        }
+
+                        yield return evt;
+                    }
+
+                    eventType = null;
+                    continue;
+                }
+
                 if (parsedEvent != null)
                 {
                     // The client owns the protocol-level start event emitted after the HTTP
