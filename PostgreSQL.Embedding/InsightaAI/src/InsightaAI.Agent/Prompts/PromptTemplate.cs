@@ -14,14 +14,14 @@ internal static class PromptTemplate
     /// 加载嵌入资源中的提示词模板
     /// </summary>
     /// <param name="name">文件名（不含扩展名），如 "incremental-summary"</param>
-    /// <returns>模板内容</returns>
+    /// <returns>模板内容（行尾已规范化为 LF）</returns>
     public static async Task<string> LoadAsync(string name)
     {
         var resourceName = $"{Namespace}.{name}.txt";
         using var stream = Assembly.GetManifestResourceStream(resourceName)
             ?? throw new FileNotFoundException($"Embedded resource '{resourceName}' not found.");
         using var reader = new StreamReader(stream);
-        return await reader.ReadToEndAsync();
+        return NormalizeNewlines(await reader.ReadToEndAsync());
     }
 
     /// <summary>
@@ -33,8 +33,15 @@ internal static class PromptTemplate
         using var stream = Assembly.GetManifestResourceStream(resourceName)
             ?? throw new FileNotFoundException($"Embedded resource '{resourceName}' not found.");
         using var reader = new StreamReader(stream);
-        return reader.ReadToEnd();
+        return NormalizeNewlines(reader.ReadToEnd());
     }
+
+    /// <summary>
+    /// 行尾规范化为 LF：模板文件若被编辑器存成 CRLF，CR 会混进渲染结果，与代码内
+    /// 显式 \n 拼接的文本混用（TODO #53——根治点在加载层，不依赖每个 .txt 恰好存为 LF）。
+    /// </summary>
+    public static string NormalizeNewlines(string text) =>
+        text.Replace("\r\n", "\n", StringComparison.Ordinal);
 
     /// <summary>
     /// 加载模板并替换占位符
@@ -100,7 +107,9 @@ internal static class PromptTemplate
             }
 
             builder.Append(template, cursor, start - cursor);
-            builder.Append(value);
+            // 值同样归一化行尾（pi review M1）：todo 清单等替换内容来自模型输出，可能携带
+            // CRLF；只折叠 \r 不触碰花括号，不影响占位符语义。
+            builder.Append(NormalizeNewlines(value));
             cursor = end + closeOffset;
         }
 

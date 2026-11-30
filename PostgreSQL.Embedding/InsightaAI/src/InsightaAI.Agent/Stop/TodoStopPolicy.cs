@@ -1,4 +1,6 @@
+using System.Globalization;
 using InsightaAI.Agent.Context.SystemPrompt;
+using InsightaAI.Agent.Prompts;
 using InsightaAI.Agent.Storage;
 using Microsoft.Extensions.Logging;
 
@@ -59,12 +61,13 @@ public sealed class TodoStopPolicy : IStopDecisionPolicy
         var summary = $"todo: {unfinished.Count(t => t.Status == TodoStatus.Pending)} pending, " +
                       $"{unfinished.Count(t => t.Status == TodoStatus.InProgress)} in_progress";
 
-        var feedback = $"""
-            Your session is about to end, but the todo list has {unfinished.Count} unfinished item(s):
-            {listText}
-            If you are waiting for user input or confirmation, stop here.
-            If work remains, continue now. Do not mark unfinished items as completed just to end the session.
-            """;
+        // 机制文本统一走 PromptTemplate（与 reached-max-rounds / todo-context 同族）；
+        // 模板行尾由加载层规范化，代码侧不再依赖源文件行尾（TODO #53 模板化迁移）。
+        var feedback = await PromptTemplate.RenderAsync("stop-nudge", new Dictionary<string, string>
+        {
+            ["unfinished_count"] = unfinished.Count.ToString(CultureInfo.InvariantCulture),
+            ["todo_list"] = listText
+        });
 
         return StopDecision.Reject(feedback, summary);
     }

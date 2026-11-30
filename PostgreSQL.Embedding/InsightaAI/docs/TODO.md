@@ -564,7 +564,7 @@ CliConfig (config.json) ←最终配置链路─ AgentFactory 映射 → AgentCo
 
 ### 29. Chat resume 不消费会话 thinking override（已完成，2026-11-08） — 正文已归档至 archives/TODO-archive.md，未完子项如下：
 
-- [ ] **chat 非交互 unhandled crash**：chat 无非交互入口（run 才是协议化入口，属设计现状），但管道 stdin 下 `MultiLineTextPrompt` 抛异常一路冒到顶层 unhandled crash（`RunChatLoopAsync` 的 `PromptUser`），应捕获后友好退出。修复量级：小。2026-11-27 验证 T4 复现（`echo | insighta chat --permission-policy full_access` → exit 1 + 异常栈，已排除 `--permission-policy` 参数解析问题）。
+- [x] **chat 非交互 unhandled crash**（已完成，2026-11-30，分支 `fix/cli-robustness`）：`RunChatLoopAsync` 的 `PromptUser` 调用处捕获 `InvalidOperationException`/`IOException`（栈顶为 Spectre `DefaultInput.ReadKeyAsync` 的 "Failed to read input in non-interactive mode"），经新增双语资源 `ChatStdinUnavailableFormat` 提示后友好退出；OCE 非这两种异常的子类，自然穿透走取消语义。未补单测——`_renderer` 是硬编码字段初始化且 `RunChatLoopAsync` private，构造成本超过修复本身，行为验证走实弹：`'' | insighta chat` → 警告 + Session saved + exit 0（修复前 exit 1 + 异常栈）。
 
 ### 30. `run` 非交互模式长 thinking 阶段静默中断（2026-10-23，复现 3/3）
 
@@ -853,13 +853,31 @@ CliConfig (config.json) ←最终配置链路─ AgentFactory 映射 → AgentCo
 - [ ] 对 turn 内清单替换计数，异常频次（如单 turn 多次全表替换且净减少未完成数）注入提醒
 - [ ] 仅记录为已知局限，观察真实会话出现频率后决定
 
-### 53. StopDecision 注入文本换行符混用（2026-11-27 验证发现，小修）
+### 53. StopDecision 注入文本换行符混用（2026-11-27 验证发现，2026-11-30 已修复）
 
-`TodoStopPolicy` 注入的 `<system-reminder>` 文本中：标签与首行用 `\n`，todo 清单行用 `\r\n`（格式化时字符串来源不一致——清单行疑似 `Environment.NewLine`）。不影响功能，统一为 `\n` 即可。定位：`TodoStopPolicy` 构建注入文本处。验证证据：会话 `8d40e12c116f` messages.jsonl line 10。
+~~`TodoStopPolicy` 注入的 `<system-reminder>` 文本中：标签与首行用 `\n`，todo 清单行用 `\r\n`（格式化时字符串来源不一致——清单行疑似 `Environment.NewLine`）。不影响功能，统一为 `\n` 即可。~~
+
+**根因修正（2026-11-30 修复时查明）**：不是 `Environment.NewLine`——`TodoStopPolicy.cs` 是 CRLF 行尾文件，`feedback` 用 raw string literal 构建把源文件 CR 带进了注入文本；`listText`（`string.Join("\n")`）与 `WrapReminder`（显式 `\n`）是 LF，三者混用。副作用顺带消除：`ChatRenderer.StripReminderTags` 只剥标签旁 LF，主体 CRLF 曾会残留在渲染文本里。
+
+**模板化迁移（2026-11-30，元培指出机制文本应走提示词模板）**：feedback 是全部机制文本中唯一的代码内联异类（同族的 todo-context.txt、reached-max-rounds.txt、continue-after-*.txt 都走 `PromptTemplate`）。迁移：新增 `Prompts/stop-nudge.txt`（占位符 `{unfinished_count}` `{todo_list}`）+ `stop-fallback.txt`（`FallbackFeedback` const → 模板 Load）；`PromptTemplate.Load/LoadAsync` 增加 `NormalizeNewlines`（加载层统一 CRLF→LF，根治点从单个代码点上移，未来任何模板 CRLF 保存都无害）；`TodoStopPolicy` 换 `RenderAsync` 渲染。测试：`PromptTemplateTests`（NormalizeNewlines 语义 + 嵌入资源真实加载路径锁 LF/占位符）+ `TodoStopPolicyTests` 的 `DoesNotContain("\r")` 保留。实弹验收挂下次部署周期（测试已覆盖真实嵌入资源加载路径）。
+
+**pi-coder 交叉 review（2026-11-30，approve：0 Major / 3 Minor / 4 Nit）**：M1 值路径规范化缺口——模型输出的 `TodoItem.Content` 可携带 CRLF，#53 症状可经数据路径复发 → `PromptTemplate.Render` 对替换值同规则归一化 + 测试锁定；M2 `RunChatLoopAsync` 的 catch 宽度可把渲染器真异常（#49 家族）误诊为 stdin 不可用 → 加 `Console.IsInputRedirected` 前置判别直接退出（catch 降级为中途断开防御，异常消息仍可见）；M3 `MaxFeedbackLength=300` 截掉轻推行动指令尾巴（stop-nudge 固定文案 ≈240 字符，列表 >1-2 项即截断到丢掉 "If work remains…"）→ 提至 700（截断语义测试以常量引用锁定，自动适应）。N2「新模板带 BOM」字节级复核为误报。pi 正面观察已核实：15 个存量模板 10 个 CRLF 保存，CR 一直漏进 prompt 与 Layer 4 机制文本，加载层归一化消灭整类问题；`PromptTemplate` 全部消费者逐一核查无字节比对依赖，行为安全。修复后定向 27/27 + 全量 1159 全绿 + lint 绿。
 
 ### 54. 空会话目录残留排查（2026-11-27 验证发现，低优先）
 
 `~/.insighta/sessions/e2485be636bf` 目录存在但无 `messages.jsonl`（也无任何文件），来源未明。候选：会话目录创建早于首条消息落盘 + 启动早期失败（如 chat 非交互 crash、run 快速失败）残留。排查方向：会话目录创建时机（是否应该惰性创建到首条消息落盘时）；顺带确认有无同族空目录积累。
+
+**2026-11-30 实证**：#29 修复前的 `'' | insighta chat` crash 复现确认会留下无 `messages.jsonl` 的空会话目录（`d8101cdfafb6` + 另一复现残留），"chat 非交互 crash 残留"候选坐实；两个残留已清理。修复后同命令会正常落盘会话（Session saved 可 resume）。剩余疑点：惰性创建时机仍待查（目录创建先于首条消息落盘的实现点未定位）。
+
+**2026-11-30 全量盘点**：sessions 下完全空目录共 **11 个**（无任何文件），最早 2026-07-09、11-25（bash guard 实弹验证日）3 个、11-30（本次复现）2 个——残留是跨月长期积累，非偶发，佐证"会话目录创建早于首条消息落盘"的路径长期存在（chat crash 之外的早期失败入口待查）。旧 9 个空目录保留作排查样本。
+
+### 55. Gemini 单 chunk 多 functionCall 只取第一个（2026-11-30 pi review 发现，官方文档核实后暂缓修复）
+
+**2026-11-30 magpie 实测**（双工具并行探针）：① 非流式 `generateContent` 返回单响应**双 functionCall parts**（`get_weather`+`get_time`，带 OpenAI 风格 id）；② 流式 SSE 把两个调用**分装在两个独立 chunk**（各含一个完整 functionCall part + finishReason chunk），非单 chunk 双 part。当前实现两条路径都不丢：非流式遍历 parts 全收集；流式每 chunk 产出一对 [Start,End] 复合，聚合器按不同 id 收两个调用（泵级测试 `Pump_Should_Aggregate_Two_Chunked_FunctionCalls` 锁定实测形态，聚合 2 个完整 ToolCallBlock）。
+
+**官方文档核实（Google Cloud function calling 文档，2026-11-30）**：并行调用是 Gemini 原生特性（"the model may propose several parallel function calls"），官方形态 = 单响应 parts 数组多个 functionCall part，**Gemini 3 系列激进发射并行调用**；"每 chunk 一个 functionCall"是 magpie 转译层行为而非官方承诺——**原生端点下单 chunk 多 part 导致流式丢第二个调用是真实风险**，暂不修的原因：当前仅接 magpie（分 chunk 形态），风险未兑现。修复路径已验证可行（聚合器无需改动）：流式循环收集全部 functionCall part，产出单个复合含 N 对顺序 [Start,End]（聚合器 pending 覆盖 + id 去重已支持；ContentIndex 恒 0 不撞），改动集中在 `ParseStreamEvent` 流式循环，`MultipleFunctionCalls_TakesFirstOnly` pin 测试改断言。
+
+**附属发现（接原生 Gemini 时要复核）**：① functionResponse 配对规则——v1beta + Gemini 3+ 按 id 配对（无视 parts 顺序，name 仍须匹配否则 400）、无 id 按 name+顺序；本仓库 `ResolveToolCallId` 上游 id 优先 ✅。② 所有 functionResponse 必须放单个 Content 一次性回传，不许跨 turn 交错（Agent 层消息组装的事，接原生端点时检查）。③ Gemini 3 流式引入 `partialArgs` 增量参数形态（litellm PR #23815 佐证），本 adapter 只认完整对象形态。现状 pin 测试：`GeminiTests.ParseStreamEvent_MultipleFunctionCalls_TakesFirstOnly`。
 
 ## 当前优先级
 
@@ -870,7 +888,7 @@ CliConfig (config.json) ←最终配置链路─ AgentFactory 映射 → AgentCo
 3. **run 进程健壮性（#51 + run 取消传播，同族合并）**：① stdout broken pipe——宿主死亡后事件流写入阻塞导致 agent loop 挂死（#51，两次复现）；② stdin EOF → CancelAll 只 deny 挂起权限，不取消嵌套子代理 LLM 流式调用（AgentLoop 零 OCE 捕获 + IPC 权限 TCS 不响应 token），delegate_batch 运行中关 stdin 进程 30s 不退出。修法方向：写入失败/取消统一走 run CTS.Cancel()，AgentLoop/ToolCallExecutor 在 LLM 调用层观察 token。冒烟实证：`tools/smoke-abort.py`（2026-11-16）、`D:\test\verify-20261127\REPORT.md` §T5b/T5d。
 4. Stop Decision Step 2 Hard 档：裸 run/FullAccess + MaxStopHookBlocks + `StopHookGaveUp`（Step 1 Soft 档 2026-11-27 实弹全过，条件成熟）；desktop 消费 `Result.Reason`（「继续跑？」弹窗数据源已就绪）。#52 TodoStopPolicy 判据可被模型全表替换架空——先挂账观察真实频率，见 #52。
 5. Agent 安全增强（#14）：优先完成 Phase 2 L1 敏感路径保护——按 `SecurityConfig.SensitivePaths` 拦截 `read_file` / `grep` / `write_file` 等结构化工具；L3 结果脱敏已完成。
-6. CLI 命令面与健壮性：#40 根 --help 子命令清单、#29 遗留 chat 管道 stdin crash（2026-11-27 T4 再次复现）、#53 StopDecision 注入文本换行符统一（小修）、#54 空会话目录排查（低优先）。#35 遗留 BOM 读取加固已于 #48 ReadAllBytesSafe 落地（2026-11-27 核实闭环）。
+6. CLI 命令面与健壮性：#40 根 --help（2026-11-18 已修，当时清单未同步）、#29 chat 管道 stdin crash（2026-11-30 已修）、#53 StopDecision 换行符统一（2026-11-30 已修）均闭环；剩 #54 空会话目录惰性创建时机排查（低优先，chat crash 残留来源已实证）。#35 遗留 BOM 读取加固已于 #48 ReadAllBytesSafe 落地（2026-11-27 核实闭环）。
 7. 运行时用量：区分流式模型未返回 token usage 与真实的 0，并继续推进 #16 的用户、会话与模型用量审计设计。
 8. 可观测性：补充 Agent Dashboard 的 Turn 指标与 Jaeger Trace Drilldown；context compaction、每 Turn 工具链长度、AskUser 频率仅在确认语义后新增低基数指标。
 9. Memory 自动注入校准：基于已记录的候选与入选/淘汰原因，根据真实会话调整门槛与身份查询兜底策略。

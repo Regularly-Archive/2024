@@ -90,24 +90,39 @@ public class GeminiAdapter : IProviderAdapter
             {
                 if (content.TryGetProperty("parts", out var parts) && parts.GetArrayLength() > 0)
                 {
-                    var part = parts[0];
+                    // Gemini 流式 chunk 的 functionCall 是完整对象（无 delta 增量），且一个 chunk
+                    // 可能同时携带 thought / text / functionCall 多个 part。遍历取优先级最高的
+                    // 事件：functionCall 优先（执行关键，避免被 thought/text part 挡住），其次
+                    // 非 thought 文本；thought part（上游模型的思考，magpie 实测以 thought:true
+                    // 返回）映射为 thinking 事件，不再混入正文。
+                    StreamEvent? contentEvent = null;
 
-                    // 检查是否有文本
-                    if (part.TryGetProperty("text", out var text) &&
-                        text.ValueKind == JsonValueKind.String)
+                    foreach (var part in parts.EnumerateArray())
                     {
-                        var textValue = text.GetString();
-                        if (!string.IsNullOrEmpty(textValue))
+                        // functionCall 最优先：找到立即返回（已记录的 text/thought
+                        // 事件随复合前置，不丢弃），确保不被同 chunk 的 part 挡住。
+                        if (part.TryGetProperty("functionCall", out var functionCall))
                         {
-                            return new TextDeltaEvent { Delta = textValue };
+                            return ParseFunctionCall(functionCall, contentEvent);
+                        }
+
+                        // 文本事件只记录第一个（text 或 thought），继续扫描后面的 part
+                        // 寻找 functionCall；循环结束仍无 functionCall 才返回文本事件。
+                        if (contentEvent is null &&
+                            part.TryGetProperty("text", out var text) &&
+                            text.ValueKind == JsonValueKind.String &&
+                            !string.IsNullOrEmpty(text.GetString()))
+                        {
+                            var value = text.GetString()!;
+                            var isThought = part.TryGetProperty("thought", out var thoughtFlag) &&
+                                            thoughtFlag.ValueKind == JsonValueKind.True;
+                            contentEvent = isThought
+                                ? new ThinkingDeltaEvent { Delta = value }
+                                : new TextDeltaEvent { Delta = value };
                         }
                     }
 
-                    // 检查是否有函数调用
-                    if (part.TryGetProperty("functionCall", out var functionCall))
-                    {
-                        return ParseFunctionCall(functionCall);
-                    }
+                    return contentEvent;
                 }
             }
 
@@ -153,21 +168,30 @@ public class GeminiAdapter : IProviderAdapter
                 {
                     foreach (var part in parts.EnumerateArray())
                     {
-                        // 文本内容
+                        // 函数调用
+                        if (part.TryGetProperty("functionCall", out var functionCall))
+                        {
+                            content.Add(ParseFunctionCallBlock(functionCall));
+                            continue;
+                        }
+
+                        // 文本内容。thought:true 是上游模型的思考（magpie 实测会作为普通
+                        // text part 返回），不进正文，避免污染最终回复与后续消息历史。
                         if (part.TryGetProperty("text", out var text) &&
                             text.ValueKind == JsonValueKind.String)
                         {
+                            var isThought = part.TryGetProperty("thought", out var thoughtFlag) &&
+                                            thoughtFlag.ValueKind == JsonValueKind.True;
+                            if (isThought)
+                            {
+                                continue;
+                            }
+
                             var textValue = text.GetString();
                             if (!string.IsNullOrEmpty(textValue))
                             {
                                 content.Add(new TextBlock { Text = textValue });
                             }
-                        }
-
-                        // 函数调用
-                        if (part.TryGetProperty("functionCall", out var functionCall))
-                        {
-                            content.Add(ParseFunctionCallBlock(functionCall));
                         }
                     }
                 }
@@ -363,16 +387,30 @@ public class GeminiAdapter : IProviderAdapter
             "Use Minimal, Low, Medium, or High, or configure an explicit Off mapping.")
     };
 
-    private static StreamEvent ParseFunctionCall(JsonElement functionCall)
+    private static StreamEvent ParseFunctionCall(JsonElement functionCall, StreamEvent? contentEvent = null)
     {
-        var name = functionCall.GetProperty("name").GetString() ?? "";
-        var args = functionCall.TryGetProperty("args", out var a) ? a : JsonSerializer.SerializeToElement(new { });
-
-        return new ToolCallStartEvent
+        // Gemini 流式 chunk 的 functionCall 是完整对象（无 delta 增量），单 chunk 内
+        // 以复合事件同时表达 Start+End，对齐 OpenAIResponseAdapter 的合法事件序：
+        // - 曾只发 ToolCallStartEvent 并丢弃 args：聚合器 pending 参数停在空串，
+        //   工具执行收到 "{}"（magpie 实测：bash Missing required parameter: command）。
+        // - 曾只发 ToolCallEndEvent：desktop 直播渲染以 toolCallStart 建占位，
+        //   无占位可对齐时 reducer 静默丢帧，工具调用在对话流中不可见。
+        // ContentIndex 恒为 0（Gemini 无索引概念）；同一 chunk 携带多个 functionCall
+        // 时仍只取第一个（并行调用撞索引为已知局限，见 ParseStreamEvent）。
+        var block = ParseFunctionCallBlock(functionCall);
+        var events = new List<StreamEvent>(3);
+        // 同 chunk 已记录的 text/thought 事件前置进复合——直接 return 会把真实正文
+        // 或思考内容静默丢弃（review Minor#2）。
+        if (contentEvent is not null)
+            events.Add(contentEvent);
+        events.Add(new ToolCallStartEvent
         {
-            ToolName = name,
-            ToolCallId = $"call_{Guid.NewGuid():N}"
-        };
+            ContentIndex = 0,
+            ToolName = block.Name,
+            ToolCallId = block.Id
+        });
+        events.Add(new ToolCallEndEvent { ToolCall = block });
+        return new CompositeStreamEvent { Events = events };
     }
 
     private static ToolCallBlock ParseFunctionCallBlock(JsonElement functionCall)
@@ -382,11 +420,20 @@ public class GeminiAdapter : IProviderAdapter
 
         return new ToolCallBlock
         {
-            Id = $"call_{Guid.NewGuid():N}",
+            Id = ResolveToolCallId(functionCall),
             Name = name,
             Arguments = args
         };
     }
+
+    /// <summary>
+    /// 上游已提供 id（如 magpie 转译生成 OpenAI 风格 id）时优先使用，保持流式与
+    /// 非流式路径一致；Gemini 原生 functionCall 无 id 字段，回落自生成。
+    /// </summary>
+    private static string ResolveToolCallId(JsonElement functionCall) =>
+        functionCall.TryGetProperty("id", out var id) && id.ValueKind == JsonValueKind.String
+            ? id.GetString()!
+            : $"call_{Guid.NewGuid():N}";
 
     private static TokenUsage ParseUsage(JsonElement usage)
     {

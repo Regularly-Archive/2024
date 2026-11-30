@@ -1,0 +1,4 @@
+﻿Your session is about to end, but the todo list has {unfinished_count} unfinished item(s):
+{todo_list}
+If you are waiting for user input or confirmation, stop here.
+If work remains, continue now. Do not mark unfinished items as completed just to end the session.

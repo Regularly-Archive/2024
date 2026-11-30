@@ -161,6 +161,7 @@ public static class CliStrings
     public static string ChatConfigRequiredHint => Get(nameof(ChatConfigRequiredHint));
     public static string ChatGoodbye => Get(nameof(ChatGoodbye));
     public static string ChatContextCleared => Get(nameof(ChatContextCleared));
+    public static string ChatStdinUnavailableFormat => Get(nameof(ChatStdinUnavailableFormat));
     public static string ChatModelUsageHint => Get(nameof(ChatModelUsageHint));
     public static string ChatSlashCommandModelDescription => Get(nameof(ChatSlashCommandModelDescription));
     public static string ChatSlashCommandCompactDescription => Get(nameof(ChatSlashCommandCompactDescription));

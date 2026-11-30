@@ -16,6 +16,7 @@ namespace InsightaAI.LLM.Models;
 [JsonDerivedType(typeof(ToolCallStartEvent), "toolCallStart")]
 [JsonDerivedType(typeof(ToolCallDeltaEvent), "toolCallDelta")]
 [JsonDerivedType(typeof(ToolCallEndEvent), "toolCallEnd")]
+[JsonDerivedType(typeof(CompositeStreamEvent), "composite")]
 [JsonDerivedType(typeof(DoneEvent), "done")]
 [JsonDerivedType(typeof(ErrorEvent), "error")]
 public abstract record StreamEvent
@@ -140,6 +141,22 @@ public sealed record ErrorEvent : StreamEvent
     public override string Type => "error";
     public required Exception Error { get; init; }
     public bool Recoverable { get; init; }
+}
+
+/// <summary>
+/// 复合流事件：单个 wire chunk 展开出的多个协议事件。
+/// 仅供 adapter → DefaultLlmClient 泵内部传递，泵必须展开后逐个 yield，
+/// 不得透传到下游（Agent / CLI / desktop 只消费标准事件）。
+/// 典型场景：Gemini functionCall 单 chunk 携带完整对象，需同时表达 Start+End
+/// （对齐 OpenAIResponseAdapter 的 Start→End 合法事件序）。
+/// 约定：Events 内不携带 DoneEvent（流终止语义由泵统一处理）。
+/// LONG-TERM：不得持久化、不得跨进程传输——重放日志若把复合事件原样喂回
+/// 消费方，将绕过泵边界产生未展开序列。
+/// </summary>
+public sealed record CompositeStreamEvent : StreamEvent
+{
+    public override string Type => "composite";
+    public required IReadOnlyList<StreamEvent> Events { get; init; }
 }
 
 /// <summary>

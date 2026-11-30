@@ -258,13 +258,34 @@ public sealed class ChatApplication : IChatApplication
 
         while (true)
         {
+            // 管道/重定向 stdin 下 chat 无输入通道（设计现状：chat 无非交互入口）。
+            // 前置判别直接退出——渲染器的真异常不应走到下方 catch 被误诊为
+            // "stdin 不可用"（pi review M2）；catch 降级为中途断开的防御深度。
+            if (Console.IsInputRedirected)
+            {
+                _renderer.ShowWarning(CliStrings.Format("ChatStdinUnavailableFormat", "stdin is redirected"));
+                break;
+            }
+
             // 清空控制台输入缓冲区，防止 agent 执行期间残留的按键（如 ESC）泄漏到 prompt
             while (Terminal.SupportsKeyAvailable && Console.KeyAvailable)
             {
                 Console.ReadKey(intercept: true);
             }
 
-            var userInput = _renderer.PromptUser(SlashCommands);
+            string? userInput;
+            try
+            {
+                userInput = _renderer.PromptUser(SlashCommands);
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or IOException)
+            {
+                // 前置 IsInputRedirected 检查已覆盖管道 stdin 场景；此 catch 只兜输入通道
+                // 中途断开/意外 IO 异常（TODO #29）。OCE 不是这两种异常的子类，
+                // 自然穿透走外层取消语义。
+                _renderer.ShowWarning(CliStrings.Format("ChatStdinUnavailableFormat", ex.Message));
+                break;
+            }
 
             // Ctrl+C cancels the prompt and returns null. Exit the chat session rather than
             // treating it as an empty message and immediately prompting again.
