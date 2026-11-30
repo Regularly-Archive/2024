@@ -1,3 +1,4 @@
+using InsightaAI.Agent.Prompts;
 using InsightaAI.LLM.Models;
 using Microsoft.Extensions.Logging;
 
@@ -24,14 +25,20 @@ public sealed record StopDecisionOptions
 /// </summary>
 public sealed class StopDecisionPipeline
 {
-    /// <summary>单条 Feedback 的长度上限（超出截断）：压制 SessionMemoryCompact 摘要/会话记忆的污染面（§4.6）。</summary>
-    public const int MaxFeedbackLength = 300;
+    /// <summary>
+    /// 单条 Feedback 的长度上限（超出截断）：压制 SessionMemoryCompact 摘要/会话记忆的污染面（§4.6）。
+    /// 300 → 700（pi review M3）：stop-nudge 固定文案 ≈240 字符，300 上限下 todo 列表超过
+    /// 1-2 项就会把行动指令尾巴截掉——恰在清单最满时丢失最重要的提示。700 约容纳 8 项
+    /// 列表 + 完整指令；截断语义由 StopDecisionPipelineTests 以常量引用锁定，改值自动适应。
+    /// </summary>
+    public const int MaxFeedbackLength = 700;
 
     /// <summary>注入消息包裹标签（Claude Code 同款，Anthropic 系对 XML 标签有训练偏置）。</summary>
     public const string ReminderOpenTag = "<system-reminder>";
     public const string ReminderCloseTag = "</system-reminder>";
 
-    private const string FallbackFeedback = "There is unfinished work in this session. Review your todo list and continue if work remains.";
+    // 兜底文案走模板（stop-fallback.txt），加载层统一行尾规范（TODO #53 模板化迁移）。
+    private static readonly string FallbackFeedback = PromptTemplate.Load("stop-fallback");
 
     private readonly StopDecisionOptions _options;
     private readonly string _sessionId;

@@ -74,6 +74,8 @@ public class TodoStopPolicyTests
         Assert.Contains("write docs", decision.Feedback);
         Assert.Contains("finish tests", decision.Feedback);
         Assert.Contains("in_progress", decision.Feedback);
+        // TODO #53：注入文本统一 LF——行尾规范已收敛到 PromptTemplate 加载层。
+        Assert.DoesNotContain("\r", decision.Feedback, StringComparison.Ordinal);
         Assert.Equal("todo: 1 pending, 1 in_progress", decision.UnfinishedWorkSummary);
     }
 
