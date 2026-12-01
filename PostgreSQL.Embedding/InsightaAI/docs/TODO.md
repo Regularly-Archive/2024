@@ -879,6 +879,10 @@ CliConfig (config.json) ←最终配置链路─ AgentFactory 映射 → AgentCo
 
 **附属发现（接原生 Gemini 时要复核）**：① functionResponse 配对规则——v1beta + Gemini 3+ 按 id 配对（无视 parts 顺序，name 仍须匹配否则 400）、无 id 按 name+顺序；本仓库 `ResolveToolCallId` 上游 id 优先 ✅。② 所有 functionResponse 必须放单个 Content 一次性回传，不许跨 turn 交错（Agent 层消息组装的事，接原生端点时检查）。③ Gemini 3 流式引入 `partialArgs` 增量参数形态（litellm PR #23815 佐证），本 adapter 只认完整对象形态。现状 pin 测试：`GeminiTests.ParseStreamEvent_MultipleFunctionCalls_TakesFirstOnly`。
 
+### 56. MCP OAuth 认证（设计完成，待排期）
+
+**设计文档**：`docs/architecture/mcp-oauth-auth-design.md`（2026-12-01，commit 8bbd54f）。为 MCP 服务器接入 OAuth 2.0 认证——当前 MCP 配置仅支持静态 header/环境变量传 key，不含授权流（授权码 + PKCE、token 刷新、多 server 凭据隔离）。实施时以设计文档为准，动手前先复核文档与当时代码的差异。
+
 ## 当前优先级
 
 已完成（近期）：stop 判定 Step 1 + AgentFactory 通道无关化合入并完成自主实弹验证（2026-11-27，T1 轻推全链路 / T2 full_access / T3 resume 权限持久化 / T5c 对照组全部 PASS，报告 `D:\test\verify-20261127\REPORT.md`）；#49 chat ask_user 卡住闭环（串行 clamp + 实弹验收）；#38 sessions delete 文件锁（b2808d2）。更早完成项（#17/#12/#35/#36/#37/#41/#34 S1-P2、run Step 3、subagent 投影与单例化、审批透传 v1、实时状态通道）——清单见 git log 与 archives/TODO-archive.md。可观测性后续保留 Agent Dashboard Turn 指标、低基数指标评估和 Jaeger Drilldown（见 observability-design.md §8）。
