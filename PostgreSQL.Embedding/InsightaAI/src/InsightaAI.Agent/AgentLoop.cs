@@ -1,4 +1,4 @@
-using InsightaAI.Agent.Abstractions;
+﻿using InsightaAI.Agent.Abstractions;
 using InsightaAI.Agent.Models;
 using InsightaAI.Agent.Prompts;
 using InsightaAI.Agent.Tools;
@@ -71,7 +71,7 @@ public sealed class AgentLoop
         var lastReportedContextUsage = 0;
 
         // Stop 判定收束状态（stop-decision-design.md §4.7）：管线 per-turn 实例内部跟踪
-        // 拒绝记录，撞 MaxToolRounds 时据此区分 MaxRounds 与 MaxRoundsWithUnfinishedWork。
+        // 拒绝记录，撞 MaxToolRounds 时据此区分 MaxRounds 与 MaxRoundsUnfinished。
         var endReason = Stop.TurnEndReason.Natural;
         var unfinishedSummary = (string?)null;
 
@@ -271,10 +271,10 @@ public sealed class AgentLoop
 
                         stopwatch.Stop();
                         // 止损是产出失败路径而非模型停止决策，但若管线已发生轻推，
-                        // 收束原因与未完成摘要必须保留给宿主（NudgedThenStopped + summary），
+                        // 收束原因与未完成摘要必须保留给宿主（StoppedAfterNudge + summary），
                         // 否则 desktop 无法提示"任务未完成"（pi review Major#2 同源）。
                         endReason = _stopPipeline?.CurrentReasonHint ?? endReason;
-                        unfinishedSummary ??= _stopPipeline?.UnfinishedWorkSummary;
+                        unfinishedSummary ??= _stopPipeline?.UnfinishedSummary;
                         yield return CreateCompletedTurnEndEvent(
                             context, totalUsage, stopwatch, round, assistantMessage, wasTruncated,
                             endReason, unfinishedSummary);
@@ -300,7 +300,7 @@ public sealed class AgentLoop
 
                 // Stop 判定（stop-decision-design.md §4.3）：模型想停 → 询问管线是否放行。
                 // 最后一轮同样询问：无下一轮可 continue，但收束原因必须经过管线
-                // （越界放行 + ReasonHint 感知轻推状态），否则 NudgedThenStopped 会被
+                // （越界放行 + ReasonHint 感知轻推状态），否则 StoppedAfterNudge 会被
                 // 静默抹平为 Natural（pi review Major#2）。空文本止损出口不询问，
                 // 单独读管线状态（见上方止损分支）。管线为 null = 未装配，行为零变化。
                 if (_stopPipeline is not null)
@@ -325,7 +325,7 @@ public sealed class AgentLoop
                     }
 
                     endReason = verdict.ReasonHint;
-                    unfinishedSummary = verdict.UnfinishedWorkSummary;
+                    unfinishedSummary = verdict.UnfinishedSummary;
                 }
 
                 // 无工具调用，Agent 完成
@@ -484,9 +484,9 @@ public sealed class AgentLoop
                 AvailableInputTokens = context.AvailableInputTokens,
                 WasTruncated = finalResponse.FinishReason == DoneReason.MaxTokens,
                 Reason = stopPipeline is { SawRejection: true }
-                    ? Stop.TurnEndReason.MaxRoundsWithUnfinishedWork
+                    ? Stop.TurnEndReason.MaxRoundsUnfinished
                     : Stop.TurnEndReason.MaxRounds,
-                UnfinishedWorkSummary = stopPipeline?.UnfinishedWorkSummary
+                UnfinishedSummary = stopPipeline?.UnfinishedSummary
             }
         };
     }
@@ -526,7 +526,7 @@ public sealed class AgentLoop
     private static AgentTurnEndEvent CreateCompletedTurnEndEvent(
         ILoopContext context, TokenUsage usage, Stopwatch stopwatch, int round,
         Message assistantMessage, bool wasTruncated,
-        Stop.TurnEndReason reason = Stop.TurnEndReason.Natural, string? unfinishedWorkSummary = null) => new()
+        Stop.TurnEndReason reason = Stop.TurnEndReason.Natural, string? unfinishedSummary = null) => new()
         {
             AgentId = context.AgentId,
             Result = new AgentResult
@@ -541,7 +541,7 @@ public sealed class AgentLoop
                 AvailableInputTokens = context.AvailableInputTokens,
                 WasTruncated = wasTruncated,
                 Reason = reason,
-                UnfinishedWorkSummary = unfinishedWorkSummary
+                UnfinishedSummary = unfinishedSummary
             }
         };
 

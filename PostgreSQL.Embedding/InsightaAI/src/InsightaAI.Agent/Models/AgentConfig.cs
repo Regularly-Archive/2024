@@ -1,4 +1,4 @@
-using InsightaAI.LLM;
+﻿using InsightaAI.LLM;
 using InsightaAI.Agent.Abstractions;
 using InsightaAI.Agent.Security;
 using InsightaAI.Agent.Stop;
@@ -141,11 +141,11 @@ public sealed record AgentResult
     /// <summary>最终输出是否因达到模型输出上限而不完整（续写次数耗尽或收尾轮截断）。</summary>
     public bool WasTruncated { get; init; }
 
-    /// <summary>收束原因（stop-decision-design.md §4.7）：宿主编排的抓手，desktop 依据 MaxRoundsWithUnfinishedWork 弹"继续跑？"。</summary>
+    /// <summary>收束原因（stop-decision-design.md §4.7）：宿主编排的抓手，desktop 依据 MaxRoundsUnfinished 弹"继续跑？"。</summary>
     public TurnEndReason Reason { get; init; } = TurnEndReason.Natural;
 
     /// <summary>收束时未完成工作的一句话摘要（如 "todo: 2 pending"），来自最近一次策略拒绝；供宿主展示。</summary>
-    public string? UnfinishedWorkSummary { get; init; }
+    public string? UnfinishedSummary { get; init; }
 }
 
 /// <summary>

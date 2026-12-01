@@ -88,7 +88,7 @@ if injections:
     if not tags_ok:
         print("WARN  - some injection missing <system-reminder> tag (format regression).")
     if allowed:
-        print("NOTE  - nudge budget path exercised: model stopped again after nudge -> allowed (NudgedThenStopped).")
+        print("NOTE  - nudge budget path exercised: model stopped again after nudge -> allowed (StoppedAfterNudge).")
 elif not assembled:
     print("FAIL  - no injection AND no assembled log: pipeline not running (old build? switch off?).")
 else:

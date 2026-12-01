@@ -29,11 +29,11 @@ public class TodoStopPolicyTests
 
     private static TodoListState State(params TodoItem[] items) => new() { Todos = items };
 
-    private static async Task<StopDecision> EvaluateAsync(ITodoStore store) =>
+    private static async Task<StopDecision> EvaluateAsync(ITodoStore store, StopCheckMode mode = StopCheckMode.Soft) =>
         await new TodoStopPolicy(store).EvaluateAsync(new StopEvaluationContext
         {
             SessionId = SessionId,
-            Mode = StopCheckMode.Soft,
+            Mode = mode,
             Round = 2,
             MaxToolRounds = 15,
             NudgeCount = 0
@@ -76,7 +76,7 @@ public class TodoStopPolicyTests
         Assert.Contains("in_progress", decision.Feedback);
         // TODO #53：注入文本统一 LF——行尾规范已收敛到 PromptTemplate 加载层。
         Assert.DoesNotContain("\r", decision.Feedback, StringComparison.Ordinal);
-        Assert.Equal("todo: 1 pending, 1 in_progress", decision.UnfinishedWorkSummary);
+        Assert.Equal("todo: 1 pending, 1 in_progress", decision.UnfinishedSummary);
     }
 
     [Fact]
@@ -96,5 +96,29 @@ public class TodoStopPolicyTests
         Assert.False(decision.AllowStop);
         Assert.DoesNotContain("completed task", decision.Feedback);
         Assert.Contains("open task", decision.Feedback);
+    }
+
+    [Fact]
+    public async Task HardMode_Rejects_WithHardTemplate_NoAwaitInput()
+    {
+        // Hard 档模板：无"等输入/等回复"选项——无人值守时没收该出口。
+        var decision = await EvaluateAsync(new FakeTodoStore(State(
+            new TodoItem { Content = "deploy", Status = TodoStatus.Pending })), StopCheckMode.Hard);
+
+        Assert.False(decision.AllowStop);
+        Assert.NotNull(decision.Feedback);
+        Assert.Contains("deploy", decision.Feedback);
+        Assert.DoesNotContain("\r", decision.Feedback, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task HardMode_FeedbackText_DiffersFromSoft()
+    {
+        // 两个档位渲染不同模板（soft 提供"等输入"退路，hard 不提供）。
+        var state = State(new TodoItem { Content = "ship it", Status = TodoStatus.Pending });
+        var soft = await EvaluateAsync(new FakeTodoStore(state), StopCheckMode.Soft);
+        var hard = await EvaluateAsync(new FakeTodoStore(state), StopCheckMode.Hard);
+
+        Assert.NotEqual(soft.Feedback, hard.Feedback);
     }
 }

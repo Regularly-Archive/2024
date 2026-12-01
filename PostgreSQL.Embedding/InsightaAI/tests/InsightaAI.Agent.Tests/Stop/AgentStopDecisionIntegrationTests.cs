@@ -88,7 +88,7 @@ public sealed class AgentStopDecisionIntegrationTests
     public async Task StopWithPendingTodos_Nudge_InjectionLandsAndReasonPropagates()
     {
         // 剧本：轮 1 write_todo（1 pending / 1 completed）→ 轮 2 文本停（被拒，注入）
-        // → 轮 3 文本停（Soft 已轻推，放行 NudgedThenStopped）。
+        // → 轮 3 文本停（Soft 已轻推，放行 StoppedAfterNudge）。
         var store = new MemoryTodoStore();
         var toolRegistry = new ToolRegistry();
         toolRegistry.Register(new TodoTool());
@@ -103,8 +103,8 @@ public sealed class AgentStopDecisionIntegrationTests
         // 断言 1：收束原因与未完成摘要传播到 AgentResult（此前只有孤立单测，无此回归锁）
         var turnEnd = Assert.Single(events.OfType<AgentTurnEndEvent>());
         Assert.Equal(AgentStatus.Completed, turnEnd.Result.Status);
-        Assert.Equal(TurnEndReason.NudgedThenStopped, turnEnd.Result.Reason);
-        Assert.Equal("todo: 1 pending, 0 in_progress", turnEnd.Result.UnfinishedWorkSummary);
+        Assert.Equal(TurnEndReason.StoppedAfterNudge, turnEnd.Result.Reason);
+        Assert.Equal("todo: 1 pending, 0 in_progress", turnEnd.Result.UnfinishedSummary);
 
         // 断言 2：注入消息真正进入第 3 轮 LLM 请求（Source=SystemInjection + reminder 标签）
         Assert.True(mock.Requests.Count >= 3, $"expected >= 3 LLM rounds, got {mock.Requests.Count}");
@@ -147,7 +147,7 @@ public sealed class AgentStopDecisionIntegrationTests
         var turnEnd = Assert.Single(events.OfType<AgentTurnEndEvent>());
         Assert.Equal(AgentStatus.Completed, turnEnd.Result.Status);
         Assert.Equal(TurnEndReason.Natural, turnEnd.Result.Reason);
-        Assert.Null(turnEnd.Result.UnfinishedWorkSummary);
+        Assert.Null(turnEnd.Result.UnfinishedSummary);
 
         // 零注入：所有轮次的请求都不含 SystemInjection 消息
         Assert.DoesNotContain(mock.Requests, r =>

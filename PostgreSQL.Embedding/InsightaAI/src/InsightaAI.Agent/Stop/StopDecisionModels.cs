@@ -27,7 +27,7 @@ public enum StopDecisionSeverity
 
 /// <summary>
 /// Turn 收束原因（stop-decision-design.md §4.7）。落 <see cref="Models.AgentResult.Reason"/>，
-/// 是宿主编排的抓手：desktop 依赖 MaxRoundsWithUnfinishedWork 弹"继续跑？"。
+/// 是宿主编排的抓手：desktop 依赖 MaxRoundsUnfinished 弹"继续跑？"。
 /// </summary>
 public enum TurnEndReason
 {
@@ -35,16 +35,16 @@ public enum TurnEndReason
     Natural,
 
     /// <summary>轻推后模型仍选择停（大概率在等输入）。</summary>
-    NudgedThenStopped,
+    StoppedAfterNudge,
 
     /// <summary>撞 MaxToolRounds 强制收尾（既有行为）。</summary>
     MaxRounds,
 
     /// <summary>撞 MaxToolRounds 且存在策略拒绝记录（"还有 N 项待办，继续跑？"的依据）。</summary>
-    MaxRoundsWithUnfinishedWork,
+    MaxRoundsUnfinished,
 
     /// <summary>Hard 档连续 block 达上限后放弃（受阻告警信号，Step 2）。</summary>
-    StopHookGaveUp
+    StopCheckGaveUp
 }
 
 /// <summary>
@@ -60,6 +60,11 @@ public sealed record StopEvaluationContext
 
     /// <summary>当前轮次（1-based）。</summary>
     public required int Round { get; init; }
+
+    /// <summary>
+    /// 当前累计 block 次数（含本次，1-based；Hard 档措辞倒计时用，Soft 恒为 1）。
+    /// </summary>
+    public int BlockCount { get; init; } = 1;
 
     /// <summary>最大工具轮次（策略可感知总预算）。</summary>
     public required int MaxToolRounds { get; init; }
@@ -87,18 +92,18 @@ public sealed record StopDecision
     public StopDecisionSeverity Severity { get; init; } = StopDecisionSeverity.Soft;
 
     /// <summary>收束时未完成工作的一句话摘要（如 "todo: 2 pending"），供宿主展示。</summary>
-    public string? UnfinishedWorkSummary { get; init; }
+    public string? UnfinishedSummary { get; init; }
 
     /// <summary>放行的便捷构造。</summary>
     public static StopDecision Allow { get; } = new() { AllowStop = true };
 
     /// <summary>拒绝的便捷构造。</summary>
-    public static StopDecision Reject(string feedback, string? unfinishedWorkSummary = null,
+    public static StopDecision Reject(string feedback, string? unfinishedSummary = null,
         StopDecisionSeverity severity = StopDecisionSeverity.Soft) => new()
         {
             AllowStop = false,
             Feedback = feedback,
-            UnfinishedWorkSummary = unfinishedWorkSummary,
+            UnfinishedSummary = unfinishedSummary,
             Severity = severity
         };
 }
@@ -114,11 +119,11 @@ public sealed record StopVerdict
     /// <summary>拒绝时管线产出的注入消息（user role + system-reminder 包裹 + Source=SystemInjection）。</summary>
     public Message? InjectionMessage { get; init; }
 
-    /// <summary>放行时的收束原因提示（Natural 或 NudgedThenStopped）。</summary>
+    /// <summary>放行时的收束原因提示（Natural 或 StoppedAfterNudge）。</summary>
     public TurnEndReason ReasonHint { get; init; } = TurnEndReason.Natural;
 
     /// <summary>收束时未完成工作的一句话摘要（来自最近一次拒绝）。</summary>
-    public string? UnfinishedWorkSummary { get; init; }
+    public string? UnfinishedSummary { get; init; }
 }
 
 /// <summary>

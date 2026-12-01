@@ -63,10 +63,19 @@ public sealed class TodoStopPolicy : IStopDecisionPolicy
 
         // 机制文本统一走 PromptTemplate（与 reached-max-rounds / todo-context 同族）；
         // 模板行尾由加载层规范化，代码侧不再依赖源文件行尾（TODO #53 模板化迁移）。
-        var feedback = await PromptTemplate.RenderAsync("stop-nudge", new Dictionary<string, string>
+        // 按档位选模板（§4.9 策略自行产出措辞）：Soft 有"等输入"这个合法选项，Hard
+        // 没有人在环——措辞必须没收该选项并给出 block 倒计时。
+        var template = context.Mode == StopCheckMode.Hard ? "stop-nudge-hard" : "stop-nudge";
+        var feedback = await PromptTemplate.RenderAsync(template, new Dictionary<string, string>
         {
             ["unfinished_count"] = unfinished.Count.ToString(CultureInfo.InvariantCulture),
-            ["todo_list"] = listText
+            ["todo_list"] = listText,
+            ["block_count"] = context.BlockCount.ToString(CultureInfo.InvariantCulture),
+            ["max_blocks"] = StopDecisionPipeline.MaxStopHookBlocks.ToString(CultureInfo.InvariantCulture),
+            // Soft 模板不消费该占位符；Hard 最后一次注入前如实警告"这是最后一次拦截"。
+            ["block_warning"] = context.Mode == StopCheckMode.Hard
+                                   && context.BlockCount >= StopDecisionPipeline.MaxStopHookBlocks - 1
+                ? ", final warning" : string.Empty
         });
 
         return StopDecision.Reject(feedback, summary);

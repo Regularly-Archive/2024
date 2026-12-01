@@ -113,9 +113,9 @@ public sealed record StopDecision
 ### 4.4 管线语义（裁决合并与节奏控制）
 
 - **档位唯一决定行为**：`StopCheckMode`（宿主装配）是行为档位的唯一事实源——Soft/Hard 的上限、措辞族、放行语义全部由它驱动。`StopDecision.Severity` **不参与行为裁决**，仅用于遥测归因（哪个策略在什么严重度下拒绝）与措辞归因；这是刻意的一源单值，避免"策略说 Hard、装配是 Soft"的双源矛盾。
-- **Soft 档**：任一策略拒绝 → 触发一次轻推；**所有拒绝策略的 Feedback 合并为一条注入消息**（"todo 还有 2 项未完成；inbox 有 1 条新消息"一次说完）——绝不逐策略烧轮次。模型再次停 → 放行（`NudgedThenStopped`）。
-- **Hard 档**：任一策略拒绝 → 必须继续；连续 block 达 `MaxStopHookBlocks`（3）→ 放行（`StopHookGaveUp`）。
-- **边界行为**：`round == MaxToolRounds` 时不发起轻推（没有下一轮可继续，`continue` 会隐式落出循环混淆收束原因），直接走正常完成或撞上限路径。推导钉死：若轻推发生在倒数第二轮、模型在最后一轮停止 → 收束原因记 `NudgedThenStopped`（轻推确实发生过且模型随后选择停），非 `Natural`。
+- **Soft 档**：任一策略拒绝 → 触发一次轻推；**所有拒绝策略的 Feedback 合并为一条注入消息**（"todo 还有 2 项未完成；inbox 有 1 条新消息"一次说完）——绝不逐策略烧轮次。模型再次停 → 放行（`StoppedAfterNudge`）。
+- **Hard 档**：任一策略拒绝 → 必须继续；连续 block 达 `MaxStopHookBlocks`（3）→ 放行（`StopCheckGaveUp`）。
+- **边界行为**：`round == MaxToolRounds` 时不发起轻推（没有下一轮可继续，`continue` 会隐式落出循环混淆收束原因），直接走正常完成或撞上限路径。推导钉死：若轻推发生在倒数第二轮、模型在最后一轮停止 → 收束原因记 `StoppedAfterNudge`（轻推确实发生过且模型随后选择停），非 `Natural`。
 - **策略异常 fail-open**：策略抛异常 → 视为 `AllowStop = true` + Warning 日志（与 Hook 体系 `SafeInvokeHookAsync` 先例一致）——护栏不能反向卡死循环。
 - **节奏控制归管线**：轻推上限（Soft=1）、block 上限（Hard=3）是管线字段；策略只表达"判断"，不自带上限逻辑。
 - 轻推计入轮次统计（TurnEnd 的 Rounds），受 `MaxToolRounds` 总量约束——todo 驱动的续跑不是无限循环的第三维度，它仍然住在有界循环里。
@@ -130,7 +130,7 @@ public sealed record StopDecision
 | 上限 | 1 次 | 3 次 |
 | 模型有没有"停"的选项 | 有（第二次停即生效） | 没有 |
 | 反馈措辞 | "在等用户输入就直接结束" | "运行无人值守，等待不可行，带着假设继续" |
-| 正常出口 | NudgedThenStopped（健康） | StopHookGaveUp（受阻告警信号） |
+| 正常出口 | StoppedAfterNudge（健康） | StopCheckGaveUp（受阻告警信号） |
 | 本质 | 信息补充：你是不是忘了还有活？ | 行为约束：没人接你的球，停 = 死 |
 
 只用 Soft 的漏洞：无人值守模型学会说"我在等输入"骗放行，任务永远停在决策点。只用 Hard 的代价：desktop 用户在场时，模型被迫瞎选方向，错一步后面全白干。两者缺一不可，且都不可配——档位由宿主形态决定，用户只控制总开关。
@@ -139,7 +139,7 @@ public sealed record StopDecision
 
 **Step 1 过渡态**：Step 1 只交付 Soft 档。无人值守裸 run（无宿主 stdin、非 IPC）在 Step 2 之前**不装配任何策略**（`EnableStopCheck` 开启也不装配），保持现状行为——避免"无人值守提前享受 Soft 档"的隐性状态（模型学会"等输入"话术骗放行）。
 
-Hard 档的配套（Step 2）：ask_user 超时降级 UnansweredNote 已有，模型提问超时后系统替它回答"先按假设做"，与 block 机制天然衔接；`StopHookGaveUp` 必须作为独立收束原因暴露给宿主，受阻不能静默。Claude Code 的 stop hook 事故（`stop_hook_active` 标志缺失导致 50 分钟空转烧光配额，anthropics/claude-code#55754）是上限必配的直接依据。
+Hard 档的配套（Step 2）：ask_user 超时降级 UnansweredNote 已有，模型提问超时后系统替它回答"先按假设做"，与 block 机制天然衔接；`StopCheckGaveUp` 必须作为独立收束原因暴露给宿主，受阻不能静默。Claude Code 的 stop hook 事故（`stop_hook_active` 标志缺失导致 50 分钟空转烧光配额，anthropics/claude-code#55754）是上限必配的直接依据。
 
 ### 4.6 注入消息投影设计
 
@@ -207,12 +207,12 @@ stop 轻推必须是 `History` 模式（模型要在后续轮次看到它，渲�
 | 值 | 含义 |
 |---|---|
 | `Natural` | 无策略拒绝，自然结束 |
-| `NudgedThenStopped` | 轻推后模型仍选择停（大概率在等输入） |
+| `StoppedAfterNudge` | 轻推后模型仍选择停（大概率在等输入） |
 | `MaxRounds` | 撞上限强制收尾（现状行为保持） |
-| `MaxRoundsWithUnfinishedWork` | 撞上限且有策略拒绝记录（"还有 3 项待办，继续跑？"的依据） |
-| `StopHookGaveUp` | Hard 档连续 block 后放弃（受阻告警） |
+| `MaxRoundsUnfinished` | 撞上限且有策略拒绝记录（"还有 3 项待办，继续跑？"的依据） |
+| `StopCheckGaveUp` | Hard 档连续 block 后放弃（受阻告警） |
 
-配套可选字段 `UnfinishedWorkSummary`（策略拒绝时的一句话摘要，如 "todo: 2 pending"），供宿主展示，不猜具体来源。
+配套可选字段 `UnfinishedSummary`（策略拒绝时的一句话摘要，如 "todo: 2 pending"），供宿主展示，不猜具体来源。
 
 ### 4.8 TodoStopPolicy：首策略
 
@@ -245,13 +245,13 @@ stop 轻推必须是 `History` 模式（模型要在后续轮次看到它，渲�
 1. `IStopDecisionPolicy` / `StopDecision` / `StopEvaluationContext`（含 SessionId）+ 管线（合并、上限、模式、fail-open），默认策略空集合 = 行为零变化；
 2. `TodoStopPolicy`（Soft 措辞）+ todo 存储抽象注入；
 3. `Message.Source` 领域扩展 + 存储投影 + LLM 投影丢弃规则 + CLI 渲染分流（desktop 渲染分流为 desktop 仓同步项，见 §4.6 发布时序）；`<system-reminder>` 包裹规则；`core-instructions.txt` 防模仿补丁；
-4. `AgentResult` 收束原因 + `UnfinishedWorkSummary`；
+4. `AgentResult` 收束原因 + `UnfinishedSummary`；
 5. `HandleMaxRoundsExceededAsync` 手动快照注入迁移到统一管线（`RequestProjection` 模式，行为不变）；
 6. `AgentConfig.EnableStopCheck` + `AgentFactory` 装配（chat / desktop IPC → Soft；裸 run 在 Step 2 前不装配策略，见 §4.5 过渡态）+ 计数埋点。
 
 **Step 2：Hard 档（无人值守）**
 
-1. Hard 措辞与 block 循环、`MaxStopHookBlocks`、`StopHookGaveUp`；
+1. Hard 措辞与 block 循环、`MaxStopHookBlocks`、`StopCheckGaveUp`；
 2. run 协议档位判定（无宿主 stdin → Hard）；
 3. 与 UnansweredNote 降级的衔接验证。
 
@@ -264,7 +264,7 @@ stop 轻推必须是 `History` 模式（模型要在后续轮次看到它，渲�
 - 管线单测：合并语义（多策略拒绝 → 单条合并消息）、上限行为（Soft 1 次放行 / Hard 3 次 GaveUp）、模式分派（档位驱动行为、Severity 不参与裁决）、最后一轮跳过轻推、策略异常 fail-open、Feedback null 兜底、策略空集合零变化；
 - TodoStopPolicy 单测：pending/in_progress 拒绝、全 completed 放行、空清单放行；
 - 投影测试：`<system-reminder>` 包裹与 Source 丢弃、`MessageRecord` 往返保 Source、交替约束（stop 时机插入后消息序列合法）、Feedback 超长截断（300 字符上限）；
-- 实弹验收：chat 开启开关 → 人为制造"todo 有 pending 模型想停"场景 → 观察轻推注入、模型续跑、NudgedThenStopped 出口；desktop 复测渲染分流（system note 不显示为用户消息）+ **RoundEnd(false)→RoundStart 新序列的 reducer/回放容忍度核对**（轻推被拒后出现无工具调用的 RoundEnd 后接续轮，desktop 事件流需容忍该形态）；
+- 实弹验收：chat 开启开关 → 人为制造"todo 有 pending 模型想停"场景 → 观察轻推注入、模型续跑、StoppedAfterNudge 出口；desktop 复测渲染分流（system note 不显示为用户消息）+ **RoundEnd(false)→RoundStart 新序列的 reducer/回放容忍度核对**（轻推被拒后出现无工具调用的 RoundEnd 后接续轮，desktop 事件流需容忍该形态）；
 - 回归：全量测试绿 + `dotnet format` 门禁通过（lint-insighta.ps1）。
 
 ## 5. 参考
