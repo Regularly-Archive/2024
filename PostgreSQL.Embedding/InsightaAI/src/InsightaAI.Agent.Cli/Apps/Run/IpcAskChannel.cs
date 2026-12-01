@@ -37,15 +37,18 @@ public sealed class IpcAskChannel
 
     /// <summary>Handler signature compatible with <c>AskUserTool</c> (main-agent path, untagged).</summary>
     public Task<string> AskAsync(string question, string[]? choices, bool multipleSelect)
-        => AskAsync(question, choices, multipleSelect, source: null, invocationId: null);
+        => AskAsync(question, choices, multipleSelect, source: null, invocationId: null, runToken: CancellationToken.None);
 
     /// <summary>
     /// Source-aware ask (subagent-approval-policy-design.md §3.4). Subagent frames carry
     /// <c>subagent:&lt;definitionId&gt;</c> + invocationId; responses route by id through the
     /// same pending dictionary, so stdin routing and <see cref="CancelAll"/> are unchanged.
     /// </summary>
+    /// <param name="runToken">Run-level cancellation (#51): a cancelled run completes with
+    /// the unanswered note immediately instead of waiting out the timeout.</param>
     public async Task<string> AskAsync(
-        string question, string[]? choices, bool multipleSelect, string? source, string? invocationId)
+        string question, string[]? choices, bool multipleSelect, string? source = null, string? invocationId = null,
+        CancellationToken runToken = default)
     {
         var id = Guid.NewGuid().ToString("N");
         var trimmed = question.Length <= MaxQuestionPreviewLength
@@ -58,9 +61,22 @@ public sealed class IpcAskChannel
             _pending[id] = pending;
         }
 
-        await _writer.AskRequestAsync(id, trimmed, choices, multipleSelect, source, invocationId).ConfigureAwait(false);
+        try
+        {
+            await _writer.AskRequestAsync(id, trimmed, choices, multipleSelect, source, invocationId).ConfigureAwait(false);
+        }
+        catch
+        {
+            // pi review N2: a failed frame write must not orphan the pending entry —
+            // #51 makes write failures routine (host death). Rethrow after cleanup.
+            lock (_gate)
+            {
+                _pending.Remove(id);
+            }
+            throw;
+        }
 
-        var completed = await Task.WhenAny(pending.Task, Task.Delay(_timeout)).ConfigureAwait(false);
+        var completed = await Task.WhenAny(pending.Task, Task.Delay(_timeout, runToken)).ConfigureAwait(false);
         lock (_gate)
         {
             _pending.Remove(id);

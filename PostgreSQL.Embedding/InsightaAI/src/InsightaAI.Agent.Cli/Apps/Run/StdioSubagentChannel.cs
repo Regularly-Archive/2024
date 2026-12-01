@@ -11,19 +11,22 @@ namespace InsightaAI.Agent.Cli.Run;
 /// zero changes. Frames are tagged source="subagent:&lt;definitionId&gt;" + invocationId.
 /// </summary>
 /// <remarks>
-/// The cancellation token is not consumed here: the underlying IPC primitives are
-/// timeout-based and fail closed via CancelAll on host EOF/cancellation, exactly like
-/// the parent path. The parameter exists for future channel implementations (terminal).
+/// <paramref name="runToken"/> is the parent run's cancellation source (#51): a cancelled
+/// run fails closed suspended subagent approvals immediately instead of parking them for
+/// the full timeout. The ct parameters from callers stay unconsumed — run-level scope
+/// comes from the single token captured at construction.
 /// </remarks>
 public sealed class StdioSubagentChannel : ISubagentInteractionChannel
 {
     private readonly IpcPermissionHook _permission;
     private readonly IpcAskChannel _ask;
+    private readonly CancellationToken _runToken;
 
-    public StdioSubagentChannel(IpcPermissionHook permission, IpcAskChannel ask)
+    public StdioSubagentChannel(IpcPermissionHook permission, IpcAskChannel ask, CancellationToken runToken = default)
     {
         _permission = permission ?? throw new ArgumentNullException(nameof(permission));
         _ask = ask ?? throw new ArgumentNullException(nameof(ask));
+        _runToken = runToken;
     }
 
     /// <inheritdoc />
@@ -32,10 +35,10 @@ public sealed class StdioSubagentChannel : ISubagentInteractionChannel
     /// <inheritdoc />
     public Task<ToolHookResult> RequestApprovalAsync(
         string subagentId, string invocationId, string toolName, string arguments, CancellationToken ct)
-        => _permission.RequestAsync(toolName, arguments, $"subagent:{subagentId}", invocationId);
+        => _permission.RequestAsync(toolName, arguments, $"subagent:{subagentId}", invocationId, _runToken);
 
     /// <inheritdoc />
     public Task<string> AskAsync(
         string subagentId, string invocationId, string question, string[]? choices, bool multipleSelect, CancellationToken ct)
-        => _ask.AskAsync(question, choices, multipleSelect, $"subagent:{subagentId}", invocationId);
+        => _ask.AskAsync(question, choices, multipleSelect, $"subagent:{subagentId}", invocationId, _runToken);
 }

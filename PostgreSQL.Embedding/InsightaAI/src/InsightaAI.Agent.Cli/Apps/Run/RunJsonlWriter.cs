@@ -18,6 +18,25 @@ public sealed class RunJsonlWriter(TextWriter output)
     private int _sequence;
     private readonly SemaphoreSlim _lock = new(1, 1);
 
+    /// <summary>
+    /// Raised when stdout breaks (host death closes the pipe read end) or the writer
+    /// target is disposed: the transport is gone and no further frame can ever reach
+    /// the host. RunApplication observes this to cancel the run instead of hanging on
+    /// the next write (#51). Raised at most once, synchronously while the write
+    /// semaphore is held (pi review N3): handlers must not block and must NOT write
+    /// to this writer — re-entry would deadlock the semaphore. A throwing handler
+    /// surfaces as AggregateException from Cancel() and would mask the original
+    /// IOException; keep handlers trivial (e.g. cts.Cancel).
+    /// </summary>
+    public event Action? HostLost;
+    private int _hostLostRaised;
+
+    private void RaiseHostLost()
+    {
+        if (Interlocked.Exchange(ref _hostLostRaised, 1) == 0)
+            HostLost?.Invoke();
+    }
+
     public async ValueTask RunStartedAsync(
         string sessionId,
         string model,
@@ -188,6 +207,14 @@ public sealed class RunJsonlWriter(TextWriter output)
             envelope["sequence"] = ++_sequence;
             await output.WriteLineAsync(JsonSerializer.Serialize(envelope)).ConfigureAwait(false);
             await output.FlushAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is IOException or ObjectDisposedException)
+        {
+            // Host death closed the pipe read end (broken pipe) or disposed the target:
+            // signal so the run cancels instead of blocking forever on the next write (#51).
+            // The original exception still propagates to the current caller.
+            RaiseHostLost();
+            throw;
         }
         finally
         {

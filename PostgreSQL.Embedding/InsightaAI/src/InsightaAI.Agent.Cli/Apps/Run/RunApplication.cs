@@ -89,6 +89,20 @@ public sealed class RunApplication
         IpcPermissionHook? ipcHook = null;
         IpcAskChannel? ipcAsk = null;
 
+        // Run-level cancellation combines three sources (#51): the caller's token, stdout
+        // transport loss (host death → broken pipe), and stdin EOF (the approval host went
+        // away). One CTS drives the agent loop, the IPC waits, and the event pump alike.
+        // Disposed at `using` scope end (after this method's finally); the background stdin
+        // reader outlives dispose on normal shutdown, so it must treat the CTS as
+        // disposable at any moment (see StartPermissionResponseReaderAsync).
+        using var runCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        // TryCancel, not the bare runCts.Cancel method group (claude code review #1): the
+        // event fires synchronously inside WriteAsync's catch, and a dispose-race ODE
+        // from the bare subscription would replace the original IOException — the exact
+        // hazard TryCancel exists to prevent.
+        writer.HostLost += () => TryCancel(runCts);
+        var runToken = runCts.Token;
+
         try
         {
             ValidateRequest(request);
@@ -141,8 +155,11 @@ public sealed class RunApplication
                     // 审批钩子提前创建（subagent-approval-policy-design.md §3.3）：
                     // AttachDelegationTools 需要完整的通道实体（hook + ask）构造
                     // StdioSubagentChannel；agent.AddHook 仍在 Agent 创建后执行。
+                    // 三者都持有 runToken（#51）：宿主死亡/取消时挂起的审批与 ask 立即收束。
                     ipcHook = new IpcPermissionHook(writer, IpcPermissionTimeout);
-                    toolRegistry.Register(new AskUserTool(ipcAsk.AskAsync));
+                    toolRegistry.Register(new AskUserTool(
+                        (question, choices, multipleSelect) =>
+                            ipcAsk.AskAsync(question, choices, multipleSelect, runToken: runToken)));
                 }
                 else
                 {
@@ -225,7 +242,7 @@ public sealed class RunApplication
                 // 经父通道透传；FullAccess 无通道 → adapter 降级 Silent + Warning（§7）。
                 _runtime.AttachDelegationTools(toolRegistry, options,
                     ipcHook is not null && ipcAsk is not null
-                        ? new StdioSubagentChannel(ipcHook, ipcAsk)
+                        ? new StdioSubagentChannel(ipcHook, ipcAsk, runToken)
                         : null);
             }
 
@@ -262,7 +279,7 @@ public sealed class RunApplication
                 // 不设全局 InputEncoding，避免波及交互模式（WindowsVtPromptInputSource）。
                 _ = Task.Run(() => StartPermissionResponseReaderAsync(
                     stdin ?? new StreamReader(Console.OpenStandardInput(), Encoding.UTF8, detectEncodingFromByteOrderMarks: false),
-                    ipcHook!, ipcAsk!, cancellationToken));
+                    ipcHook!, ipcAsk!, runCts));
             }
 
             // Effective reasoning preference: ResolveModelSelections already merged
@@ -286,10 +303,10 @@ public sealed class RunApplication
                 History = await session.GetLlmHistoryAsync().ConfigureAwait(false)
             };
 
-            await foreach (var agentEvent in agent.RunStreamAsync(request.Input, context, cancellationToken)
+            await foreach (var agentEvent in agent.RunStreamAsync(request.Input, context, runToken)
                 .ConfigureAwait(false))
             {
-                await writer.AgentEventAsync(agentEvent, cancellationToken).ConfigureAwait(false);
+                await writer.AgentEventAsync(agentEvent, runToken).ConfigureAwait(false);
                 if (agentEvent is AgentTurnEndEvent ended)
                     result = ended.Result;
             }
@@ -300,7 +317,7 @@ public sealed class RunApplication
                     ? ExitCodes.Cancelled
                     : ExitCodes.Failed;
 
-            await writer.RunCompletedAsync(sessionId, result, exitCode, cancellationToken).ConfigureAwait(false);
+            await writer.RunCompletedAsync(sessionId, result, exitCode, runToken).ConfigureAwait(false);
             return new RunExecutionResult
             {
                 ExitCode = exitCode,
@@ -310,8 +327,39 @@ public sealed class RunApplication
         }
         catch (OperationCanceledException)
         {
-            await writer.RunCompletedAsync(sessionId, result, ExitCodes.Cancelled, CancellationToken.None)
-                .ConfigureAwait(false);
+            // Best-effort completion frame: on HostLost the pipe is already broken, and a
+            // throwing write here would mask the cancellation path itself (#51).
+            try
+            {
+                await writer.RunCompletedAsync(sessionId, result, ExitCodes.Cancelled, CancellationToken.None)
+                    .ConfigureAwait(false);
+            }
+            catch (Exception completionFailure) when (completionFailure is IOException or ObjectDisposedException)
+            {
+                // Transport gone; exit code still reports Cancelled to whoever might see it.
+            }
+            return new RunExecutionResult
+            {
+                ExitCode = ExitCodes.Cancelled,
+                SessionId = sessionId,
+                Status = result?.Status ?? AgentStatus.Aborted
+            };
+        }
+        catch (Exception exception) when (exception is IOException && runToken.IsCancellationRequested)
+        {
+            // Broken pipe on a transport write (pi review M1): HostLost raised synchronously
+            // before the rethrow guarantees the run token is cancelled when we land here —
+            // this is host death, not an ordinary IO failure. Share the OCE exit contract
+            // (130 + run.cancelled) so both host-death modes are observably identical.
+            try
+            {
+                await writer.RunCompletedAsync(sessionId, result, ExitCodes.Cancelled, CancellationToken.None)
+                    .ConfigureAwait(false);
+            }
+            catch (Exception completionFailure) when (completionFailure is IOException or ObjectDisposedException)
+            {
+                // The completion frame cannot reach the dead host either; exit 130 stands.
+            }
             return new RunExecutionResult
             {
                 ExitCode = ExitCodes.Cancelled,
@@ -321,8 +369,16 @@ public sealed class RunApplication
         }
         catch (Exception exception)
         {
-            await writer.RunFailedAsync(sessionId, exception.Message, ExitCodes.Failed, CancellationToken.None)
-                .ConfigureAwait(false);
+            // Same best-effort rule: transport may already be dead when we report failure.
+            try
+            {
+                await writer.RunFailedAsync(sessionId, exception.Message, ExitCodes.Failed, CancellationToken.None)
+                    .ConfigureAwait(false);
+            }
+            catch (Exception writeFailure) when (writeFailure is IOException or ObjectDisposedException)
+            {
+                // Transport gone; exit code still reports Failed to whoever might see it.
+            }
             return new RunExecutionResult
             {
                 ExitCode = ExitCodes.Failed,
@@ -340,6 +396,24 @@ public sealed class RunApplication
 
     /// <summary>Max time a tool call may stay suspended waiting for a host decision.</summary>
     private static readonly TimeSpan IpcPermissionTimeout = TimeSpan.FromMinutes(10);
+
+    /// <summary>
+    /// Cancel without racing the `using` dispose (pi review M2): the background stdin
+    /// reader can outlive <see cref="RunExecution"/> on normal shutdown, and Cancel() on
+    /// a disposed CTS throws ObjectDisposedException. Dispose-after-cancel is a no-op,
+    /// so swallowing ODE loses nothing.
+    /// </summary>
+    private static void TryCancel(CancellationTokenSource runCts)
+    {
+        try
+        {
+            runCts.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+            // Already disposed: the run is over either way.
+        }
+    }
 
     /// <summary>
     /// D4（设计 §3）：Default 策略的 run 在 stdin 上没有审批宿主时返回 true——
@@ -376,16 +450,26 @@ public sealed class RunApplication
         TextReader stdin,
         IpcPermissionHook hook,
         IpcAskChannel askChannel,
-        CancellationToken cancellationToken)
+        CancellationTokenSource runCts)
     {
+        // Token snapshot before the loop (pi review M2): ExecuteAsync disposes runCts via
+        // `using` on normal completion while this reader is still parked in ReadLineAsync;
+        // touching runCts.Token or Cancel() after dispose throws ObjectDisposedException.
+        var runToken = runCts.Token;
         try
         {
-            while (await stdin.ReadLineAsync(cancellationToken).ConfigureAwait(false) is { } line)
+            while (await stdin.ReadLineAsync(runToken).ConfigureAwait(false) is { } line)
             {
                 // One line, one owner: try approval decisions first, then user answers.
                 if (!hook.TryCompleteLine(line))
                     askChannel.TryCompleteLine(line);
             }
+            // EOF: the host stopped writing. A dead host can never answer approvals again,
+            // so cancel the whole run (fail-closed would only defer the hang to the next
+            // LLM round — #51's sibling defect). Normal shutdown also lands here after
+            // runCts cancellation, where Cancel() is a no-op — but a *fast* host may close
+            // stdin before ExecuteAsync returns, so Cancel() can also hit a disposed CTS.
+            TryCancel(runCts);
         }
         catch (OperationCanceledException)
         {
@@ -393,7 +477,8 @@ public sealed class RunApplication
         }
         catch (Exception)
         {
-            // stdin broke: the host is gone. Deny everything so no tool call can hang.
+            // stdin broke: the host is gone. Deny everything and cancel the run.
+            TryCancel(runCts);
         }
         finally
         {

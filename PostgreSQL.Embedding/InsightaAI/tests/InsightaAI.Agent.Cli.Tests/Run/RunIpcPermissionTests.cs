@@ -128,6 +128,23 @@ public sealed class RunIpcPermissionTests
         Assert.Equal(ToolHookResult.Deny, await second);
     }
 
+    [Fact]
+    public async Task Hook_Should_Deny_Immediately_When_Run_Token_Is_Cancelled()
+    {
+        using var stringWriter = new StringWriter();
+        var hook = new IpcPermissionHook(new RunJsonlWriter(stringWriter), TimeSpan.FromMinutes(10));
+        using var runCts = new CancellationTokenSource();
+
+        var pending = hook.RequestAsync("bash", "{}", runToken: runCts.Token);
+        Assert.False(pending.IsCompleted, "hook must stay suspended until the host answers or the run cancels.");
+
+        runCts.Cancel();
+
+        // #51: a cancelled run fails closed immediately instead of parking the tool call
+        // for the full timeout. The await must return well under the 10-minute timeout.
+        Assert.Equal(ToolHookResult.Deny, await pending);
+    }
+
     /// <summary>Extracts the request id the hook just wrote, mimicking the host reading stdout.</summary>
     private static string PendingId(StringWriter stringWriter)
     {

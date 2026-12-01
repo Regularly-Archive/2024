@@ -39,7 +39,11 @@ public sealed class IpcPermissionHook : IToolHook
         string toolName,
         string arguments,
         ToolExecutionContext context)
-        => RequestAsync(toolName, arguments);
+        // pi review M3: context.CancellationToken IS the run/loop token (Agent.cs fills it
+        // from the loop token), so main-agent approvals observe run cancellation directly
+        // instead of relying on the stdin reader's CancelAll relay.
+        => RequestAsync(toolName, arguments, source: null, invocationId: null,
+            runToken: context?.CancellationToken ?? CancellationToken.None);
 
     /// <summary>
     /// Source-aware approval request (subagent-approval-policy-design.md §3.4). The parent
@@ -48,11 +52,14 @@ public sealed class IpcPermissionHook : IToolHook
     /// same id-keyed dictionary, so the existing stdin routing and <see cref="CancelAll"/>
     /// cover parent and subagent requests alike.
     /// </summary>
+    /// <param name="runToken">Run-level cancellation (#51): a cancelled run fails closed
+    /// immediately instead of parking the tool call for the full timeout.</param>
     public async Task<ToolHookResult> RequestAsync(
         string toolName,
         string arguments,
         string? source = null,
-        string? invocationId = null)
+        string? invocationId = null,
+        CancellationToken runToken = default)
     {
         // Shared exemption guard (ApprovalGateExemptions): ask_user protocol redundancy +
         // default-allow tier (agent-own / read-only introspection). SecurityPolicyHook's
@@ -73,15 +80,29 @@ public sealed class IpcPermissionHook : IToolHook
             _pending[id] = pending;
         }
 
-        await _writer.PermissionRequestAsync(id, toolName, preview, source, invocationId).ConfigureAwait(false);
+        try
+        {
+            await _writer.PermissionRequestAsync(id, toolName, preview, source, invocationId).ConfigureAwait(false);
+        }
+        catch
+        {
+            // pi review N2: a failed frame write must not orphan the pending entry —
+            // #51 makes write failures routine (host death). Rethrow after cleanup.
+            lock (_gate)
+            {
+                _pending.Remove(id);
+            }
+            throw;
+        }
 
-        var completed = await Task.WhenAny(pending.Task, Task.Delay(_timeout)).ConfigureAwait(false);
+        var completed = await Task.WhenAny(pending.Task, Task.Delay(_timeout, runToken)).ConfigureAwait(false);
         lock (_gate)
         {
             _pending.Remove(id);
         }
 
-        // Host answered → its decision; timeout → fail closed.
+        // Host answered → its decision; timeout or cancelled run (#51) → fail closed.
+        // (pi review N1: no separate cancellation branch — the fallthrough already Denys.)
         return completed == pending.Task ? pending.Task.Result : ToolHookResult.Deny;
     }
 
