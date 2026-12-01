@@ -79,10 +79,19 @@ public sealed class RunJsonlWriter(TextWriter output)
         int exitCode,
         CancellationToken cancellationToken = default)
     {
-        var type = result?.Status switch
+        // Wire mapping (writer-level table, see RunJsonlWriterTests):
+        //   Completed  -> run.completed
+        //   Aborted    -> run.cancelled
+        //   null + exit 130 -> run.cancelled  (host-death cancellation, #51: the turn
+        //     never completed, so there is no AgentResult to read the status from; the
+        //     exit code is the only carrier of the cancellation signal)
+        //   anything else   -> run.failed    (type and status must always agree, so the
+        //     null+130 mirror is scoped to the genuinely-null case only)
+        var type = (result?.Status, exitCode) switch
         {
-            AgentStatus.Completed => "run.completed",
-            AgentStatus.Aborted => "run.cancelled",
+            (AgentStatus.Completed, _) => "run.completed",
+            (AgentStatus.Aborted, _) => "run.cancelled",
+            (null, ExitCodes.Cancelled) => "run.cancelled",
             _ => "run.failed"
         };
         var envelope = CreateEnvelope(type);
