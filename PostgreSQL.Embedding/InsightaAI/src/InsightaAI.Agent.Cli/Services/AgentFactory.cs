@@ -1,4 +1,4 @@
-using InsightaAI.Agent;
+﻿using InsightaAI.Agent;
 using InsightaAI.Agent.Abstractions;
 using InsightaAI.Agent.Cli.Hooks;
 using InsightaAI.Agent.Cli.Models;
@@ -199,18 +199,18 @@ public sealed class AgentFactory : IAgentFactory
                 {
                     services.AddSingleton<ITodoStore>(new SessionTodoStore());
                 }
-                // Stop 判定管线装配（stop-decision-design.md §4.2/§4.5）。判据 = 权限策略：
-                // Default 意味着必然存在审批应答方（chat 终端 / run IPC 宿主在环——"Default 且无宿主
-                // 启动即快速失败"）→ 有人能接住轻推后的"等输入"；FullAccess 跳过所有审批 = 无人值守，
-                // Step 1 不装配（Step 2 Hard 档再面向它）。子代理/profile（AgentConfigOverride 非空）
-                // 即便继承父的 Default 策略也排除——无人在场。管线未注册 = Agent 行为零变化。
+                // Stop 判定管线装配（stop-decision-design.md §4.2/§4.5，Step 2 起）。档位 =
+                // 交互轴 × 策略轴（ResolveStopCheckMode）：有终端在环（chat，含 FullAccess）→ Soft
+                // ——人在场时"停下等输入"是正确行为，Hard 只属无人值守（§4.9 不做清单）；无终端
+                // + Default（run IPC 宿主在环，能接住"等输入"）→ Soft；无终端 + FullAccess（裸 run）
+                // → Hard（block 达上限才放行）。子代理/profile（AgentConfigOverride 非空）即便继承
+                // 父策略也排除。管线未注册 = Agent 行为零变化。
                 if (ShouldAssembleStopCheck(
-                        agentConfig.EnableStopCheck, options.PermissionPolicy,
-                        options.AgentConfigOverride, options.SessionId))
+                        agentConfig.EnableStopCheck, options.AgentConfigOverride, options.SessionId))
                 {
                     services.AddSingleton(sp => new StopDecisionOptions
                     {
-                        Mode = StopCheckMode.Soft,
+                        Mode = ResolveStopCheckMode(options.IsInteractiveSession, options.PermissionPolicy),
                         Policies = [new TodoStopPolicy(
                             sp.GetRequiredService<ITodoStore>(),
                             _loggerFactory.CreateLogger<TodoStopPolicy>())]
@@ -316,20 +316,32 @@ public sealed class AgentFactory : IAgentFactory
 
     /// <summary>
     /// Stop 判定管线装配判据（stop-decision-design.md §4.5"屏幕前有没有人"的 CLI 代理指标）。
-    /// 判据 = 权限策略而非入口类型：Default 策略必然存在审批应答方（chat 终端 / run IPC 宿主），
-    /// FullAccess 跳过所有审批 = 无人值守（Step 1 不装配，Step 2 Hard 档再面向它）；
-    /// AgentConfigOverride 非空 = 子代理/profile（即便克隆父的 Default 策略也排除——无人在场）。
+    /// 装配只看"有没有会话承载收束状态"——开关 + 非子代理 + 有会话；有人/无人与档位
+    /// （Soft/Hard）由 <see cref="ResolveStopCheckMode"/> 按交互轴 × 策略轴决定。
     /// 抽为纯函数供装配判据矩阵测试锁定（pi review 盲区：判据内联时 chat 对、run 全错无人能测出）。
     /// </summary>
     internal static bool ShouldAssembleStopCheck(
         bool enableStopCheck,
-        PermissionPolicy permissionPolicy,
         AgentConfig? agentConfigOverride,
         string? sessionId) =>
         enableStopCheck
-        && permissionPolicy == PermissionPolicy.Default
         && agentConfigOverride is null
         && !string.IsNullOrEmpty(sessionId);
+
+    /// <summary>
+    /// Stop 判定档位（stop-decision-design.md §4.5）：交互轴决定 Soft/Hard，策略轴只在
+    /// 非交互时细分。有终端在环（chat，无论策略——人在场时"停下等输入"是正确行为，
+    /// §4.9 明确 chat 硬拦截不做）→ Soft；无终端 + Default（run IPC 宿主在环，可接住
+    /// "等输入"）→ Soft；无终端 + FullAccess（裸 run，无人值守）→ Hard。
+    /// </summary>
+    internal static StopCheckMode ResolveStopCheckMode(
+        bool isInteractiveSession,
+        PermissionPolicy permissionPolicy) =>
+        (isInteractiveSession, permissionPolicy) switch
+        {
+            (false, PermissionPolicy.FullAccess) => StopCheckMode.Hard,
+            _ => StopCheckMode.Soft
+        };
 
     private IMemoryManager CreateMemoryManager()
     {

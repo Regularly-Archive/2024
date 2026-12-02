@@ -1,4 +1,4 @@
-using InsightaAI.Agent.Prompts;
+﻿using InsightaAI.Agent.Prompts;
 using InsightaAI.LLM.Models;
 using Microsoft.Extensions.Logging;
 
@@ -33,6 +33,13 @@ public sealed class StopDecisionPipeline
     /// </summary>
     public const int MaxFeedbackLength = 700;
 
+    /// <summary>
+    /// Hard 档连续 block 放行上限（§4.9，元培拍板：管线常量不做配置项——调成 1 会变相
+    /// 降级为 Soft、调大则是无人值守烧钱开关）。3 的依据：claude-code #55754 无限 block
+    /// 事故的反例下限——给模型两次修正机会，第三次仍要停即放行为 StopCheckGaveUp。
+    /// </summary>
+    public const int MaxStopHookBlocks = 3;
+
     /// <summary>注入消息包裹标签（Claude Code 同款，Anthropic 系对 XML 标签有训练偏置）。</summary>
     public const string ReminderOpenTag = "<system-reminder>";
     public const string ReminderCloseTag = "</system-reminder>";
@@ -57,33 +64,27 @@ public sealed class StopDecisionPipeline
             "[{SessionId}] Stop decision pipeline assembled: mode={Mode}, policies=[{Policies}]",
             sessionId, options.Mode, string.Join(", ", options.Policies.Select(p => p.GetType().Name)));
 
-        if (options.Mode == StopCheckMode.Hard)
-        {
-            // 过渡态护栏（§4.5）：裸 run 在 Step 2 Hard 档落地前不装配策略，
-            // 误装配在此早失败，绝不静默按 Soft 语义放行无人值守会话。
-            throw new NotSupportedException("Hard mode lands in Step 2; hosts must not assemble stop-check policies for unattended runs yet.");
-        }
+        // Step 2：Hard 档已落地（本文件 MaxStopHookBlocks 分支），无装配护栏。
+        // 行为事实源仍是 Mode（宿主装配面），管线不二次校验宿主的场景判断。
     }
 
-    /// <summary>本 Turn 是否发生过策略拒绝（AgentLoop 决定 MaxRounds vs MaxRoundsWithUnfinishedWork）。</summary>
+    /// <summary>本 Turn 是否发生过策略拒绝（AgentLoop 决定 MaxRounds vs MaxRoundsUnfinished）。</summary>
     public bool SawRejection => _blockCount > 0;
 
     /// <summary>
-    /// 当前轻推状态对应的收束原因提示（NudgedThenStopped / Natural）。供不经过
+    /// 当前轻推状态对应的收束原因提示（StoppedAfterNudge / Natural）。供不经过
     /// <see cref="EvaluateAsync"/> 的收束点读取（如空文本止损出口），避免这些路径
     /// 把已发生的轻推抹平为 Natural。
     /// </summary>
     public TurnEndReason CurrentReasonHint => ReasonHintForAllow();
 
-    /// <summary>最近一次拒绝的未完成工作摘要。</summary>
-    public string? LastUnfinishedSummary => _lastUnfinishedSummary;
 
-    /// <summary>收束时未完成工作摘要（等价 <see cref="LastUnfinishedSummary"/>）。</summary>
-    public string? UnfinishedWorkSummary => _lastUnfinishedSummary;
+    /// <summary>收束时未完成工作摘要（来自最近一次策略拒绝）。</summary>
+    public string? UnfinishedSummary => _lastUnfinishedSummary;
 
     /// <summary>
     /// 模型想停（无 tool call 即将收束）时询问管线。越界轮次（无下一轮可 continue）
-    /// 防御性放行，但收束原因仍感知轻推状态（NudgedThenStopped 不因越界被抹平）。
+    /// 防御性放行，但收束原因仍感知轻推状态（StoppedAfterNudge 不因越界被抹平）。
     /// </summary>
     public async Task<StopVerdict> EvaluateAsync(
         int round, int maxToolRounds, Message? lastAssistantMessage, CancellationToken cancellationToken = default)
@@ -91,7 +92,7 @@ public sealed class StopDecisionPipeline
         if (round >= maxToolRounds)
         {
             // 没有下一轮可 continue；放行让 AgentLoop 走完成路径。收束原因仍感知轻推
-            // 状态：轻推后模型在最后一轮停 → NudgedThenStopped（而非 Natural），否则
+            // 状态：轻推后模型在最后一轮停 → StoppedAfterNudge（而非 Natural），否则
             // 收束原因会被越界防御静默抹平（pi review Major#2）。
             return Allow(ReasonHintForAllow());
         }
@@ -101,6 +102,7 @@ public sealed class StopDecisionPipeline
             SessionId = _sessionId,
             Mode = _options.Mode,
             Round = round,
+            BlockCount = _blockCount + 1,
             MaxToolRounds = maxToolRounds,
             NudgeCount = _nudgeCount,
             LastAssistantMessage = lastAssistantMessage
@@ -141,20 +143,35 @@ public sealed class StopDecisionPipeline
 
         _blockCount++;
         _lastUnfinishedSummary = rejections
-            .Select(r => r.UnfinishedWorkSummary)
+            .Select(r => r.UnfinishedSummary)
             .FirstOrDefault(s => !string.IsNullOrWhiteSpace(s));
 
-        if (_options.Mode == StopCheckMode.Soft && _nudgeCount >= 1)
+        if (_options.Mode == StopCheckMode.Hard && _blockCount >= MaxStopHookBlocks)
         {
-            // Soft：已轻推过，模型再次停 → 尊重判断（大概率在等输入），收束为 NudgedThenStopped。
-            _logger?.LogInformation(
-                "[{SessionId}] Stop check: model stopped again after nudge -> allowing stop ({Reason}).",
-                _sessionId, TurnEndReason.NudgedThenStopped);
+            // Hard：连续拦截达上限 → 放行 + StopCheckGaveUp（受阻告警，宿主据此提示
+            // 人工检查）。放行是投降不是尊重：模型三次都想撂挑子，任务大概率有真问题。
+            _logger?.LogWarning(
+                "[{SessionId}] Stop check: hard mode reached block limit ({Blocks}) -> giving up ({Reason}).",
+                _sessionId, _blockCount, TurnEndReason.StopCheckGaveUp);
             return new StopVerdict
             {
                 AllowStop = true,
-                ReasonHint = TurnEndReason.NudgedThenStopped,
-                UnfinishedWorkSummary = _lastUnfinishedSummary
+                ReasonHint = TurnEndReason.StopCheckGaveUp,
+                UnfinishedSummary = _lastUnfinishedSummary
+            };
+        }
+
+        if (_options.Mode == StopCheckMode.Soft && _nudgeCount >= 1)
+        {
+            // Soft：已轻推过，模型再次停 → 尊重判断（大概率在等输入），收束为 StoppedAfterNudge。
+            _logger?.LogInformation(
+                "[{SessionId}] Stop check: model stopped again after nudge -> allowing stop ({Reason}).",
+                _sessionId, TurnEndReason.StoppedAfterNudge);
+            return new StopVerdict
+            {
+                AllowStop = true,
+                ReasonHint = TurnEndReason.StoppedAfterNudge,
+                UnfinishedSummary = _lastUnfinishedSummary
             };
         }
 
@@ -168,7 +185,7 @@ public sealed class StopDecisionPipeline
         {
             AllowStop = false,
             InjectionMessage = CreateHistoryInjection(merged),
-            UnfinishedWorkSummary = _lastUnfinishedSummary
+            UnfinishedSummary = _lastUnfinishedSummary
         };
     }
 
@@ -204,14 +221,30 @@ public sealed class StopDecisionPipeline
     private static string Truncate(string feedback) =>
         feedback.Length <= MaxFeedbackLength ? feedback : feedback[..MaxFeedbackLength] + "…";
 
-    private TurnEndReason ReasonHintForAllow() =>
-        _nudgeCount > 0 ? TurnEndReason.NudgedThenStopped : TurnEndReason.Natural;
+    private TurnEndReason ReasonHintForAllow()
+    {
+        // Hard 档 block 达上限后的放行（含越界轮次/空文本止损等旁路收束点）：
+        // StopCheckGaveUp 不得被抹平为 Natural（pi review Major#2 同源坑）。
+        if (_options.Mode == StopCheckMode.Hard && _blockCount >= MaxStopHookBlocks)
+        {
+            return TurnEndReason.StopCheckGaveUp;
+        }
+
+        // Hard 非饱和放行（轻推后模型补完 todo 再停）：报 Natural——StoppedAfterNudge 的
+        // 语义是"大概率在等输入"，无人值守下不可能成立（pi review M2）。
+        if (_options.Mode == StopCheckMode.Hard)
+        {
+            return TurnEndReason.Natural;
+        }
+
+        return _nudgeCount > 0 ? TurnEndReason.StoppedAfterNudge : TurnEndReason.Natural;
+    }
 
     private StopVerdict Allow(TurnEndReason hint) => new()
     {
         AllowStop = true,
         ReasonHint = hint,
-        UnfinishedWorkSummary = _lastUnfinishedSummary
+        UnfinishedSummary = _lastUnfinishedSummary
     };
 }
 

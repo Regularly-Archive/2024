@@ -178,7 +178,7 @@ public sealed class ChatApplication : IChatApplication
             PermissionPolicy = permissionPolicy
         };
         _runtime.AttachDelegationTools(toolRegistry, agentOptions);
-        var agent = await _agentFactory.CreateAsync(agentOptions);
+        var agent = await CreateAgentAsync(agentOptions, permissionPolicy);
 
         // 显示欢迎信息（thinking 归一化为小写档位，null = 模型默认 → default）
         _renderer.ShowWelcome(providerName, model.ModelId, primaryThinking?.ToString().ToLowerInvariant() ?? "default", session.SessionId, toolRegistry.GetDefinitions().Length, availableSkills.Count);

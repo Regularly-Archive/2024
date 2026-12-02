@@ -844,7 +844,7 @@ CliConfig (config.json) ←最终配置链路─ AgentFactory 映射 → AgentCo
 
 ### 52. TodoStopPolicy 判据可被模型自行架空（2026-11-27 验证发现，设计局限记录）
 
-**现象**（会话 `074f59a59af3`，T5e）：40 篇笔记长任务中，模型中途用 `write_todo` **全表替换**清单（38 项替换成 1 项后清零），停止判定查 todos 时已空 → 轻推与 `MaxRoundsWithUnfinishedWork` 均未触发 → `Natural` 放行，剩余 20+ 项任务实际未完成。
+**现象**（会话 `074f59a59af3`，T5e）：40 篇笔记长任务中，模型中途用 `write_todo` **全表替换**清单（38 项替换成 1 项后清零），停止判定查 todos 时已空 → 轻推与 `MaxRoundsUnfinished` 均未触发 → `Natural` 放行，剩余 20+ 项任务实际未完成。
 
 **定性**：`write_todo` 整表替换是设计语义（v2.6 路线 D+）、模型行为合规，但意味着 **TodoStopPolicy 的判据可被模型自身行为架空**——长任务下模型只要重建清单即可摆脱轻推。这是 Anthropic 长任务失败模式（模型见 todo 有剩余即宣布完成）的变体。
 
@@ -879,6 +879,10 @@ CliConfig (config.json) ←最终配置链路─ AgentFactory 映射 → AgentCo
 
 **附属发现（接原生 Gemini 时要复核）**：① functionResponse 配对规则——v1beta + Gemini 3+ 按 id 配对（无视 parts 顺序，name 仍须匹配否则 400）、无 id 按 name+顺序；本仓库 `ResolveToolCallId` 上游 id 优先 ✅。② 所有 functionResponse 必须放单个 Content 一次性回传，不许跨 turn 交错（Agent 层消息组装的事，接原生端点时检查）。③ Gemini 3 流式引入 `partialArgs` 增量参数形态（litellm PR #23815 佐证），本 adapter 只认完整对象形态。现状 pin 测试：`GeminiTests.ParseStreamEvent_MultipleFunctionCalls_TakesFirstOnly`。
 
+### 56. MCP OAuth 认证（设计完成，待排期）
+
+**设计文档**：`docs/architecture/mcp-oauth-auth-design.md`（2026-12-01，commit 8bbd54f）。为 MCP 服务器接入 OAuth 2.0 认证——当前 MCP 配置仅支持静态 header/环境变量传 key，不含授权流（授权码 + PKCE、token 刷新、多 server 凭据隔离）。实施时以设计文档为准，动手前先复核文档与当时代码的差异。
+
 ## 当前优先级
 
 已完成（近期）：stop 判定 Step 1 + AgentFactory 通道无关化合入并完成自主实弹验证（2026-11-27，T1 轻推全链路 / T2 full_access / T3 resume 权限持久化 / T5c 对照组全部 PASS，报告 `D:\test\verify-20261127\REPORT.md`）；#49 chat ask_user 卡住闭环（串行 clamp + 实弹验收）；#38 sessions delete 文件锁（b2808d2）。更早完成项（#17/#12/#35/#36/#37/#41/#34 S1-P2、run Step 3、subagent 投影与单例化、审批透传 v1、实时状态通道）——清单见 git log 与 archives/TODO-archive.md。可观测性后续保留 Agent Dashboard Turn 指标、低基数指标评估和 Jaeger Drilldown（见 observability-design.md §8）。
@@ -886,7 +890,7 @@ CliConfig (config.json) ←最终配置链路─ AgentFactory 映射 → AgentCo
 1. Subagent 权限补齐（#34 S2）：per-agent deny patterns + 拒绝原因枚举化 + `insighta subagents` 命令面查漏；审批透传 v1 已落地（#41），chat 侧与 run 级集成测试是其后续。
 2. Subagent 审批透传后续（#41）：chat 侧 Passthrough（Live 暂停 + 全局提示锁 + TerminalSubagentChannel，先补既有串行+Live 实机回归——串行 clamp 落地后此回归条件已具备）；run 级自动化集成测试（RunProtocolTests 锁实弹路径，可将 2026-11-27 验证 driver `D:\test\verify-20261127\driver.py` 沉淀为测试资产）；config 命令面（元培手动）。desktop source 身份展示已完成（见 #41 明细）。
 3. **run 进程健壮性（#51 + run 取消传播，同族合并）——已完成（2026-12-01）**：① stdout broken pipe：`RunJsonlWriter.HostLost` 事件（幂等、持写锁同步触发）+ `RunApplication` linked CTS 三源合一（外部取消 + HostLost + stdin EOF）；② stdin EOF/异常即取消整个 run（不再只 deny 挂起权限）；`IpcPermissionHook` / `IpcAskChannel` 挂起等待观察 runToken，取消立即 fail-closed（Deny / UnansweredNote）不等 10 分钟超时；`StdioSubagentChannel` 构造捕获 runToken 透传；主代理审批经 `context.CancellationToken`（= loop token）直连；OCE/IOException(cancelled) 收尾统一 130/run.cancelled 契约，完成帧 best-effort 不掩蔽退出码；pending 字典写入失败孤儿清理（pi review N2）。双 review：pi-coder 一轮 3 Major（broken-pipe 契约归 130、stdin reader CTS dispose 竞态 TryCancel+token 快照、主代理审批接 runToken）全修复；codex exec review 二轮零 findings（穷举式排查全部自我排除，含 UTF-8/GBK 控制台显示误判）。单测 +5（HostLost 触发/幂等/正常不触发/IOException 分支/取消立即 Deny），全量 1173 绿 + lint 绿。实弹（`D:\test\verify-20261127\verify51_a.py` / `verify51_b.py`）：场景 A 管道关闭 5-9s 自退（修复前挂死）、场景 B stdin EOF 0.5s exit 130。**实弹经验：验证「管道断开自退」类行为时任务必须产生持续 stdout 流量——含 write_file 的任务会卡审批挂起，没有流式写入，误判 FAIL；改纯文本任务即 PASS。** claude code review（第三轮）：#1 已修（HostLost 订阅由裸 `runCts.Cancel` 改 TryCancel lambda，防 dispose 竞态 ODE 替换原 IOException）；#2 记档——stdin EOF 即取消整个 run 是有意契约，宿主必须在 run 期间保持 stdin 打开（desktop 符合），协议文档正式化时写明；#3 不采纳（IsHostLost 精确判据收益不抵成本：该 catch 路径 runToken 必已取消，exit 语义对已死宿主无观测差异）；#4 核实 3 参 AskAsync 旧重载仅测试在用，生产两处均带 token。
-4. Stop Decision Step 2 Hard 档：裸 run/FullAccess + MaxStopHookBlocks + `StopHookGaveUp`（Step 1 Soft 档 2026-11-27 实弹全过，条件成熟）；desktop 消费 `Result.Reason`（「继续跑？」弹窗数据源已就绪）。#52 TodoStopPolicy 判据可被模型全表替换架空——先挂账观察真实频率，见 #52。
+4. Stop Decision Step 2 Hard 档：裸 run/FullAccess + MaxStopHookBlocks + `StopCheckGaveUp`（Step 1 Soft 档 2026-11-27 实弹全过，条件成熟）；desktop 消费 `Result.Reason`（「继续跑？」弹窗数据源已就绪）。#52 TodoStopPolicy 判据可被模型全表替换架空——先挂账观察真实频率，见 #52。
 5. Agent 安全增强（#14）：优先完成 Phase 2 L1 敏感路径保护——按 `SecurityConfig.SensitivePaths` 拦截 `read_file` / `grep` / `write_file` 等结构化工具；L3 结果脱敏已完成。
 6. CLI 命令面与健壮性：#40 根 --help（2026-11-18 已修，当时清单未同步）、#29 chat 管道 stdin crash（2026-11-30 已修）、#53 StopDecision 换行符统一（2026-11-30 已修）均闭环；剩 #54 空会话目录惰性创建时机排查（低优先，chat crash 残留来源已实证）。#35 遗留 BOM 读取加固已于 #48 ReadAllBytesSafe 落地（2026-11-27 核实闭环）。
 7. 运行时用量：区分流式模型未返回 token usage 与真实的 0，并继续推进 #16 的用户、会话与模型用量审计设计。
