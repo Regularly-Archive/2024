@@ -72,13 +72,37 @@ for idx, has_tag, head in injections:
     print(f"    idx {idx} [{tag}] {head}")
 
 # [3] todo 状态
-todos = json.loads(todos_path.read_text(encoding="utf-8")) if todos_path.exists() else None
-if todos:
-    items = todos.get("todos") or []
+# 加固（2026-12-01 实弹教训）：
+# - utf-8-sig 剥 BOM：write_file / 部分编辑器写出的文件带 UTF-8 BOM，裸 utf-8 解析直接崩；
+# - 包裹格式兼容：正式落盘是 {"todos": [...], "updatedAt": ...}（desktop 直读契约），
+#   兼容裸数组（手工夹具常见）；
+# - null/缺失显式区分"从未写过"与"解析失败"，解析失败给 WARN 不整错。
+def load_todos(path):
+    if not path.exists():
+        return None, "missing"
+    try:
+        data = json.loads(path.read_text(encoding="utf-8-sig"))
+    except (json.JSONDecodeError, UnicodeDecodeError) as ex:
+        return None, f"broken ({ex.__class__.__name__})"
+    if isinstance(data, dict):
+        return data.get("todos") or [], "ok"
+    if isinstance(data, list):
+        return data, "ok (bare array)"
+    return None, f"unexpected shape ({type(data).__name__})"
+
+items, todos_state = load_todos(todos_path)
+if todos_state == "missing":
+    print("\n[3] Final todos         : never written (todos.json absent)")
+elif todos_state.startswith("broken") or todos_state.startswith("unexpected"):
+    print(f"\n[3] Final todos         : UNREADABLE - {todos_state}")
+    print("    WARN  - store treats this as never-written (fail-open); verify intent.")
+else:
     n_pending = sum(1 for t in items if t.get("status") == "pending")
     n_prog = sum(1 for t in items if t.get("status") == "in_progress")
     n_done = sum(1 for t in items if t.get("status") == "completed")
-    print(f"\n[3] Final todos         : {n_pending} pending / {n_prog} in_progress / {n_done} completed")
+    note = f" [{todos_state}]" if todos_state != "ok" else ""
+    print(f"\n[3] Final todos{note}  : {n_pending} pending / {n_prog} in_progress / {n_done} completed")
+    unfinished = n_pending + n_prog
 
 # 判定
 print("\n=== VERDICT ===")
@@ -93,5 +117,11 @@ elif not assembled:
     print("FAIL  - no injection AND no assembled log: pipeline not running (old build? switch off?).")
 else:
     print("NOT TRIGGERED - pipeline alive but never rejected (all stops were allowed).")
-    print("  If todos were fully cleared before stopping, this is CORRECT PASS-THROUGH (natural).")
-    print("  Otherwise check: c) did model really stop with pending/in_progress todos?")
+    if todos_state == "missing" or todos_state.startswith("broken") or todos_state.startswith("unexpected"):
+        print("  Todos state unreadable/absent -> Allow is CORRECT (fail-open semantics).")
+    elif unfinished > 0:
+        print(f"  CHECK  - stop was allowed with {unfinished} unfinished item(s) on disk.")
+        print("    Possible causes: nudge-budget exhausted (block limit gave up),")
+        print("    model cleared list then external write raced, or policy bug.")
+    else:
+        print("  Todos fully cleared before stopping -> CORRECT PASS-THROUGH (natural).")
