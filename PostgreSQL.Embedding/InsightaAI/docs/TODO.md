@@ -748,9 +748,9 @@ CliConfig (config.json) ←最终配置链路─ AgentFactory 映射 → AgentCo
 
 ---
 
-### 41. Subagent 审批透传（SubagentApprovalPolicy）— v1 run 侧已完成（2026-11-16）
+### 41. Subagent 审批透传（SubagentApprovalPolicy）— v1 run 侧 + chat 侧均已完成（2026-11-16 / 2026-12-02）
 
-**设计与决策：** `docs/architecture/subagent-approval-policy-design.md`（D1-D7 全拍板）。第三阶段 ③，承接 ① 正向投影（55ca548）与 ② adapter 单例化（2e43b62）；提交 da31aec（含 sequence 修复）。
+**设计与决策：** `docs/architecture/subagent-approval-policy-design.md`（D1-D7 全拍板）。第三阶段 ③，承接 ① 正向投影（55ca548）与 ② adapter 单例化（2e43b62）；提交 da31aec（含 sequence 修复）；chat 侧 2465fb4（feat/chat-passthrough）。
 
 - [x] core 枚举 `SubagentApprovalPolicy`（Silent/Passthrough，Subagents 包）；config 继承 `CliConfig.subagent_approval`（D2 修订：无 run flag——子代理治理是内部控制策略；与 PermissionPolicy 不同，只能从 Silent 基线收紧，无静默放宽方向）
 - [x] IPC source 感知面：`permission.request`/`ask.request` 可选 `source`（subagent:<definitionId>）+ `invocationId`；主代理帧字节级不变；`IpcPermissionHook.RequestAsync` 提取、`IpcAskChannel` 重载保方法组兼容
@@ -763,7 +763,7 @@ CliConfig (config.json) ←最终配置链路─ AgentFactory 映射 → AgentCo
 
 **后续（详见设计文档 §6/§9/§10）：**
 - [ ] run 级自动化集成测试：把实弹路径锁进 RunProtocolTests 防回归
-- [ ] chat 侧 Passthrough（D5=b 后续）：先补既有串行 + Live + SelectionPrompt 组合实机回归 → Live 暂停机制 + 全局提示锁 + TerminalSubagentChannel + chat flag；嵌套冲突分析见设计文档 §6
+- [x] chat 侧 Passthrough（D5=b）：已落地（2026-12-02，commit 2465fb4）——TerminalSubagentChannel + TerminalApprovalUi/TerminalAskUi 抽取复用 + LiveDisplayGate（Pause/Resume + Volatile 状态）；审批依次排队弹出（元培拍板：终端是过渡性产物，排队即可）；实弹 PASS（审批排队 + 单帧无叠影 + 碎片行消除）。渲染修复：①EnsureToolProgressLiveAsync 原子 check-then-start（审批期间进度事件不再叠帧）；②CliInsightaSubagentAdapter 行缓冲 DrainBufferedLines（TextDelta 逐 token 不再切出碎片行）；③中断提示简化为单行红 ○。pi-coder review 1 Major/2 Minor/6 Nit 全处置（Major=resx GBK mojibake 8 条恢复；遗留：DrainBufferedLines O(n²) 低优 TODO）。测试 Cli 290 / Agent 607 / Subagents 96 / LLM 151 / Orch 51 全绿
 - [ ] config 命令面：subagent_approval get/set 白名单 + CliStrings 双语资源 + ConfigJsonItem 投影（元培手动；当前直编 config.json 已可用）
 - [x] desktop：source 身份展示（弹窗/卡片显示子代理来源；帧已带字段，旧 desktop 忽略未知字段向后兼容）。已落地（desktop `feat/permission-source-display` 5fb19cf）：shared `parseSubagentSource` + bridge/lan-server 透传 + ApprovalDock/AskDock/lan-web 两卡来源展示。拍板（元培）：显示规范化不做身份统一——具名显 definitionId、ad-hoc 类别化「临时子代理」、`subagent:` 前缀与内部 id 不进 UI、invocationId 仅透传预留。pi-coder review 一轮（S1：LAN server ask 重建漏传已修，其余 nits 记录取舍）。验证：typecheck 三 workspace 绿、desktop 750/750、backend 全量零新增失败；实弹 PC 具名/ad-hoc + LAN 子代理弹窗元培真机全过
 
@@ -887,8 +887,8 @@ CliConfig (config.json) ←最终配置链路─ AgentFactory 映射 → AgentCo
 
 已完成（近期）：stop 判定 Step 1 + AgentFactory 通道无关化合入并完成自主实弹验证（2026-11-27，T1 轻推全链路 / T2 full_access / T3 resume 权限持久化 / T5c 对照组全部 PASS，报告 `D:\test\verify-20261127\REPORT.md`）；#49 chat ask_user 卡住闭环（串行 clamp + 实弹验收）；#38 sessions delete 文件锁（b2808d2）。更早完成项（#17/#12/#35/#36/#37/#41/#34 S1-P2、run Step 3、subagent 投影与单例化、审批透传 v1、实时状态通道）——清单见 git log 与 archives/TODO-archive.md。可观测性后续保留 Agent Dashboard Turn 指标、低基数指标评估和 Jaeger Drilldown（见 observability-design.md §8）。
 
-1. Subagent 权限补齐（#34 S2）：per-agent deny patterns + 拒绝原因枚举化 + `insighta subagents` 命令面查漏；审批透传 v1 已落地（#41），chat 侧与 run 级集成测试是其后续。
-2. Subagent 审批透传后续（#41）：chat 侧 Passthrough（Live 暂停 + 全局提示锁 + TerminalSubagentChannel，先补既有串行+Live 实机回归——串行 clamp 落地后此回归条件已具备）；run 级自动化集成测试（RunProtocolTests 锁实弹路径，可将 2026-11-27 验证 driver `D:\test\verify-20261127\driver.py` 沉淀为测试资产）；config 命令面（元培手动）。desktop source 身份展示已完成（见 #41 明细）。
+1. Subagent 权限补齐（#34 S2）：per-agent deny patterns + 拒绝原因枚举化 + `insighta subagents` 命令面查漏；审批透传 run 侧 + chat 侧均已落地（#41），剩余为 #34 S2 本体与 run 级集成测试。
+2. Subagent 审批透传后续（#41）：chat 侧 Passthrough 已完成（2026-12-02，2465fb4，见 #41 明细）；剩 run 级自动化集成测试（RunProtocolTests 锁实弹路径，可将 2026-11-27 验证 driver `D:\test\verify-20261127\driver.py` 沉淀为测试资产）；config 命令面（元培手动）。desktop source 身份展示已完成（见 #41 明细）。
 3. **run 进程健壮性（#51 + run 取消传播，同族合并）——已完成（2026-12-01）**：① stdout broken pipe：`RunJsonlWriter.HostLost` 事件（幂等、持写锁同步触发）+ `RunApplication` linked CTS 三源合一（外部取消 + HostLost + stdin EOF）；② stdin EOF/异常即取消整个 run（不再只 deny 挂起权限）；`IpcPermissionHook` / `IpcAskChannel` 挂起等待观察 runToken，取消立即 fail-closed（Deny / UnansweredNote）不等 10 分钟超时；`StdioSubagentChannel` 构造捕获 runToken 透传；主代理审批经 `context.CancellationToken`（= loop token）直连；OCE/IOException(cancelled) 收尾统一 130/run.cancelled 契约，完成帧 best-effort 不掩蔽退出码；pending 字典写入失败孤儿清理（pi review N2）。双 review：pi-coder 一轮 3 Major（broken-pipe 契约归 130、stdin reader CTS dispose 竞态 TryCancel+token 快照、主代理审批接 runToken）全修复；codex exec review 二轮零 findings（穷举式排查全部自我排除，含 UTF-8/GBK 控制台显示误判）。单测 +5（HostLost 触发/幂等/正常不触发/IOException 分支/取消立即 Deny），全量 1173 绿 + lint 绿。实弹（`D:\test\verify-20261127\verify51_a.py` / `verify51_b.py`）：场景 A 管道关闭 5-9s 自退（修复前挂死）、场景 B stdin EOF 0.5s exit 130。**实弹经验：验证「管道断开自退」类行为时任务必须产生持续 stdout 流量——含 write_file 的任务会卡审批挂起，没有流式写入，误判 FAIL；改纯文本任务即 PASS。** claude code review（第三轮）：#1 已修（HostLost 订阅由裸 `runCts.Cancel` 改 TryCancel lambda，防 dispose 竞态 ODE 替换原 IOException）；#2 记档——stdin EOF 即取消整个 run 是有意契约，宿主必须在 run 期间保持 stdin 打开（desktop 符合），协议文档正式化时写明；#3 不采纳（IsHostLost 精确判据收益不抵成本：该 catch 路径 runToken 必已取消，exit 语义对已死宿主无观测差异）；#4 核实 3 参 AskAsync 旧重载仅测试在用，生产两处均带 token。
 4. Stop Decision Step 2 Hard 档：裸 run/FullAccess + MaxStopHookBlocks + `StopCheckGaveUp`（Step 1 Soft 档 2026-11-27 实弹全过，条件成熟）；desktop 消费 `Result.Reason`（「继续跑？」弹窗数据源已就绪）。#52 TodoStopPolicy 判据可被模型全表替换架空——先挂账观察真实频率，见 #52。
 5. Agent 安全增强（#14）：优先完成 Phase 2 L1 敏感路径保护——按 `SecurityConfig.SensitivePaths` 拦截 `read_file` / `grep` / `write_file` 等结构化工具；L3 结果脱敏已完成。

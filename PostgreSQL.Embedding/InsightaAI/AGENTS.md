@@ -393,9 +393,9 @@ Default IPC run 派生的任何子进程都不得继承宿主 stdin：spawn 必�
 
 → CreateSubagentToolPool 正向交集 − 委派族，深度 1 结构保证（非黑名单）；adapter 无状态单例（ISubagentHostTemplate）；工具池实例隔离不变。原文见 docs/agents-archive.md。
 
-### Subagent 审批透传（③，da31aec，2026-11-16）
+### Subagent 审批透传（③，da31aec 2026-11-16 run 侧 + 2465fb4 2026-12-02 chat 侧）
 
-→ SubagentApprovalPolicy Silent/Passthrough；config `subagent_approval` 只能从基线收紧（与 PermissionPolicy 不入 config 相反的取舍）；帧序号在写锁内分配（竞态修复）；D5=b chat 侧留后续；详见 docs/architecture/subagent-approval-policy-design.md。原文见 docs/agents-archive.md。
+→ SubagentApprovalPolicy Silent/Passthrough；config `subagent_approval` 只能从基线收紧（与 PermissionPolicy 不入 config 相反的取舍）；帧序号在写锁内分配（竞态修复）。chat 侧（D5=b 已实施）：TerminalSubagentChannel + TerminalApprovalUi/TerminalAskUi 抽取复用 + LiveDisplayGate（Pause/Resume + Volatile）；审批依次排队弹出（元培拍板：终端是过渡性产物）；叠帧修复 = EnsureToolProgressLiveAsync 原子 check-then-start + 锁内复查 IsPaused；碎片行修复 = CliInsightaSubagentAdapter DrainBufferedLines 行缓冲（O(n²) 低优 TODO）；实弹 PASS（排队审批 + 单帧无叠影）。pi-coder review 教训：**PowerShell 管道写 resx 产生 GBK mojibake 且 4 处 `[/]` 被吃——中文环境无感、英文环境 ask_user/compaction 全炸，三层验证（构建/测试/中文实弹）都没接住**；resx 编辑必须走 .NET API + UTF-8 无 BOM，禁脚本批量删行。详见 docs/architecture/subagent-approval-policy-design.md。原文见 docs/agents-archive.md。
 
 ### Subagent 实时状态通道 + Details 落盘（#34 S1-P2，d60002a，2026-11-16）
 
@@ -412,8 +412,8 @@ Default IPC run 派生的任何子进程都不得继承宿主 stdin：spawn 必�
 ### 当前待办
 
 1. **AgentFactory 通道无关化——已完成并合入主线**（2026-11-30 元培指令 merge `f1d20de` 进 research/desktop-ui，--no-ff 无冲突；工作分支 refactor/agentfactory-kernel 保留）。`IsInteractiveSession` 长期移除方向记 TODO.md #50。
-2. **Subagent 权限补齐（#34 S2）** — per-agent deny patterns、拒绝原因枚举化、`insighta subagents` 命令面查漏。审批透传 v1 已落地（#41），chat 侧透传与 run 级集成测试是其后续。
-2. **审批透传后续（#41）** — run 级自动化集成测试（RunProtocolTests 锁实弹路径）；chat 侧 Passthrough（先补既有串行+Live 实机回归，再 Live 暂停 + 提示锁 + TerminalSubagentChannel）；config 命令面（元培手动）。desktop source 身份展示已完成（见「Subagent 审批透传」节）。
+2. **Subagent 权限补齐（#34 S2）** — per-agent deny patterns、拒绝原因枚举化、`insighta subagents` 命令面查漏。审批透传 run 侧 + chat 侧均已落地（#41）。
+2. **审批透传后续（#41）** — run 级自动化集成测试（RunProtocolTests 锁实弹路径）；chat 侧 Passthrough 已完成（2026-12-02，2465fb4，见「Subagent 审批透传」节）；config 命令面（元培手动）。desktop source 身份展示已完成。
 3. **desktop §5 接线（另库）——已完成**（元培 2026-11-19 确认基于 details 消费）；start 占位判名点已随 delegate 合并改为数组优先（见「工具面收束」节）。剩余：回放旧会话的 delegate_batch 帧已有兜底，无需额外工作。
 4. **CLI 命令面与健壮性** — #40 根 --help（2026-11-18 已修，当时清单未同步）、#29 chat 管道 stdin crash（2026-11-30 已修）、#53 StopDecision 注入文本换行符（2026-11-30 已修）、#38 sessions delete 文件锁提示（b2808d2）、#35 BOM 加固（#48 ReadAllBytesSafe 已闭环）；剩余 #54 空会话目录惰性创建时机排查（低优先）。
 5. **Memory 自动注入校准** — 用本地候选筛选日志和真实会话调整初始覆盖门槛。
