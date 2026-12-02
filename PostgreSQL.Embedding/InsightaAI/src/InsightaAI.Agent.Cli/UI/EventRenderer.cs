@@ -1,7 +1,10 @@
 using InsightaAI.Agent.Cli.Extensions;
 using InsightaAI.Agent.Cli.Localization;
+using InsightaAI.Agent.Cli.Services;
 using InsightaAI.Agent.Models;
 using InsightaAI.LLM.Models;
+using System.Collections.Concurrent;
+using System.Threading;
 using Spectre.Console;
 using System.Diagnostics;
 
@@ -24,6 +27,7 @@ public class EventRenderer : IDisposable
     private readonly ToolProgressWindow _toolProgressWindow = new();
     private LiveDisplayContext? _toolProgressLiveContext;
     private TaskCompletionSource? _toolProgressLiveCompletion;
+    private readonly object _toolProgressLiveLock = new();
     private Task _toolProgressLiveTask = Task.CompletedTask;
     private bool _hasReceivedToolProgress;
 
@@ -261,7 +265,6 @@ public class EventRenderer : IDisposable
 
         CloseAssistantSegment();
 
-        _console.MarkupLine(CliStrings.ChatInterruptedTitle);
         _console.MarkupLine(CliStrings.ChatInterruptedHint);
     }
 
@@ -275,16 +278,45 @@ public class EventRenderer : IDisposable
         _pendingTools.Clear();
     }
 
+    /// <summary>
+    /// Releases the terminal from the tool-progress Live region (no-op when not active)
+    /// so a blocking prompt (approval / ask_user) can own it exclusively. Progress
+    /// entries stay buffered; <see cref="ResumeLiveAsync"/> restarts the Live loop.
+    /// Wired into LiveDisplayGate by ChatApplication.
+    /// </summary>
+    public async Task PauseLiveAsync() => await StopToolProgressLiveAsync();
+
+    /// <summary>
+    /// Restarts the tool-progress Live region after <see cref="PauseLiveAsync"/> when a
+    /// tool is still in flight (no-op on an idle renderer).
+    /// </summary>
+    public async Task ResumeLiveAsync()
+    {
+        if (!_toolProgressWindow.HasActiveEntries)
+            return;
+        await EnsureToolProgressLiveAsync();
+    }
+
     private async Task EnsureToolProgressLiveAsync()
     {
-        // StartAsync invokes its callback asynchronously. _toolProgressLiveContext is assigned in
-        // that callback, so it cannot be used as the startup guard: several rapid progress events
-        // could otherwise create multiple Live regions before the first callback runs.
-        if (_toolProgressLiveCompletion is not null ||
-            !_console.Profile.Capabilities.Interactive)
-            return;
-
-        _toolProgressLiveCompletion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        // Atomic start guard (pi review m1): ResumeLiveAsync can race with the consumer
+        // render loop, so the check-then-start must be indivisible. The winner re-checks
+        // IsPaused inside the lock in case a prompt paused mid-interleave (self-heal:
+        // bail instead of painting over the prompt). StartAsync invokes its callback
+        // asynchronously, so the TCS — not _toolProgressLiveContext — is the guard.
+        TaskCompletionSource completion;
+        lock (_toolProgressLiveLock)
+        {
+            if (_toolProgressLiveCompletion is not null ||
+                !_console.Profile.Capabilities.Interactive ||
+                // Blocking prompts (approval / ask_user) own the terminal while paused;
+                // a progress event arriving during passthrough approval must not
+                // restart Live.
+                LiveDisplayGate.IsPaused)
+                return;
+            completion = _toolProgressLiveCompletion =
+                new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        }
         _toolProgressLiveTask = _console.Live(_toolProgressWindow.Render())
             .AutoClear(true)
             .StartAsync(async context =>
