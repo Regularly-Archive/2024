@@ -1,12 +1,18 @@
 ﻿# SubagentApprovalPolicy 细化设计（第三阶段 ③）
 
-> 状态：**v1 run 侧已实施 + 实弹通过**（2026-11-16；步骤 1-5 + 12 项新测试，四套全绿；run IPC 实弹 PASS；未提交）
+> 状态：**v1 run 侧已实施 + 实弹通过**（2026-11-16；步骤 1-5 + 12 项新测试，四套全绿；run IPC 实弹 PASS）
 > 修订：2026-11-16 D5 推荐由 a 改 b——chat 终端 Live 嵌套冲突分析见 §6（元培质询串行边界后核实）
 > 修订：2026-11-16 D2 由 run flag 改 **config 继承**——子代理治理是 Insighta 内部控制策略，
 > 不是宿主任务级授权，run 协议不携带（元培拍板）；与 PermissionPolicy 的差异原则见 §2
 > 拍板记录：D1-D7 全部已定（D1-D4 按推荐、D5=b、D6 自然持久化复用基础设施、D2 修订 config 继承、D7 不加 run.started 字段）
 > 实弹：2026-11-16 workbuddy/auto，父 delegate→explorer 子 glob，标记帧 source=subagent:explorer
 > + invocationId 正确，父帧无标记，应答路由命中，run.completed（tools/verify-subagent-passthrough.py）
+> **chat 侧 D5=b 已实施**（2026-12-02，commit 2465fb4，分支 feat/chat-passthrough）：
+> TerminalSubagentChannel + TerminalApprovalUi/TerminalAskUi 抽取复用 + LiveDisplayGate
+> （Pause/Resume 门控 + Volatile 状态）；审批依次排队弹出（元培拍板：终端是过渡性产物，
+> 排队即可）；实弹 PASS——delegate reviewer 审批透传 + 排队 + 单帧无叠影 + 碎片行消除
+>（行缓冲 DrainBufferedLines）；pi-coder review 1 Major/2 Minor/6 Nit 全处置；测试
+> Cli 290 / Agent 607 / Subagents 96 全绿。§6 的 Live 嵌套冲突由 LiveDisplayGate 化解。
 > 上游：`cli-runtime-foundation-design.md` §5（接口位与原则）、`agent-invocation-design.md`（静态预授权语义）
 > 前置：① 正向投影（55ca548）、② adapter 单例化（2e43b62）已落地；本文是第三阶段最后一块。
 
