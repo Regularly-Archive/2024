@@ -177,7 +177,7 @@ public sealed class ChatApplication : IChatApplication
             ThinkingPreference = primaryThinking,
             PermissionPolicy = permissionPolicy
         };
-        _runtime.AttachDelegationTools(toolRegistry, agentOptions);
+        _runtime.AttachDelegationTools(toolRegistry, agentOptions, CreateChatSubagentChannel(permissionPolicy));
         var agent = await CreateAgentAsync(agentOptions, permissionPolicy);
 
         // 显示欢迎信息（thinking 归一化为小写档位，null = 模型默认 → default）
@@ -494,7 +494,7 @@ public sealed class ChatApplication : IChatApplication
             ThinkingPreference = thinkingPreference,
             PermissionPolicy = permissionPolicy
         };
-        _runtime.AttachDelegationTools(toolRegistry, agentOptions);
+        _runtime.AttachDelegationTools(toolRegistry, agentOptions, CreateChatSubagentChannel(permissionPolicy));
         var newAgent = await CreateAgentAsync(agentOptions, permissionPolicy);
 
         // 落盘切换（设计 §7）：overrides 固化基准（§6.5 旧会话）+ 新主模型；兼容字段由 UpdateModelOverridesAsync 同步。
@@ -555,6 +555,11 @@ public sealed class ChatApplication : IChatApplication
     private async Task ExecuteAgentAsync(Agent agent, string userInput, AgentContext context)
     {
         using var eventRenderer = new EventRenderer();
+        // Live 与阻塞式 prompt（审批/ask，含子代理透传）互斥持有终端：审批 UI 经
+        // LiveDisplayGate 在渲染前暂停进度 Live、应答后恢复。每次 agent run 重注册；
+        // 先 Reset 防跨 run 晚到的审批回调命中已 Dispose 的旧 renderer（reviewer #1）。
+        LiveDisplayGate.Reset();
+        LiveDisplayGate.Register(eventRenderer.PauseLiveAsync, eventRenderer.ResumeLiveAsync);
         using var cts = new CancellationTokenSource();
 
         // 启动 ESC 监听后台任务
@@ -640,48 +645,26 @@ public sealed class ChatApplication : IChatApplication
         // Default = 终端交互提问；FullAccess = no-op（无人值守无阻塞等待点）。
         registry.Register(permissionPolicy == PermissionPolicy.FullAccess
             ? _runtime.CreateNoOpAskUser()
-            : new AskUserTool(async (question, choices, multipleSelect) =>
-            {
-                return PromptForUserAnswer(question, choices, multipleSelect);
-            }));
+            : new AskUserTool((question, choices, multipleSelect) =>
+                // 渲染收敛到 TerminalAskUi（D5=b）：与子代理透传共用同一 ask UI，
+                // 父会话无 origin 前缀。全程异步——ask 内部要等 LiveDisplayGate 信号量，
+                // 同步阻塞包装有死锁面（reviewer #2）。
+                TerminalAskUi.AskAsync(question, choices, multipleSelect)));
 
         return registry;
     }
 
-    private static string PromptForUserAnswer(string question, string[]? choices, bool multipleSelect)
-    {
-        AnsiConsole.WriteLine();
-        AnsiConsole.MarkupLine(CliStrings.Format("ChatAskUserPromptFormat", Markup.Escape(question)));
-        AnsiConsole.WriteLine();
-
-        // 如果没有提供选项，默认使用 Yes/No
-        var options = choices is { Length: > 0 } ? choices : [CliStrings.ChatAskUserYes, CliStrings.ChatAskUserNo];
-
-
-        if (multipleSelect)
-        {
-            // 多选模式
-            var selected = AnsiConsole.Prompt(
-                new MultiSelectionPrompt<string>()
-                    .Title($"  {CliStrings.ChatAskUserMultiSelectTitle}")
-                    .UseConverter(option => $"  {option}")
-                    .NotRequired()
-                    .AddChoices(options));
-
-            return selected.Count > 0 ? string.Join(", ", selected) : CliStrings.ChatAskUserNoSelection;
-        }
-        else
-        {
-            // 单选模式
-            var selected = AnsiConsole.Prompt(
-                new SelectionPrompt<string>()
-                    .Title($"  {CliStrings.ChatAskUserSelectTitle}")
-                    .UseConverter(option => $"  {option}")
-                    .AddChoices(options));
-
-            return selected;
-        }
-    }
+    /// <summary>
+    /// chat 侧透传通道判据（subagent-approval-policy-design.md §3.1/D5=b，与 run 侧 §3.2 对称）：
+    /// Default 策略下终端审批钩子在环 → Passthrough 时挂 TerminalSubagentChannel；
+    /// FullAccess 无审批方（模型自由发挥语义）→ 不挂，adapter 降级 Silent + Warning。
+    /// config subagent.approval 只能从基线收紧，Passthrough 且 Default 才生效。
+    /// </summary>
+    private TerminalSubagentChannel? CreateChatSubagentChannel(PermissionPolicy permissionPolicy) =>
+        permissionPolicy == PermissionPolicy.Default
+            && _config.Subagent.Approval == SubagentApprovalPolicy.Passthrough
+                ? new TerminalSubagentChannel()
+                : null;
 
     private async Task<ChatSession?> GetOrCreateSessionAsync(string? sessionId, bool continueLast, CliConfig config, string providerName)
     {

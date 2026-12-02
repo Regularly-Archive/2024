@@ -184,7 +184,6 @@ public static class CliStrings
     public static string ChatWelcomeClearHint => Get(nameof(ChatWelcomeClearHint));
     public static string ChatWelcomeInputHint => Get(nameof(ChatWelcomeInputHint));
     public static string ChatTokenUsageLabel => Get(nameof(ChatTokenUsageLabel));
-    public static string ChatInterruptedTitle => Get(nameof(ChatInterruptedTitle));
     public static string ChatInterruptedHint => Get(nameof(ChatInterruptedHint));
     public static string ChatThinkingInitial => Get(nameof(ChatThinkingInitial));
 

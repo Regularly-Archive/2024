@@ -115,6 +115,7 @@ public sealed class CliInsightaSubagentAdapter : ISubagentAdapter
 
         AgentResult? result = null;
         var streamedOutput = new StringBuilder();
+        var textBuffer = new StringBuilder();
         await foreach (var agentEvent in agent.RunStreamAsync(request.Input, new AgentContext
         {
             SessionId = session.Id,
@@ -125,11 +126,16 @@ public sealed class CliInsightaSubagentAdapter : ISubagentAdapter
             {
                 case AgentLlmStreamEvent { StreamEvent: TextDeltaEvent { Delta: { Length: > 0 } text } }:
                     streamedOutput.Append(text);
-                    await ReportProgressAsync(request.Progress, new SubagentProgressUpdate
+                    // 行缓冲：TextDelta 是逐 token 碎片，直接透传会让进度窗口按换行切出
+                    // 大量残行（如代码引用、标点碎片）。攒满完整行再上报，结尾冲刷残余。
+                    foreach (var (line, isComplete) in DrainBufferedLines(textBuffer, text))
                     {
-                        Kind = SubagentProgressKind.Output,
-                        Text = text
-                    }, cancellationToken);
+                        await ReportProgressAsync(request.Progress, new SubagentProgressUpdate
+                        {
+                            Kind = SubagentProgressKind.Output,
+                            Text = isComplete ? line + "\n" : line
+                        }, cancellationToken);
+                    }
                     break;
 
                 case AgentRoundStartEvent round:
@@ -184,6 +190,18 @@ public sealed class CliInsightaSubagentAdapter : ISubagentAdapter
             AgentStatus.Completed => SubagentInvocationStatus.Completed,
             _ => SubagentInvocationStatus.Failed
         };
+
+        // 冲刷行缓冲中未换行的残余文本，避免结尾内容滞留在缓冲里
+        var residual = textBuffer.ToString();
+        if (residual.Length > 0)
+        {
+            textBuffer.Clear();
+            await ReportProgressAsync(request.Progress, new SubagentProgressUpdate
+            {
+                Kind = SubagentProgressKind.Output,
+                Text = residual
+            }, cancellationToken);
+        }
 
         // 终态快照：让 progress 通道在 end 事件之前即携带最终状态（desktop 卡片实时定格）
         await ReportProgressAsync(request.Progress, new SubagentProgressUpdate
@@ -249,6 +267,27 @@ public sealed class CliInsightaSubagentAdapter : ISubagentAdapter
         catch when (!cancellationToken.IsCancellationRequested)
         {
             // Progress is an optional observer path and must not fail the invocation.
+        }
+    }
+
+    /// <summary>
+    /// Line-buffer streaming text: accumulate deltas and yield only complete lines
+    /// (with <c>isComplete = true</c>), keeping the trailing partial line buffered.
+    /// </summary>
+    private static IEnumerable<(string Line, bool IsComplete)> DrainBufferedLines(
+        StringBuilder buffer, string delta)
+    {
+        buffer.Append(delta);
+        while (true)
+        {
+            var content = buffer.ToString();
+            var newlineIndex = content.IndexOf('\n');
+            if (newlineIndex < 0)
+                yield break;
+
+            var line = content[..newlineIndex].TrimEnd('\r');
+            buffer.Remove(0, newlineIndex + 1);
+            yield return (line, true);
         }
     }
 
