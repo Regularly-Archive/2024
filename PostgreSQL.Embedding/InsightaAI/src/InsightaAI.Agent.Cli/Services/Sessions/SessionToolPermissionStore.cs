@@ -3,7 +3,7 @@ using System.Text.Json.Serialization;
 using InsightaAI.Agent.Storage;
 using InsightaAI.Agent.Security;
 
-namespace InsightaAI.Agent.Cli.Services;
+namespace InsightaAI.Agent.Cli.Services.Sessions;
 
 /// <summary>
 /// 会话目录文件实现（~/.insighta/sessions/{sessionId}/permissions.json）。

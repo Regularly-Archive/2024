@@ -1,6 +1,6 @@
 ﻿using InsightaAI.Agent.Storage;
 
-namespace InsightaAI.Agent.Cli.Services;
+namespace InsightaAI.Agent.Cli.Services.Sessions;
 
 /// <summary>
 /// resume 时按会话记录的 WorkDir 校准进程工作目录：

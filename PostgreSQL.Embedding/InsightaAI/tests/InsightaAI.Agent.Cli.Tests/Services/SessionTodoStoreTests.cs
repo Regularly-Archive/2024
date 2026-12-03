@@ -1,4 +1,5 @@
 ﻿using InsightaAI.Agent.Cli.Services;
+using InsightaAI.Agent.Cli.Services.Sessions;
 using InsightaAI.Agent.Storage;
 
 namespace InsightaAI.Agent.Cli.Tests.Services;

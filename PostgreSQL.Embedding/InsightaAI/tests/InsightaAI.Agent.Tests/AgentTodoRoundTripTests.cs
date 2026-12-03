@@ -1,6 +1,7 @@
 using System.Text.Json;
 using InsightaAI.Agent.Abstractions;
 using InsightaAI.Agent.Cli.Services;
+using InsightaAI.Agent.Cli.Services.Sessions;
 using InsightaAI.Agent.Harness.Local;
 using InsightaAI.Agent.Models;
 using InsightaAI.Agent.Storage;

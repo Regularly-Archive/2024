@@ -20,6 +20,7 @@ using InsightaAI.Agent.Stop;
 using InsightaAI.Agent.Vision;
 using InsightaAI.LLM.Abstractions;
 using InsightaAI.LLM.Models;
+using InsightaAI.Agent.Cli.Services.Sessions;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using System.Text.RegularExpressions;

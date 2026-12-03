@@ -2,7 +2,7 @@
 using System.Text.Json.Serialization;
 using InsightaAI.Agent.Storage;
 
-namespace InsightaAI.Agent.Cli.Services;
+namespace InsightaAI.Agent.Cli.Services.Sessions;
 
 /// <summary>
 /// 会话 todo 清单的文件实现（~/.insighta/sessions/{sessionId}/todos.json）。

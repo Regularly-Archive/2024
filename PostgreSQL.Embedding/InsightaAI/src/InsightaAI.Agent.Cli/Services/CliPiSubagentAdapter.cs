@@ -5,6 +5,7 @@ using InsightaAI.Agent.Tools;
 using InsightaAI.Agents.Subagents.Definitions;
 using InsightaAI.Agents.Subagents.Invocation;
 using InsightaAI.LLM.Models;
+using InsightaAI.Agent.Cli.Services.Sessions;
 using Microsoft.Extensions.Logging;
 
 namespace InsightaAI.Agent.Cli.Services;

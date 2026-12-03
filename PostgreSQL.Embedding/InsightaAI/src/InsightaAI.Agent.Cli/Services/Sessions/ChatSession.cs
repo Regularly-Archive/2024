@@ -2,7 +2,7 @@ using InsightaAI.Agent.Context.Summary;
 using InsightaAI.Agent.Storage;
 using InsightaAI.LLM.Models;
 
-namespace InsightaAI.Agent.Cli.Services;
+namespace InsightaAI.Agent.Cli.Services.Sessions;
 
 /// <summary>
 /// 聊天会话管理 - 封装消息存储和上下文构建

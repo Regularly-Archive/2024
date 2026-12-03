@@ -6,7 +6,7 @@ using System.Text.RegularExpressions;
 using InsightaAI.Agent.Cli.Models;
 using InsightaAI.Agent.Storage;
 
-namespace InsightaAI.Agent.Cli.Services;
+namespace InsightaAI.Agent.Cli.Services.Sessions;
 
 /// <summary>
 /// 项目注册表契约（薄接口，对齐 <c>IToolPermissionStore</c> 原则——不做万能袋子）。

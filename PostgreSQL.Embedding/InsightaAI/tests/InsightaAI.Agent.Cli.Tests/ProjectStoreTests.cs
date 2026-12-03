@@ -1,5 +1,6 @@
 ﻿using InsightaAI.Agent.Cli.Models;
 using InsightaAI.Agent.Cli.Services;
+using InsightaAI.Agent.Cli.Services.Sessions;
 
 namespace InsightaAI.Agent.Cli.Tests;
 
