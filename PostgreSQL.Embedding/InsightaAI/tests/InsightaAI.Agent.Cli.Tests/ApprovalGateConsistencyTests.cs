@@ -1,4 +1,5 @@
-﻿using InsightaAI.Agent.Cli.Services;
+﻿using InsightaAI.Agent.Cli.Apps.Chat;
+using InsightaAI.Agent.Cli.Services;
 using InsightaAI.Agent.Security;
 using InsightaAI.Agent.Tools;
 

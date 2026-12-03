@@ -1,6 +1,5 @@
 using InsightaAI.Agent.Cli.Extensions;
 using InsightaAI.Agent.Cli.Localization;
-using InsightaAI.Agent.Cli.Services;
 using InsightaAI.Agent.Models;
 using InsightaAI.LLM.Models;
 using System.Collections.Concurrent;

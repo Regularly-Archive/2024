@@ -1,5 +1,5 @@
 using InsightaAI.Agent.Cli.Models;
-using InsightaAI.Agent.Cli.Run;
+using InsightaAI.Agent.Cli.Apps.Run;
 using InsightaAI.LLM.Models;
 using Microsoft.Extensions.DependencyInjection;
 using System.CommandLine;

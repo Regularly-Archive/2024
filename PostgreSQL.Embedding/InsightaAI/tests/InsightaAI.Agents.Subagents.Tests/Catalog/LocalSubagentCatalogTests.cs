@@ -1,5 +1,6 @@
 using System.Text.Json;
 using InsightaAI.Agent.Cli.Services;
+using InsightaAI.Agent.Cli.Services.Subagents;
 using InsightaAI.Agents.Subagents.Definitions;
 
 namespace InsightaAI.Agents.Subagents.Tests.Catalog;

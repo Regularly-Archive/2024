@@ -9,7 +9,7 @@ namespace InsightaAI.Agent.Tools.BuiltIn;
 /// <summary>
 /// capture_screen 工具 - 捕获主显示器为 PNG 文件，并默认用视觉模型分析。
 /// 薄壳：参数解析 + 错误转换，截图委托给 <see cref="IScreenCaptureService"/>，分析委托给 <see cref="IVisionService"/>。
-/// 隐私边界：截图文件可能随 analyze 发送给视觉模型——工具 Description 已声明，交互会话的权限确认由宿主 ToolPermissionHook 承担。
+/// 隐私边界：截图文件可能随 analyze 发送给视觉模型——工具 Description 已声明，交互会话的权限确认由宿主 TerminalPermissionHook 承担。
 /// </summary>
 public class CaptureScreenTool : ITool
 {

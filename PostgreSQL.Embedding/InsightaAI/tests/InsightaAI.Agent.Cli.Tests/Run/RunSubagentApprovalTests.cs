@@ -1,7 +1,8 @@
 ﻿using InsightaAI.Agent.Abstractions;
 using InsightaAI.Agent.Cli.Hooks;
-using InsightaAI.Agent.Cli.Run;
+using InsightaAI.Agent.Cli.Apps.Run;
 using InsightaAI.Agent.Cli.Services;
+using InsightaAI.Agent.Cli.Services.Subagents;
 using InsightaAI.Agent.Hooks;
 using System.Text.Json;
 
@@ -60,7 +61,7 @@ public sealed class RunSubagentApprovalTests
         using var stringWriter = new StringWriter();
         var writer = new RunJsonlWriter(stringWriter);
         var hook = new IpcPermissionHook(writer, TimeSpan.FromMinutes(1));
-        var channel = new StdioSubagentChannel(hook, new IpcAskChannel(writer, TimeSpan.FromMinutes(1)));
+        var channel = new IpcSubagentChannel(hook, new IpcAskChannel(writer, TimeSpan.FromMinutes(1)));
 
         var pending = channel.RequestApprovalAsync("reviewer", "inv-1", "bash", "{\"command\":\"dir\"}", CancellationToken.None);
         Assert.False(pending.IsCompleted, "channel approval must stay suspended until the host answers.");
@@ -81,7 +82,7 @@ public sealed class RunSubagentApprovalTests
         using var stringWriter = new StringWriter();
         var writer = new RunJsonlWriter(stringWriter);
         var ask = new IpcAskChannel(writer, TimeSpan.FromMinutes(1));
-        var channel = new StdioSubagentChannel(new IpcPermissionHook(writer, TimeSpan.FromMinutes(1)), ask);
+        var channel = new IpcSubagentChannel(new IpcPermissionHook(writer, TimeSpan.FromMinutes(1)), ask);
 
         var pending = channel.AskAsync("reviewer", "inv-1", "Proceed?", ["yes", "no"], false, CancellationToken.None);
 
@@ -110,7 +111,7 @@ public sealed class RunSubagentApprovalTests
         var writer = new RunJsonlWriter(stringWriter);
         var hook = new IpcPermissionHook(writer, TimeSpan.FromMinutes(1));
         var ask = new IpcAskChannel(writer, TimeSpan.FromMinutes(1));
-        var channel = new StdioSubagentChannel(hook, ask);
+        var channel = new IpcSubagentChannel(hook, ask);
 
         var approval = channel.RequestApprovalAsync("reviewer", "inv-1", "bash", "{}", CancellationToken.None);
         var question = channel.AskAsync("reviewer", "inv-1", "Proceed?", null, false, CancellationToken.None);
@@ -128,7 +129,7 @@ public sealed class RunSubagentApprovalTests
         using var stringWriter = new StringWriter();
         var writer = new RunJsonlWriter(stringWriter);
         var hook = new IpcPermissionHook(writer, TimeSpan.FromMilliseconds(50));
-        var channel = new StdioSubagentChannel(hook, new IpcAskChannel(writer, TimeSpan.FromMinutes(1)));
+        var channel = new IpcSubagentChannel(hook, new IpcAskChannel(writer, TimeSpan.FromMinutes(1)));
 
         var pending = channel.RequestApprovalAsync("reviewer", "inv-1", "bash", "{}", CancellationToken.None);
 
@@ -141,7 +142,7 @@ public sealed class RunSubagentApprovalTests
         using var stringWriter = new StringWriter();
         var writer = new RunJsonlWriter(stringWriter);
         var hook = new IpcPermissionHook(writer, TimeSpan.FromMinutes(1));
-        var channel = new StdioSubagentChannel(hook, new IpcAskChannel(writer, TimeSpan.FromMinutes(1)));
+        var channel = new IpcSubagentChannel(hook, new IpcAskChannel(writer, TimeSpan.FromMinutes(1)));
 
         var parentTask = hook.OnBeforeExecutionAsync("bash", "{}", Context);
         var childTask = channel.RequestApprovalAsync("reviewer", "inv-1", "write_file", "{}", CancellationToken.None);
@@ -169,7 +170,7 @@ public sealed class RunSubagentApprovalTests
     {
         using var stringWriter = new StringWriter();
         var writer = new RunJsonlWriter(stringWriter);
-        var channel = new StdioSubagentChannel(
+        var channel = new IpcSubagentChannel(
             new IpcPermissionHook(writer, TimeSpan.FromMinutes(1)),
             new IpcAskChannel(writer, TimeSpan.FromMinutes(1)));
         var hook = new SubagentPassthroughHook(channel, "reviewer", "inv-1");
@@ -188,7 +189,7 @@ public sealed class RunSubagentApprovalTests
     {
         using var stringWriter = new StringWriter();
         var writer = new RunJsonlWriter(stringWriter);
-        var channel = new StdioSubagentChannel(
+        var channel = new IpcSubagentChannel(
             new IpcPermissionHook(writer, TimeSpan.FromMinutes(1)),
             new IpcAskChannel(writer, TimeSpan.FromMinutes(1)));
         var hook = new SubagentPassthroughHook(channel, "reviewer", "inv-1");
@@ -206,7 +207,7 @@ public sealed class RunSubagentApprovalTests
         using var stringWriter = new StringWriter();
         var writer = new RunJsonlWriter(stringWriter);
         var ipcHook = new IpcPermissionHook(writer, TimeSpan.FromMinutes(1));
-        var channel = new StdioSubagentChannel(ipcHook, new IpcAskChannel(writer, TimeSpan.FromMinutes(1)));
+        var channel = new IpcSubagentChannel(ipcHook, new IpcAskChannel(writer, TimeSpan.FromMinutes(1)));
         var hook = new SubagentPassthroughHook(channel, "reviewer", "inv-1");
 
         var pending = hook.OnBeforeExecutionAsync("bash", "{\"command\":\"dir\"}", Context);

@@ -17,7 +17,7 @@ InsightaAI 是一个 AI Agent 框架，支持 LLM 推理、工具调用、上下
 ```
 src/
   InsightaAI.Agent/          核心 Agent 引擎
-  InsightaAI.Agent.Cli/      CLI 入口（ChatCommand）
+  InsightaAI.Agent.Cli/      CLI 入口（Commands / Apps{Chat,Run,Config} / Hooks / Services{AgentHost,Sessions,Subagents} / UI / Models，见「CLI 项目目录与命名空间重构」）
   InsightaAI.LLM/            LLM 抽象层（IChatClient 包装）
   InsightaAI.LLM.OpenAI/     OpenAI 适配器（含 Responses API）
   InsightaAI.LLM.Anthropic/  Anthropic 适配器
@@ -383,6 +383,15 @@ Default IPC run 派生的任何子进程都不得继承宿主 stdin：spawn 必�
 - 一次性基线修复（dotnet format 默认 severity）：67 文件机械格式归一 + 6 个 xUnit 警告；其中 xUnit1031（`.Result` 阻塞）无 code fix，AgentTests.cs 两处 + SessionsCommandTests.cs 一处手动改 `async Task` + `await`。
 - 工作流约定：改完代码 → 全量单测 + `.\lint-insighta.ps1` 双绿即收工。
 
+### CLI 项目目录与命名空间重构（refactor/cli-services-organization，2026-12-02/03，9 提交 e914c01 … 31b2862）
+
+- **规则**：目录 = 命名空间；**通道私有的实现归通道目录**（`Apps/{Chat,Run}`）；`Hooks/` 只放通道无关 hook；`Services/` 只放通道无关接线；`UI/` 是可复用的呈现原语。设计文档 `docs/architecture/cli-services-organization-design.md`（§3 目标树、§3.1 归属规则、§3.2 撞名、§5 阶段与核对纪律、§6 明确不做）。
+- **终态**：`Services/{AgentHost 11, Sessions 6, Subagents 7}`，根目录清零；`UI/` 14（含自 Services 迁入的 TerminalApprovalUi / TerminalAskUi / LiveDisplayGate，消除 EventRenderer→LiveDisplayGate 这一唯一的 UI→Services 反向引用）；`Apps/Chat` = ChatApplication + TerminalPermissionHook + TerminalSubagentChannel；`Apps/Run` = RunApplication / RunOptions / RunJsonlWriter / IpcPermissionHook / IpcAskChannel / IpcSubagentChannel；`Hooks/` 仅 SubagentPassthroughHook。Apps 命名空间统一 `Cli.Apps.{Chat,Run,Config}`（Chat 原在 `Cli.Services`、Run 原在 `Cli.Run`，三套口径并存）。
+- **名字映射**（本文件历史条目中的旧名按此解析）：`ToolPermissionHook` → 阶段 6 `TerminalToolPermissionHook` → 终版 **`TerminalPermissionHook`**（Apps/Chat）；`StdioSubagentChannel` → **`IpcSubagentChannel`**；`TerminalSubagentChannel` 自 Services/Subagents 迁至 Apps/Chat（契约 `ISubagentInteractionChannel` 留在 Services，Services 对通道只依赖契约）。
+- **拍板记录**：子命名空间 `Services.Agent` 与核心类型 `InsightaAI.Agent.Agent` 撞名（CS0118：`Services` 及 `Services.*` 内裸写 `Agent` 先命中子命名空间），改定 **`AgentHost`**——新增子命名空间前核对父命名空间树中的同名类型。`IpcPermissionHook` 不搬 `Hooks/`：它依赖 `RunJsonlWriter` 写锁，搬过去会让通道无关层反向依赖通道目录。`TerminalApprovalUi` / `TerminalAskUi` 不随通道搬：它们是被两个 chat 实现共同组合的原语。
+- **方法**：每阶段 `git mv` + 编译器驱动多轮补 using（先修 src 再轮到测试项目），三绿后对照设计文档 §3 核对（文件集 / namespace / R 识别 / 不动目录零触碰）再 commit；29 个 rename 全部被 git 识别为 R。经验：`Services.LlmClientFactory.Create(...)` 这类**部分限定名是 grep 盲区**，只有编译器能抓；测试与 lint 不能串在一个命令里跑（合计超 120s）。
+- **PowerShell 坑**：内联命令里的正则反斜杠会被 bash 工具传输层吃掉（`\b` 变退格符）——用字面量 `.Replace()` / `-SimpleMatch` 或脚本文件；`-notmatch '^ m'` 默认不区分大小写，会把 ` M`（未暂存修改）一起过滤掉，过滤子模块行必须用 `-cnotmatch`；改写文件必须逐文件保留 BOM（仓库 BOM 混合，.editorconfig 刻意不设 charset）。
+
 ## 当前问题与改进方向
 
 ### run 通道 × 策略收束（Step 3，f034d1f，2026-11-13）
@@ -422,11 +431,13 @@ Default IPC run 派生的任何子进程都不得继承宿主 stdin：spawn 必�
 8. **运行时用量** — 区分流式模型未返回 token usage 与真实的 0。
 9. **L3 Orchestrator** — 继续开发编排能力。
 10. **WasTruncated 消费者** — `AgentResult.WasTruncated` 已生产未消费（`docs/TODO.md` #24）：候选 EventRenderer 截断提示、telemetry 指标。
+11. **CLI 目录重构收尾**（refactor/cli-services-organization，9 提交）——chat 交互冒烟已通过（2026-12-03），待合入 research/desktop-ui；AGENTS.md 历史条目中的 `ToolPermissionHook` / `StdioSubagentChannel` 为旧名，映射见「CLI 项目目录与命名空间重构」。
 
 Agent 服务生命周期已明确：当前 Agent 私有 Provider 只支持 Singleton 和 Transient，不支持 Scoped；约定见 `docs/architecture/agent-service-lifetime.md`。
 
 ## 最近验证
 
+- 2026-12-03：CLI 目录与命名空间重构 7 阶段收口——每阶段构建 0 错误 / 全量 1195 全绿（Agent 607 / Cli 290 / Subagents 96 / LLM 151 / Orch 51）/ lint 过，并对照设计文档 §3 零漂移（29 rename 全 R）。非交互冒烟：管理命令 exit=0；`run` 实弹 PONG（run.completed reason=natural，落盘 id 与事件 messageId 一致）。附带确认 `workbuddy/auto` 不支持 `--thinking off` 直接 failed（预期行为）与 `config get` 无参 exit=1 为分支前既有行为（旧产物 A/B 对照）。chat 交互冒烟通过（元培 2026-12-03 人工验收，覆盖 TerminalPermissionHook / TerminalSubagentChannel 新位置）。
 
 - 2026-11-30（晚 IV）：desktop 侧 system_injection 回放过滤（跨仓 story，desktop 仓 `9845249` 已合入 master `3d39405`）。**背景**：core 加的 `Message.Source`（system_injection 标记 stop 轻推）在 desktop 回放被当普通用户气泡原文展示——desktop 类型层不认识 source 字段。**explorer 隔离调研**（元培指定子代理隔离上下文）：`InsightaMessageRecord` 未声明 source、`messagesToUIMessages` 是 PC 回放 + LAN 播种唯一 choke point、live 事件流不发轻推（core 只落盘不 yield）→ live 干净/回放脏的不对称。**决策（元培拍板）**：先不显示（解析层跳过），灰条 + 摘要展开 + 剥标签的升级方案落档 desktop 仓 `docs/insighta-user-message-event.md` §5 备查。**实施**：desktop 仓 `session-messages.ts` 转换循环顶层跳过 `source === "system_injection"`（字段判定，不做 `<system-reminder>` 文本嗅探），一处修 PC 回放 + LAN 播种同时生效。**验证**：真实会话对账 5697c893225b user 38 − 注入 11 = 27 ✓、当前会话 22 → 22 零误伤 ✓；测试 17/17 + biome 绿。**pi-coder review（approve，0 Major/Minor）**：核实 core AgentLoop 只落盘不 yield + core 读投影同为精确匹配（契约两侧一致）；Nit 处置——孤儿工具结果跨注入挂载测试（锁定过滤位置在 role 分发之前的语义）、messageCount 分叉（session meta 按原始行数计数 38 vs 渲染 27，cosmetic 记档）。**教训：冒烟断言防自指污染**——第一版"全文不含关键词"断言被会话自身内容误报（验证会话/写代码的会话里工具参数和消息本来就含这些字样），改"数字对账 + 目标形态判断"后干净通过；验证脚本涉及"过滤某内容"的断言，不能用内容关键词做全文 negative contains。
 - 2026-11-30（晚 III）：Gemini 工具调用复合事件闭环——元培实弹验收通过（桌面端工具卡片正常展示 + args 完整）。为消灭「adapter 单发 StartEvent + args 丢失」这类协议形态错配，新增 `CompositeStreamEvent`（StreamEvents.cs，约定不带 Done/StreamStart）+ `DefaultLlmClient` 泵边界展开分支（复合 foreach yield，原路径不动），`ParseFunctionCall` 改发 `[ToolCallStartEvent, ToolCallEndEvent]` 复合。新测试 `CompositeStreamEventTests` 泵级端到端（标准序列 StreamStart→Start→End→Done + Composite 零泄漏 + 聚合 ToolCallBlock 完整）；教训：client 在流开头自发协议级 StreamStart，测试断言必须计入（StreamStartTests 早已锁定）。**pi-coder review 两轮（均 approve，0 Major）**：R1（2 Minor / 2 Nit）——①泵只滤 StreamStart 不滤 Done（违规复合→双 Done）→ 展开时过滤 + Warning 告警（静默吞掩盖违约，转发则绕过 Done 处理）；②functionCall 立即 return 丢弃同 chunk 已记录 text/thought（真数据丢失）→ `ParseFunctionCall(functionCall, contentEvent)` 前置进复合 + TextThenFunctionCall 测试锁定（修复后 thought 测试本身变红 = 修复生效证明，复合 2→3 事件）；③多 functionCall 局限记 TODO #55（聚合器已支持 N 对，升级只需 adapter 收集）；④「不得持久化」LONG-TERM remark + GetString() 重复调用清理。R2（3 Minor）核实为：M1 已由 R1 修复覆盖、M2/N4 测试缺口实际已有（pi 基于过时简报误判——**简报必须与代码现状同步，review 发现先对照现有测试再动手**）。修复后 LLM 150/150 + lint 绿。全量 1165 全绿。
@@ -479,6 +490,7 @@ Agent 服务生命周期已明确：当前 Agent 私有 Provider 只支持 Singl
 | Subagent 审批透传 | `docs/architecture/subagent-approval-policy-design.md` |
 | Core Instructions | `src/InsightaAI.Agent/Prompts/core-instructions.txt` |
 | CLI 国际化资源清单 | `docs/i18n/` |
+| CLI 目录与命名空间重构 | `docs/architecture/cli-services-organization-design.md` |
 
 ---
 

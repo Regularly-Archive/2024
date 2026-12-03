@@ -246,7 +246,7 @@ public sealed partial class ConfigApplication
             return ["default"];
         }
 
-        var resolver = new InsightaAI.Agent.Cli.Services.ModelReasoningResolver(key, provider.Adapter, entry, catalog);
+        var resolver = new InsightaAI.Agent.Cli.Services.AgentHost.ModelReasoningResolver(key, provider.Adapter, entry, catalog);
         return order
             .Where(resolver.Supports)
             .Select(p => p.ToString().ToLowerInvariant())
@@ -430,7 +430,7 @@ public sealed partial class ConfigApplication
                 "LlmClientFactory not injected; cannot run a real connectivity test.");
         }
 
-        using var client = InsightaAI.Agent.Cli.Services.LlmClientFactory.Create(_llmClientFactory, auth, config, key);
+        using var client = InsightaAI.Agent.Cli.Services.AgentHost.LlmClientFactory.Create(_llmClientFactory, auth, config, key);
         await client.CompleteAsync(request, cts.Token).ConfigureAwait(false);
     }
 

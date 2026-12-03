@@ -1,5 +1,6 @@
 ﻿using System.Diagnostics;
 using InsightaAI.Agent.Cli.Services;
+using InsightaAI.Agent.Cli.Services.Subagents;
 using InsightaAI.Agents.Subagents.Definitions;
 using Xunit;
 

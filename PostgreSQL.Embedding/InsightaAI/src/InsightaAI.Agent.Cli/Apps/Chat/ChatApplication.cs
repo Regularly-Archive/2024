@@ -4,6 +4,10 @@ using InsightaAI.Agent.Cli.Hooks;
 using InsightaAI.Agent.Cli.Commands;
 using InsightaAI.Agent.Cli.Localization;
 using InsightaAI.Agent.Cli.Models;
+using InsightaAI.Agent.Cli.Services;
+using InsightaAI.Agent.Cli.Services.Subagents;
+using InsightaAI.Agent.Cli.Services.AgentHost;
+using InsightaAI.Agent.Cli.Services.Sessions;
 using InsightaAI.Agent.Cli.UI;
 using InsightaAI.Agent.Context;
 using InsightaAI.Agent.Context.Compaction;
@@ -30,7 +34,7 @@ using OpenTelemetry.Trace;
 using Spectre.Console;
 using Microsoft.Extensions.Logging;
 
-namespace InsightaAI.Agent.Cli.Services;
+namespace InsightaAI.Agent.Cli.Apps.Chat;
 
 /// <summary>
 /// Chat 应用服务 - 处理对话业务流程
@@ -631,7 +635,7 @@ public sealed class ChatApplication : IChatApplication
         var agent = await _agentFactory.CreateAsync(options);
         if (policy == PermissionPolicy.Default)
         {
-            agent.AddHook(new ToolPermissionHook(TerminalApprovalTools));
+            agent.AddHook(new TerminalPermissionHook(TerminalApprovalTools));
         }
 
         return agent;

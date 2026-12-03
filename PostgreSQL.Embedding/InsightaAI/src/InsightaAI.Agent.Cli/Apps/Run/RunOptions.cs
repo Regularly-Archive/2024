@@ -2,7 +2,7 @@ using InsightaAI.Agent.Cli.Models;
 using InsightaAI.Agent.Models;
 using InsightaAI.LLM.Models;
 
-namespace InsightaAI.Agent.Cli.Run;
+namespace InsightaAI.Agent.Cli.Apps.Run;
 
 /// <summary>A non-interactive run accepted by <see cref="RunApplication"/>.</summary>
 public sealed record RunRequest

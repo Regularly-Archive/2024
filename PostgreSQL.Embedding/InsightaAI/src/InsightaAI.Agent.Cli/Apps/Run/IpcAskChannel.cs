@@ -1,7 +1,7 @@
 ﻿using System.Text.Json;
 using InsightaAI.Agent.Abstractions;
 
-namespace InsightaAI.Agent.Cli.Run;
+namespace InsightaAI.Agent.Cli.Apps.Run;
 
 /// <summary>
 /// stdin/stdout round-trip channel backing the IPC-mode <c>ask_user</c> tool.

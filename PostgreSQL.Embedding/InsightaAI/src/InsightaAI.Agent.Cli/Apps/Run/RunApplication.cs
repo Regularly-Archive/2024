@@ -2,6 +2,9 @@ using InsightaAI.Agent.Abstractions;
 using InsightaAI.Agent.Cli.Hooks;
 using InsightaAI.Agent.Cli.Models;
 using InsightaAI.Agent.Cli.Services;
+using InsightaAI.Agent.Cli.Services.Subagents;
+using InsightaAI.Agent.Cli.Services.AgentHost;
+using InsightaAI.Agent.Cli.Services.Sessions;
 using InsightaAI.Agent.Context;
 using InsightaAI.Agent.Context.Summary;
 using InsightaAI.Agent.Diagnostics;
@@ -20,7 +23,7 @@ using InsightaAI.LLM.Models;
 using Microsoft.Extensions.Logging;
 using System.Text;
 
-namespace InsightaAI.Agent.Cli.Run;
+namespace InsightaAI.Agent.Cli.Apps.Run;
 
 /// <summary>
 /// Executes one non-interactive Agent turn while preserving the real Agent runtime and the
@@ -33,7 +36,7 @@ public sealed class RunApplication
     // run 工具集恒为全量 host 池（通道/策略收束设计 D3）：收窄由 profile / capability 表达，无裁剪名单。
 
     // 项目注册表（~/.insighta/projects.json）：新建会话时按归一化 workdir upsert 并记录 ProjectId
-    private static readonly InsightaAI.Agent.Cli.Services.JsonProjectStore ProjectStore = new();
+    private static readonly InsightaAI.Agent.Cli.Services.Sessions.JsonProjectStore ProjectStore = new();
 
     private readonly IMessageStorage _storage;
     private readonly IAgentFactory _agentFactory;
@@ -64,8 +67,8 @@ public sealed class RunApplication
         _config = config;
         _auth = auth ?? AuthConfig.Load();
         _clientFactory = clientFactory ?? ((credentials, modelReference) => modelReference is null
-            ? Services.LlmClientFactory.Create(llmClientFactory, credentials, _config)
-            : Services.LlmClientFactory.Create(llmClientFactory, credentials, _config, modelReference));
+            ? Services.AgentHost.LlmClientFactory.Create(llmClientFactory, credentials, _config)
+            : Services.AgentHost.LlmClientFactory.Create(llmClientFactory, credentials, _config, modelReference));
         _profileResolver = profileResolver ?? ((profileId, cancellationToken) =>
             new LocalSubagentDefinitionStore().FindAsync(profileId, cancellationToken));
         // 装配底座（chat/run 共用，设计 §3）：clientFactory 覆盖透传，保留测试 fake 客户端装配面
@@ -154,7 +157,7 @@ public sealed class RunApplication
                     ipcAsk = new IpcAskChannel(writer, IpcPermissionTimeout);
                     // 审批钩子提前创建（subagent-approval-policy-design.md §3.3）：
                     // AttachDelegationTools 需要完整的通道实体（hook + ask）构造
-                    // StdioSubagentChannel；agent.AddHook 仍在 Agent 创建后执行。
+                    // IpcSubagentChannel；agent.AddHook 仍在 Agent 创建后执行。
                     // 三者都持有 runToken（#51）：宿主死亡/取消时挂起的审批与 ask 立即收束。
                     ipcHook = new IpcPermissionHook(writer, IpcPermissionTimeout);
                     toolRegistry.Register(new AskUserTool(
@@ -242,7 +245,7 @@ public sealed class RunApplication
                 // 经父通道透传；FullAccess 无通道 → adapter 降级 Silent + Warning（§7）。
                 _runtime.AttachDelegationTools(toolRegistry, options,
                     ipcHook is not null && ipcAsk is not null
-                        ? new StdioSubagentChannel(ipcHook, ipcAsk, runToken)
+                        ? new IpcSubagentChannel(ipcHook, ipcAsk, runToken)
                         : null);
             }
 

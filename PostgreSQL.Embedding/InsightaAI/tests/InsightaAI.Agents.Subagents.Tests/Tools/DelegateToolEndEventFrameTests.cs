@@ -1,7 +1,8 @@
 using System.Text.Json;
 using InsightaAI.Agent.Abstractions;
-using InsightaAI.Agent.Cli.Run;
+using InsightaAI.Agent.Cli.Apps.Run;
 using InsightaAI.Agent.Cli.Services;
+using InsightaAI.Agent.Cli.Services.Subagents;
 using InsightaAI.Agent.Models;
 using InsightaAI.Agent.Tools;
 using InsightaAI.Agents.Subagents.Catalog;
