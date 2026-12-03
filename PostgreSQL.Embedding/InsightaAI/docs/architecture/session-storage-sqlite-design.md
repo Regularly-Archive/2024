@@ -74,9 +74,28 @@ core 依赖面：`Agent.cs:721/763` 自持 `IMessageStorage`（持久化回调 +
 - `JsonlMessageStorage` 收缩为 `IMessageStore` 实现：messages.jsonl 追加/读取/Clear + 目录布局委托。序列化格式、`MessageConverters`、source 投影原样保留。
 - **并发假设（m3）**：现同会话跨进程 append 被 FileMutex 全局串行；拆分后保护消失。明示"一会话一进程"假设（run 子进程 IPC 模式独占会话、chat 单进程），不保留轻量锁；若未来出现同会话多写者，再引入会话级文件锁。
 
-### 3.3 消费方注入
+### 3.3 消费方注入（v3 改向：窄门面）
 
-双注入（pi Q1 采纳）：消费方实际用的是不相交子集（`Agent.cs` 只用消息对；`SessionsCommand` 用索引族 + Delete；subagent adapter 只要 `GetSessionDirectory`），不设聚合门面。跨库编排（§3.1 的三点）显式归属，防止门面从后门复活。
+**v3 落地推翻 v2 的"双注入、不设门面"**（§8-Q1 有补记）：实施中发现 CLI 消费方的注入矩阵比预判耦合——`CliAgentRuntime` 组合两个 subagent adapter、`ChatSession.LoadAsync`/`CreateAsync` 同时需要索引族与消息族、`SessionsCommand` 需要纯索引查询透传。双注入会导致调用方自己组合两个 store 的编排知识，门面反而收敛。终态：
+
+```
+IMessageStorage（已退役，c017b50）
+    ├── ISessionStore              索引族（含 RecordMessagesAppended/Cleared）
+    ├── IMessageStore              正文族（纯消息，不回写索引）
+    ├── ISessionDirectoryProvider  目录布局私有细节
+    └── ISessionManager            窄门面（SessionManager 组合三者）
+                                   写侧编排：AddMessageAsync / ReplaceMessagesAsync /
+                                   ClearMessagesAsync / DeleteSessionAsync（目录先于索引）
+                                   纯透传：GetSessionAsync / GetMainSessionAsync /
+                                   GetSessionsAsync / GetLastSessionForWorkDirAsync /
+                                   UpdateSessionTitleAsync / GetSessionDirectory
+```
+
+- `Agent` core 只依赖 `ISessionManager`（`AgentBuilder.WithSessionManager`），永不见 ISessionStore；计数同步完全内化于门面（§3.1 三点由 SessionManager 编排，不是调用方责任）。
+- compaction 用 `ReplaceMessagesAsync` 批量替换（过滤 System 后 `ToMessageRecord`），替代旧的 Clear+循环。
+- `CliPiSubagentAdapter` 只做路径派生，收 `ISessionManager?` 经 `GetSessionDirectory`（null → 全局 pi-sessions 兜底根）。
+- **防门面复活条款修正**：门面允许存在，但**不得成为万能袋子**——新能力优先进三个 store 契约，门面只组合既有成员；编排逻辑（计数、删除顺序）只属于 SessionManager。
+- pi review m2（DI 收窄）：P4 装配切换时把 ISessionStore/IMessageStore/ISessionDirectoryProvider 撤出公共容器（生产消费方全部走 ISessionManager；参数化测试经测试工厂 `TestSessionStorage.CreateManager` 自行组装）。
 
 ## 4. SQLite 会话索引（SqliteSessionStore）
 
@@ -184,7 +203,7 @@ CREATE UNIQUE INDEX idx_projects_path_key ON projects(path_key);
 | # | 问题 | 处置 |
 |---|------|------|
 | D1 | memories.db 是否迁入 insighta.db | **已拍板（2026-12-03）：不迁移，选 D1-a**——insighta.db 只承载 sessions + projects |
-| Q1 | 门面 vs 双注入 | 双注入（pi 同意），跨库编排显式归属 §3.1 |
+| Q1 | 门面 vs 双注入 | **v2→v3 改向（2026-12-03 实施）**：v2 拍板双注入，实施时发现 CLI 注入矩阵耦合（CliAgentRuntime 组合双 adapter、ChatSession.LoadAsync 双族、SessionsCommand 纯索引透传），双注入把编排知识下放调用方。终态取窄门面 ISessionManager（§3.3 v3），Agent core 单依赖，计数/删除编排内化 SessionManager。防"万能袋子"条款替代原"防门面复活"条款。pi review 对 v3 终态通过（0 Major 阻塞） |
 | Q2 | 多写并发 | WAL + busy_timeout 足够，无额外排队（pi 确认） |
 | Q3 | IMemoryStore 抽象 | 构造参数已存在，本期零改动（pi 确认问题消解） |
 | Q4 | jsonl 只读兜底 | 不写兜底代码，.migrated 归档即快照（pi 同意） |
@@ -201,8 +220,8 @@ CREATE UNIQUE INDEX idx_projects_path_key ON projects(path_key);
 
 | 阶段 | 内容 | 验收 |
 |------|------|------|
-| P1 | 接口三分（ISessionStore / IMessageStore / ISessionDirectoryProvider）+ 副作用归属编排 + PostgresMessageStorage 退役 | 全量测试绿；sessions list / resume / run JSONL 对账；新会话 messages.jsonl 可写；计数漂移边界用例 |
-| P2 | SqliteSessionStore + SqliteProjectStore + insighta.db | ProjectStoreTests 参数化后双实现通过；多实例并发冒烟；WAL/busy_timeout 参数验证 |
+| P1 | 接口三分（ISessionStore / IMessageStore / ISessionDirectoryProvider）+ SessionManager 窄门面（v3 改向）+ core/CLI 全量切换 + IMessageStorage/PostgresMessageStorage 退役 | **已完成（c017b50 + cb9966d + 0df9143，2026-12-03）**：构建/测试/lint 三绿（Agent 611 / Cli 290 / Subagents 96 / LLM 151 / Orch 51）；pi review 2M/3m/3n 全消化；实弹三场景 PASS（run PONG messageId=落盘 id、list 对账 2=2、resume 计数 4=4 零漂移，会话 d12968814b87）。遗留：m2 DI 收窄归 P4 |
+| P2 | SqliteSessionStore + SqliteProjectStore + insighta.db | ProjectStoreTests 参数化后双实现通过；门面一致性 4 测试参数化为可执行 spec；多实例并发冒烟；WAL/busy_timeout 参数验证 |
 | P3 | `insighta migrate-storage` 迁移工具 | 593 会话 + projects 全量迁移；幂等重跑零变化；list 对账 |
 | P4 | CLI 装配切换（含 2 处 static new 改 DI），jsonl 退役归档 | chat/resume/run 全链路实弹；desktop sessions list/rename/delete 回归；thinkingLevel/messageCount 投影忠实 |
 | P5 | Project 内化 + save_memory project 权威填充 | 记忆写入 project 字段一致；不一致覆盖提示；search_memory 行为零变化 |
