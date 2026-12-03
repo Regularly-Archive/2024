@@ -2,53 +2,41 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using InsightaAI.Agent.Models;
 using InsightaAI.LLM.Models;
-using SqlSugar;
 
 namespace InsightaAI.Agent.Storage;
 
 /// <summary>
 /// 会话记录
 /// </summary>
-[SugarTable("session_records")]
 public class SessionRecord
 {
-    [SugarColumn(IsPrimaryKey = true, Length = 50)]
     [JsonPropertyName("id")]
     public string Id { get; set; } = Guid.NewGuid().ToString("N")[..12];
 
-    [SugarColumn(IsNullable = true, Length = 500)]
     [JsonPropertyName("title")]
     public string? Title { get; set; }
 
-    [SugarColumn(Length = 100)]
     [JsonPropertyName("model")]
     public string Model { get; set; } = "";
 
-    [SugarColumn(Length = 50)]
     [JsonPropertyName("provider")]
     public string Provider { get; set; } = "";
 
-    [SugarColumn(IsNullable = true, Length = 100)]
     [JsonPropertyName("user_id")]
     public string? UserId { get; set; }
 
-    [SugarColumn(IsNullable = true, Length = 500)]
     [JsonPropertyName("work_dir")]
     public string? WorkDir { get; set; }
 
-    [SugarColumn(IsNullable = true, Length = 50)]
     [JsonPropertyName("project_id")]
     public string? ProjectId { get; set; }
 
-    [SugarColumn(IsNullable = true, Length = 50)]
     [JsonPropertyName("parent_session_id")]
     public string? ParentSessionId { get; set; }
 
-    [SugarColumn(IsNullable = true, Length = 50)]
     [JsonPropertyName("parent_invocation_id")]
     public string? ParentInvocationId { get; set; }
 
-    [SugarColumn(IsNullable = true, Length = 50)]
     [JsonPropertyName("invocation_id")]
     public string? InvocationId { get; set; }
 
@@ -66,7 +54,6 @@ public class SessionRecord
     /// 创建会话时从全局 model_defaults 快照（copy-on-create），会话内切换只更新此字段；
     /// null = 旧记录未创建，解析时 primary 从 Model 字段映射、辅助槽位落全局（设计 §6.5）。
     /// </summary>
-    [SugarColumn(ColumnDataType = "jsonb", IsNullable = true)]
     [JsonPropertyName("model_overrides")]
     public ModelSelectionSet? ModelOverrides { get; set; }
 }
@@ -74,36 +61,28 @@ public class SessionRecord
 /// <summary>
 /// 消息记录 - 多态内容块
 /// </summary>
-[SugarTable("message_records")]
 public class MessageRecord
 {
-    [SugarColumn(IsPrimaryKey = true, Length = 50)]
     [JsonPropertyName("id")]
     public string Id { get; set; } = Guid.NewGuid().ToString("N")[..12];
 
     /// <summary>所属会话 ID（JSONL 序列化时忽略，由存储层管理）</summary>
-    [SugarColumn(Length = 50, IsNullable = true)]
     [JsonIgnore]
     public string? SessionId { get; set; }
 
-    [SugarColumn(Length = 20)]
     [JsonPropertyName("role")]
     public string Role { get; set; } = "";
 
-    /// <summary>内容块 JSON（PostgreSQL 用 jsonb 存储，JSONL 直接序列化）</summary>
-    [SugarColumn(ColumnDataType = "jsonb", IsNullable = true)]
+    /// <summary>内容块列表（JSONL / SQLite 存储层各自序列化）</summary>
     [JsonPropertyName("content")]
     public List<ContentItem> Content { get; set; } = [];
 
-    [SugarColumn(IsNullable = true, Length = 100)]
     [JsonPropertyName("tool_call_id")]
     public string? ToolCallId { get; set; }
 
-    [SugarColumn(IsNullable = true, Length = 100)]
     [JsonPropertyName("tool_name")]
     public string? ToolName { get; set; }
 
-    [SugarColumn(ColumnDataType = "jsonb", IsNullable = true)]
     [JsonPropertyName("tool_result_state")]
     public ToolResultState? ToolResultState { get; set; }
 
@@ -112,7 +91,6 @@ public class MessageRecord
     /// 与 ToolResultState 同族——MessageRecord 顶层字段，非 Content 块内部。
     /// WhenWritingNull：其它工具 null 不写字段，messages.jsonl 逐字节不变。
     /// </summary>
-    [SugarColumn(ColumnDataType = "jsonb", IsNullable = true)]
     [JsonPropertyName("details")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public object? Details { get; set; }
@@ -122,7 +100,6 @@ public class MessageRecord
     /// messages.jsonl 逐字节不变）；"system_injection" = 系统注入，渲染层据此分流。
     /// 存字符串而非枚举：JSONL/desktop 直读稳定，避免 enum 序列化形态漂移。
     /// </summary>
-    [SugarColumn(IsNullable = true, Length = 30)]
     [JsonPropertyName("source")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Source { get; set; }
@@ -212,4 +189,24 @@ public record ThinkingContent : ContentItem
 {
     [JsonPropertyName("text")]
     public required string Text { get; init; }
+}
+
+/// <summary>
+/// 项目注册表条目。身份为 12-hex 随机 id（生成后不变，会话经 ProjectId 引用）；
+/// path 为归一化绝对路径，是可变定位属性，兼任 upsert 查找键。
+/// </summary>
+public sealed record ProjectRecord
+{
+    public required string Id { get; init; }
+    public required string Path { get; init; }
+    public string? Name { get; init; }
+    public DateTime CreatedAt { get; init; }
+    public DateTime UpdatedAt { get; init; }
+}
+
+/// <summary>projects.json 文档结构。</summary>
+public sealed record ProjectsFile
+{
+    public int Version { get; init; } = 1;
+    public List<ProjectRecord> Projects { get; init; } = [];
 }
