@@ -1,6 +1,6 @@
 ﻿using InsightaAI.Agent.Abstractions;
 using InsightaAI.Agent.Cli.Hooks;
-using InsightaAI.Agent.Cli.Run;
+using InsightaAI.Agent.Cli.Apps.Run;
 using InsightaAI.Agent.Cli.Services;
 using InsightaAI.Agent.Hooks;
 using System.Text.Json;

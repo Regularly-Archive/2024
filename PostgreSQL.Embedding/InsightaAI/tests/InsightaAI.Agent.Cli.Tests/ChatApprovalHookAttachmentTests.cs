@@ -2,6 +2,7 @@
 using InsightaAI.Agent.Abstractions;
 using InsightaAI.Agent.Cli.Hooks;
 using InsightaAI.Agent.Cli.Models;
+using InsightaAI.Agent.Cli.Apps.Chat;
 using InsightaAI.Agent.Cli.Services;
 using InsightaAI.Agent.Context.Summary;
 using InsightaAI.Agent.Hooks;

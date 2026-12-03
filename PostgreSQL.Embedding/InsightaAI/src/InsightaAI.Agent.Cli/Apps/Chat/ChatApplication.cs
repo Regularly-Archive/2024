@@ -4,6 +4,7 @@ using InsightaAI.Agent.Cli.Hooks;
 using InsightaAI.Agent.Cli.Commands;
 using InsightaAI.Agent.Cli.Localization;
 using InsightaAI.Agent.Cli.Models;
+using InsightaAI.Agent.Cli.Services;
 using InsightaAI.Agent.Cli.UI;
 using InsightaAI.Agent.Context;
 using InsightaAI.Agent.Context.Compaction;
@@ -30,7 +31,7 @@ using OpenTelemetry.Trace;
 using Spectre.Console;
 using Microsoft.Extensions.Logging;
 
-namespace InsightaAI.Agent.Cli.Services;
+namespace InsightaAI.Agent.Cli.Apps.Chat;
 
 /// <summary>
 /// Chat 应用服务 - 处理对话业务流程

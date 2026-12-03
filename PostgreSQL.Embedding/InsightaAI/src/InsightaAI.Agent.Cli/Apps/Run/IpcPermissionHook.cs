@@ -3,7 +3,7 @@ using InsightaAI.Agent.Abstractions;
 using InsightaAI.Agent.Hooks;
 using InsightaAI.Agent.Tools;
 
-namespace InsightaAI.Agent.Cli.Run;
+namespace InsightaAI.Agent.Cli.Apps.Run;
 
 /// <summary>
 /// Tool-approval gate for IPC permission runs (emission side of the protocol).

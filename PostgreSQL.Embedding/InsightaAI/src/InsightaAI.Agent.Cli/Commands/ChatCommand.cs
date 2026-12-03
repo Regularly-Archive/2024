@@ -1,6 +1,6 @@
 using InsightaAI.Agent.Cli.Localization;
 using InsightaAI.Agent.Cli.Models;
-using InsightaAI.Agent.Cli.Services;
+using InsightaAI.Agent.Cli.Apps.Chat;
 using Microsoft.Extensions.DependencyInjection;
 using System.CommandLine;
 

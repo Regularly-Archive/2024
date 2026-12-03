@@ -1,6 +1,6 @@
 ﻿using InsightaAI.Agent.Cli.Commands;
 using InsightaAI.Agent.Cli.Models;
-using InsightaAI.Agent.Cli.Run;
+using InsightaAI.Agent.Cli.Apps.Run;
 using InsightaAI.Agent.Cli.Services;
 using InsightaAI.Agent.Storage;
 using InsightaAI.Tests.Shared;

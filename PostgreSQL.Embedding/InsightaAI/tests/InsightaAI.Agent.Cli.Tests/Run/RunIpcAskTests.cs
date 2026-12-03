@@ -1,4 +1,4 @@
-﻿using InsightaAI.Agent.Cli.Run;
+﻿using InsightaAI.Agent.Cli.Apps.Run;
 using InsightaAI.Agent.Hooks;
 using System.Text.Json;
 

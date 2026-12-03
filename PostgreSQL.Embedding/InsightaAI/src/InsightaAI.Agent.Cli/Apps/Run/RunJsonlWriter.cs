@@ -3,7 +3,7 @@ using System.Text.Json.Nodes;
 using InsightaAI.Agent.Models;
 using InsightaAI.LLM.Models;
 
-namespace InsightaAI.Agent.Cli.Run;
+namespace InsightaAI.Agent.Cli.Apps.Run;
 
 /// <summary>
 /// Writes the stable stdout contract for <c>insighta run</c>. One JSON object per line; no

@@ -20,7 +20,7 @@ using InsightaAI.LLM.Models;
 using Microsoft.Extensions.Logging;
 using System.Text;
 
-namespace InsightaAI.Agent.Cli.Run;
+namespace InsightaAI.Agent.Cli.Apps.Run;
 
 /// <summary>
 /// Executes one non-interactive Agent turn while preserving the real Agent runtime and the

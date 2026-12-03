@@ -1,7 +1,7 @@
 ﻿using InsightaAI.Agent.Cli.Services;
 using InsightaAI.Agent.Hooks;
 
-namespace InsightaAI.Agent.Cli.Run;
+namespace InsightaAI.Agent.Cli.Apps.Run;
 
 /// <summary>
 /// Stdio passthrough channel (subagent-approval-policy-design.md §3.1): wraps the
