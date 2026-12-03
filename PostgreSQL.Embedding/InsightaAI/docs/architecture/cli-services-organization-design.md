@@ -24,7 +24,7 @@
 
 ```
 InsightaAI.Agent.Cli/
-  Program.cs                        命名空间统一回 InsightaAI.Agent.Cli
+  Program.cs                        （命名空间本就是 Cli，阶段 1 仅对齐 using）
   Commands/         (8, 不动)       beta4 命令定义，约束不动
   Hooks/            (2, 不动)       审批策略是架构概念，文件数少不构成合并理由
   Localization/     (不动)          横切基础设施，被 22 文件引用，方向健康
@@ -69,7 +69,7 @@ UI → Services.LiveDisplayGate ★ 唯一反向点，随 LiveDisplayGate 迁入
 
 无真正循环依赖；横向耦合集中在 Services↔Hooks↔UI 的 chat 交互窄带。
 
-## 5. 实施阶段（每阶段一 commit，构建 + 全量测试 + `.\lint-insighta.ps1` 双绿后进下一步）
+## 5. 实施阶段（每阶段：三绿 → 核对 §3 无漂移 → 一 commit；构建 + 全量测试 + `.\lint-insighta.ps1` 双绿后进下一步）
 
 | 阶段 | 内容 | 说明 |
 |------|------|------|
@@ -84,6 +84,10 @@ UI → Services.LiveDisplayGate ★ 唯一反向点，随 LiveDisplayGate 迁入
 - 每阶段影响面提示：ChatApplication（31 处）/ RunApplication（24 处）引用最重；
   测试涉及 Agent.Cli.Tests、Agent.Tests、Agents.Subagents.Tests 三个项目。
 - 全部完成后跑一次 `insighta chat` 实弹冒烟（审批弹出 + ask_user + /model 切换）。
+- **阶段收尾核对（元培要求，2026-12-03）**：三绿后、commit 前，对照 §3 目标树逐项核对——
+  本阶段文件集合与归属、每个文件的 namespace、`git diff --name-status` 识别为 R（rename 保 blame）、
+  §3/§6 声明不动的目录零触碰。发现偏差先停下对齐，不在偏差上叠加下一阶段。
+  阶段 1/2 已回溯核对：零漂移（21 + 21 文件，Sessions 6 文件 R095–R099）。
 
 ## 6. 明确不做（避免过度工程）
 
