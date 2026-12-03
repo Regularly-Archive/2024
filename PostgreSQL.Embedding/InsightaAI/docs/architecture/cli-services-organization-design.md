@@ -1,0 +1,107 @@
+﻿# CLI 项目目录与命名空间重构设计（refactor/cli-services-organization）
+
+> 状态：设计定稿，待实施
+> 分支：`refactor/cli-services-organization`
+> 创建：2026-12-02（Insighta，基于 explorer 子代理两轮探索 + 外部惯例调研）
+
+## 1. 动机
+
+`src/InsightaAI.Agent.Cli/Services/` 下 28 个文件平铺，混放了至少五类异质职责（Agent 装配、
+推理能力解析、会话持久化、子代理接线、终端交互 UI）。全项目扫描后确认还有两个更大的问题：
+
+1. **命名空间与目录脱钩**：`Apps/Chat/` 两个文件仍是 `namespace ...Cli.Services`，
+   `Apps/Run` 用 `Cli.Run`、`Apps/Config` 用 `Cli.Apps.Config`，三套口径并存。
+2. **UI → Services 反向引用**：`UI/EventRenderer.cs:315` 读 `Services.LiveDisplayGate.IsPaused`
+   （internal static）。这是全项目唯一的"呈现层依赖服务层"静态耦合点。
+
+## 2. 调研结论（约束设计）
+
+- 中大型 .NET CLI（Bicep / Spectre.Console.Cli）按**技术职责**分层，不搞 feature folder；
+  命令数不到 ~15 个时 feature folder 不划算。CLI 的 Commands 一命令一文件保持现状。
+- CSharpier 证明小项目可扁平——本项目 28 文件已过阈值，值得分层但不预设计。
+
+## 3. 目标结构
+
+```
+InsightaAI.Agent.Cli/
+  Program.cs                        命名空间统一回 InsightaAI.Agent.Cli
+  Commands/         (8, 不动)       beta4 命令定义，约束不动
+  Hooks/            (2, 不动)       审批策略是架构概念，文件数少不构成合并理由
+  Localization/     (不动)          横切基础设施，被 22 文件引用，方向健康
+  Extensions/       (不动)
+  Models/           (5, 不动)       含 ModelReasoningCapabilityCatalog（见 §6.2）
+  UI/               (11 现有 + 3 迁入)
+    TerminalApprovalUi.cs           ← 自 Services/（Spectre 审批呈现）
+    TerminalAskUi.cs                ← 自 Services/
+    LiveDisplayGate.cs              ← 自 Services/（随迁后 EventRenderer 的
+                                       using Cli.Services 可删，UI 不再依赖 Services）
+  Services/
+    Agent/          AgentFactory, IAgentFactory, AgentCreationOptions, CliHostTemplate,
+                    CliAgentRuntime, LlmClientFactory, CliBootstrap, CliEnvironment,
+                    AgentCapabilityOptions, ModelReasoningMiddleware, ModelReasoningResolver
+    Sessions/       ChatSession, SessionTodoStore, SessionToolPermissionStore,
+                    SessionPathGuard, SessionWorkDir, ProjectStore
+    Subagents/      CliInsightaSubagentAdapter, CliPiSubagentAdapter, PiJsonEventReader,
+                    PiProcessOptions, LocalSubagentCatalog, CliSubagentDelegationHandler,
+                    ISubagentInteractionChannel, TerminalSubagentChannel
+                    （通道实现与契约同目录；被 CliAgentRuntime/CliHostTemplate 装配，
+                      是服务侧接线而非纯渲染）
+  Apps/
+    Chat/  Run/  Config/            物理文件不动，仅命名空间对齐
+```
+
+### 3.1 ToolPermissionHook 改名（元培拍板，2026-12-02）
+
+`Hooks/ToolPermissionHook.cs` → `Hooks/TerminalToolPermissionHook.cs`（类名同步改）。
+理由：早期设计未预料 IPC 模式，该 hook 实际是 **chat 终端**审批实现，与 run 侧的
+`IpcPermissionHook` 构成 "终端 vs IPC" 的对称命名。架构文档中 "审批 hook 归应用层" 的
+决策不受影响——只改名，不挪目录、不改挂载点。
+
+## 4. 依赖关系现状（实测，重构后目标不变）
+
+```
+Program → Commands → Models/Localization/Services(轻) → Apps/{Chat,Run,Config}
+Apps → Services（单向，重：Chat 31 / Run 24 处）
+Services → Models/Localization/Extensions（不引用 Apps/UI/Commands）
+Hooks ↔ Services（ToolPermissionHook→Terminal*Ui；CliHostTemplate 挂 hook，语义互指，可接受）
+UI → Services.LiveDisplayGate ★ 唯一反向点，随 LiveDisplayGate 迁入 UI 消除
+```
+
+无真正循环依赖；横向耦合集中在 Services↔Hooks↔UI 的 chat 交互窄带。
+
+## 5. 实施阶段（每阶段一 commit，构建 + 全量测试 + `.\lint-insighta.ps1` 双绿后进下一步）
+
+| 阶段 | 内容 | 说明 |
+|------|------|------|
+| 1 | 命名空间统一 | Apps.Chat / Apps.Run / Apps.Config / Program.cs；纯机械改名，先做避免后续 using 混乱 |
+| 2 | Services/Sessions | 6 文件 git mv + namespace |
+| 3 | Services/Agent | 11 文件 git mv + namespace |
+| 4 | Services/Subagents | 8 文件 git mv + namespace |
+| 5 | UI 三件套迁入 | TerminalApprovalUi / TerminalAskUi / LiveDisplayGate → UI/；删 EventRenderer 反向引用 |
+| 6 | Hook 改名 | ToolPermissionHook → TerminalToolPermissionHook（含所有引用点） |
+
+- 一律 `git mv` 保留 blame；namespace 与目录对齐（子目录 namespace = `Cli.Services.Agent` 等）。
+- 每阶段影响面提示：ChatApplication（31 处）/ RunApplication（24 处）引用最重；
+  测试涉及 Agent.Cli.Tests、Agent.Tests、Agents.Subagents.Tests 三个项目。
+- 全部完成后跑一次 `insighta chat` 实弹冒烟（审批弹出 + ask_user + /model 切换）。
+
+## 6. 明确不做（避免过度工程）
+
+1. **Hooks/ 并入其他目录** — 承载"审批策略"架构概念，与 core SecurityPolicyHook 对照，合并负收益。
+2. **ModelReasoningCapabilityCatalog 迁 Services** — 纯静态无状态、跨 6 处消费，迁移只有 diff 噪音；
+   子域劈开的痛感已被 `Model` 命名前缀缓解。
+3. **Services 内建 Configuration/ 子目录** — CliConfig 在 Models/、配置读取在 CliBootstrap/CliEnvironment，
+   叫 `Agent/` 更诚实。
+4. **TerminalInteraction/ 子目录** — Terminal 三件套本质是呈现层，放 Services 下是给错位文件开新户口；
+   直接归 UI/，依赖方向更干净。
+5. **ToolPermissionHook 挪 UI/** — 它是 `IToolHook`（Agent 生命周期概念）；改名后依赖方向
+   Hooks → UI 反而更清晰。
+6. **拆分 EventRenderer / ChatRenderer** — 代码级重构非目录级，职责边界尚可，等 UI 演进时顺带处理。
+7. **feature folder** — Commands 一命令一文件，规模不到阈值。
+
+## 7. 风险与回滚
+
+- 纯 `git mv` + namespace 改名，零逻辑变更；每阶段独立 commit，可单独 revert。
+- 唯一逻辑接触点：阶段 5 删 EventRenderer 的 `using ...Cli.Services` 与 LiveDisplayGate 引用路径
+  （静态类全名引用改为 UI 命名空间内直引）。
+- 注意 C# 命名空间改名与文件移动同步：`edit_file` 禁止同文件并行编辑；跨阶段不重读旧快照。
