@@ -15,8 +15,8 @@ using InsightaAI.Agent.Mcp;
 using InsightaAI.Agent.Mcp.Local;
 using InsightaAI.Agent.Models;
 using InsightaAI.Agent.Skills;
-using InsightaAI.Agent.Storage;
-using InsightaAI.Agent.Cli.Services.Sessions;
+
+
 using InsightaAI.Agent.Tools;
 using InsightaAI.Agents.Subagents.Definitions;
 using InsightaAI.Agents.Subagents.Invocation;
@@ -38,7 +38,7 @@ public sealed class RunApplication
     // run 工具集恒为全量 host 池（通道/策略收束设计 D3）：收窄由 profile / capability 表达，无裁剪名单。
 
     // 项目注册表（~/.insighta/projects.json）：新建会话时按归一化 workdir upsert 并记录 ProjectId
-    private static readonly InsightaAI.Agent.Storage.JsonProjectStore ProjectStore = new();
+    private static readonly JsonProjectStore ProjectStore = new();
 
     private readonly ISessionManager _sessionManager;
     private readonly IAgentFactory _agentFactory;

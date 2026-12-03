@@ -26,7 +26,10 @@ public interface ISessionStore
     /// <summary>获取指定工作目录下最近的用户可见主会话。</summary>
     Task<SessionRecord?> GetLastSessionForWorkDirAsync(string workDir);
 
-    /// <summary>更新会话</summary>
+    /// <summary>
+    /// 更新会话（除 created_at 外全字段覆盖；创建时间为不变属性，两实现共同可观察行为，pi M1 spec 化）。
+    /// 注意：这是整条索引替换语义，并发下会覆盖 Record* 增量——标题级更新请用 <see cref="UpdateSessionTitleAsync"/>。
+    /// </summary>
     Task UpdateSessionAsync(SessionRecord session);
 
     /// <summary>仅更新会话标题，避免覆盖并发更新的消息计数等字段</summary>

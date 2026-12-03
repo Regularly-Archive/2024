@@ -1,3 +1,4 @@
+using InsightaAI.Agent.Models;
 using InsightaAI.Agent.Storage;
 using InsightaAI.LLM.Models;
 using InsightaAI.Tests.Shared;
@@ -277,5 +278,95 @@ public sealed class SessionManagerContractTests : IDisposable
         {
             Assert.Equal(1, (await reader.GetSessionAsync(id))!.MessageCount);
         }
+    }
+
+    // --- pi M4 契约补齐：四个此前未进参数化 spec 的语义点 ---
+
+    /// <summary>
+    /// userId 过滤是 ISessionStore 层签名（ISessionManager 门面不透传），store 级直测。
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(StoreKinds))]
+    public async Task SessionStore_GetSessionsAsync_ShouldFilterByUserId(string kind)
+    {
+        var basePath = Path.Combine(_tempDir, kind + "-store");
+        Directory.CreateDirectory(basePath);
+        ISessionStore store = kind == "sqlite"
+            ? new SqliteSessionStore(Path.Combine(basePath, "insighta.db"))
+            : new JsonlSessionStore(basePath);
+
+        await store.CreateSessionAsync("model", "provider", userId: "alice");
+        await store.CreateSessionAsync("model", "provider", userId: "alice");
+        await store.CreateSessionAsync("model", "provider", userId: "bob");
+
+        var alice = await store.GetSessionsAsync(userId: "alice");
+        var bob = await store.GetSessionsAsync(userId: "bob");
+
+        Assert.Equal(2, alice.Count);
+        Assert.All(alice, s => Assert.Equal("alice", s.UserId));
+        Assert.Single(bob);
+    }
+
+    [Theory]
+    [MemberData(nameof(StoreKinds))]
+    public async Task BlankParentSessionId_ShouldNormalizeToNull_AndStayUserVisible(string kind)
+    {
+        var storage = TestSessionStorage.CreateManager(_tempDir, kind);
+        // m4 写侧 NULL 归一的核心场景：空串 parent 不得被误判为子会话
+        var session = await storage.CreateSessionAsync("model", "provider", parentSessionId: "");
+
+        var sessions = await storage.GetSessionsAsync();
+        var main = await storage.GetMainSessionAsync(session.Id);
+
+        Assert.Contains(sessions, s => s.Id == session.Id);
+        Assert.NotNull(main);
+        Assert.Equal(session.Id, main!.Id);
+    }
+
+    [Theory]
+    [MemberData(nameof(StoreKinds))]
+    public async Task ModelOverrides_ShouldRoundTripFaithfully(string kind)
+    {
+        var storage = TestSessionStorage.CreateManager(_tempDir, kind);
+        var overrides = new ModelSelectionSet
+        {
+            Primary = new ModelSelection { Model = "glm-5.3", Thinking = ReasoningPreference.Deep },
+            Vision = new ModelSelection { Model = "vision-x" }
+        };
+
+        var session = await storage.CreateSessionAsync("model", "provider", modelOverrides: overrides);
+        var loaded = await storage.GetSessionAsync(session.Id);
+
+        Assert.NotNull(loaded!.ModelOverrides);
+        Assert.Equal("glm-5.3", loaded.ModelOverrides.Primary.Model);
+        Assert.Equal(ReasoningPreference.Deep, loaded.ModelOverrides.Primary.Thinking);
+        Assert.Equal("vision-x", loaded.ModelOverrides.Vision.Model);
+        Assert.Null(loaded.ModelOverrides.Secondary.Model);
+    }
+
+    [Theory]
+    [MemberData(nameof(StoreKinds))]
+    public async Task TitleUpdate_ShouldNotTouchMessageCount_AndUpdateKeepsCreatedAt(string kind)
+    {
+        var storage = TestSessionStorage.CreateManager(_tempDir, kind);
+        var session = await storage.CreateSessionAsync("model", "provider", title: "initial");
+        var createdAt = session.CreatedAt;
+        await storage.AddMessageAsync(session.Id, new MessageRecord { Role = "user", Content = [new TextContent { Text = "a" }] });
+        await storage.AddMessageAsync(session.Id, new MessageRecord { Role = "assistant", Content = [new TextContent { Text = "b" }] });
+
+        // 标题级更新不动计数
+        await storage.UpdateSessionTitleAsync(session.Id, "titled");
+        var afterTitle = await storage.GetSessionAsync(session.Id);
+        Assert.NotNull(afterTitle);
+        Assert.Equal("titled", afterTitle!.Title);
+        Assert.Equal(2, afterTitle.MessageCount);
+
+        // 整条更新不覆盖 created_at（pi M1 spec：创建时间为不变属性）
+        afterTitle.Title = "rewritten";
+        await storage.UpdateSessionAsync(afterTitle);
+        var afterUpdate = await storage.GetSessionAsync(session.Id);
+        Assert.NotNull(afterUpdate);
+        Assert.Equal("rewritten", afterUpdate!.Title);
+        Assert.Equal(createdAt, afterUpdate.CreatedAt);
     }
 }

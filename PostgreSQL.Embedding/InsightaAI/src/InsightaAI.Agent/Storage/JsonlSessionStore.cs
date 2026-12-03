@@ -98,6 +98,9 @@ public class JsonlSessionStore : ISessionStore
 
             if (index >= 0)
             {
+                // created_at 是不变属性（契约：Update 不覆盖创建时间，pi M1 spec 化）——
+                // 保留库内值，忽略调用方传入值。与 SqliteSessionStore 的 UPDATE 列表口径一致。
+                session.CreatedAt = sessions[index].CreatedAt;
                 sessions[index] = session;
                 WriteAllSessions(sessions);
             }

@@ -1,20 +1,23 @@
 using System.Globalization;
-using System.Globalization;
+
 using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.Logging;
 
 namespace InsightaAI.Agent.Storage;
 
 /// <summary>
 /// SQLite 项目注册表（session-storage-sqlite-design §6.2）。
-/// path_key 为小写折叠唯一键（对齐 PathNormalizer.Matches 的 OrdinalIgnoreCase 唯一性）。
-/// JsonProjectStore 语义逐条对齐：Resolve id/path 双匹配、Upsert 刷新 updatedAt、
+/// path_key 唯一键：Windows 折叠小写（对齐 PathNormalizer.Matches 的 OrdinalIgnoreCase），
+/// 非 Windows 保留原样（Ordinal）——与 JsonProjectStore 的分平台比较语义一致。
+/// JsonProjectStore 语义逐条对齐：Resolve id/path 双匹配、Upsert 命中刷新 updatedAt、
 /// Move 冲突抛 InvalidOperationException、Remove 返回是否命中。
 /// </summary>
 public class SqliteProjectStore : IProjectStore
 {
     private readonly string _connectionString;
+    private readonly ILogger? _logger;
 
-    public SqliteProjectStore(string databasePath)
+    public SqliteProjectStore(string databasePath, ILogger? logger = null)
     {
         var dir = Path.GetDirectoryName(databasePath);
         if (!string.IsNullOrEmpty(dir))
@@ -27,6 +30,7 @@ public class SqliteProjectStore : IProjectStore
             DataSource = databasePath,
             Cache = SqliteCacheMode.Private,
         }.ToString();
+        _logger = logger;
         EnsureSchema();
     }
 
@@ -82,7 +86,24 @@ public class SqliteProjectStore : IProjectStore
             CreatedAt = now,
             UpdatedAt = now,
         };
-        await UpsertRowAsync(created, ct);
+        try
+        {
+            await UpsertRowAsync(created, ct);
+        }
+        catch (SqliteException ex) when (IsUniqueViolation(ex))
+        {
+            // check-then-write 竞态（pi M2）：窗口期内其他写者已注册同 path_key。
+            // 对齐 JsonProjectStore 串行语义——后写者变为命中刷新，而非裸 SqliteException。
+            var winner = await FindByPathKeyAsync(pathKey, ct);
+            if (winner == null)
+            {
+                throw;
+            }
+
+            var touched = winner with { UpdatedAt = DateTime.UtcNow };
+            await UpsertRowAsync(touched, ct);
+            return touched;
+        }
         return created;
     }
 
@@ -127,7 +148,16 @@ public class SqliteProjectStore : IProjectStore
         }
 
         var moved = existing with { Path = normalized, UpdatedAt = DateTime.UtcNow };
-        await UpsertRowAsync(moved, ct);
+        try
+        {
+            await UpsertRowAsync(moved, ct);
+        }
+        catch (SqliteException ex) when (IsUniqueViolation(ex))
+        {
+            // 窗口期内 path 被其他项目占用——转译为契约异常（ProjectCommand 只 catch InvalidOperationException）。
+            throw new InvalidOperationException(
+                string.Format(CultureInfo.InvariantCulture, "Path already registered by another project: {0}", normalized), ex);
+        }
         return moved;
     }
 
@@ -146,8 +176,15 @@ public class SqliteProjectStore : IProjectStore
     private static readonly System.Text.RegularExpressions.Regex ProjectIdPattern =
         new("^[0-9a-f]{12}$", System.Text.RegularExpressions.RegexOptions.Compiled);
 
-    /// <summary>小写折叠键（m1：对齐 OrdinalIgnoreCase 唯一性，设计 §6.2）。</summary>
-    private static string ToPathKey(string normalizedPath) => normalizedPath.ToLowerInvariant();
+    /// <summary>
+    /// path_key：Windows 折叠小写（OrdinalIgnoreCase 唯一性），非 Windows 保留原样（Ordinal）——
+    /// 与 <see cref="PathNormalizer.Matches"/> 的分平台比较语义一致（pi M3）。
+    /// </summary>
+    private static string ToPathKey(string normalizedPath) =>
+        OperatingSystem.IsWindows() ? normalizedPath.ToLowerInvariant() : normalizedPath;
+
+    /// <summary>SQLITE_CONSTRAINT（unique 冲突），M2 竞态转译的判定基础。</summary>
+    private static bool IsUniqueViolation(SqliteException ex) => ex.SqliteErrorCode == 19;
 
     /// <summary>存储层定长 "O"；Kind 纪律与 SqliteSessionStore 相同。</summary>
     private static string ToStorage(DateTime value) =>
@@ -236,15 +273,24 @@ public class SqliteProjectStore : IProjectStore
         return results;
     }
 
+    private static string? ExecuteScalar(SqliteConnection connection, string sql)
+    {
+        using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        return command.ExecuteScalar() as string;
+    }
+
     private void EnsureSchema()
     {
         using var connection = new SqliteConnection(_connectionString);
         connection.Open();
 
-        using (var pragma = connection.CreateCommand())
+        // WAL 是库级持久属性（db 文件头），设一次后续连接自动继承。
+        // pragma 失败不抛错只返回当前模式（pi N2）——读回校验，非 wal 记 Warning。
+        var journalMode = ExecuteScalar(connection, "PRAGMA journal_mode = WAL;");
+        if (!string.Equals(journalMode, "wal", StringComparison.OrdinalIgnoreCase))
         {
-            pragma.CommandText = "PRAGMA journal_mode = WAL;";
-            pragma.ExecuteNonQuery();
+            _logger?.LogWarning("SQLite journal_mode is {Mode}, expected wal; concurrency falls back to rollback journal", journalMode);
         }
 
         using var command = connection.CreateCommand();

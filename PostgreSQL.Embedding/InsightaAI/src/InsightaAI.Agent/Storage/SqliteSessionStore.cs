@@ -2,20 +2,22 @@ using System.Text.Json;
 using InsightaAI.Agent.Models;
 using System.Globalization;
 using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.Logging;
 
 namespace InsightaAI.Agent.Storage;
 
 /// <summary>
 /// SQLite 会话索引存储（session-storage-sqlite-design §4）。
-/// insighta.db sessions 表；写侧 NULL 归一（parent 空串 → NULL）+ Kind 纪律
+/// insighta.db sessions 表；写侧 NULL 归一（parent 空串 → NULL，invocationId 族同规则）+ Kind 纪律
 /// （写 DateTime.UtcNow 定长 "O"，读 DateTime.Parse 回实体层 DateTime）。
 /// 排序一律 updated_at DESC + id tiebreaker（定长 "O" 字典序 = 时间序）。
 /// </summary>
 public class SqliteSessionStore : ISessionStore
 {
     private readonly string _connectionString;
+    private readonly ILogger? _logger;
 
-    public SqliteSessionStore(string databasePath)
+    public SqliteSessionStore(string databasePath, ILogger? logger = null)
     {
         var dir = Path.GetDirectoryName(databasePath);
         if (!string.IsNullOrEmpty(dir))
@@ -25,11 +27,13 @@ public class SqliteSessionStore : ISessionStore
 
         // Cache=Private（默认，不照抄 SqliteMemoryProvider 的 Shared——shared cache 的
         // SQLITE_LOCKED 表级锁不被 busy handler 重试，设计 §4.1）。
+        // 写冲突等待依赖 Microsoft.Data.Sqlite 默认 Default Timeout（30s busy 重试，pi N3）。
         _connectionString = new SqliteConnectionStringBuilder
         {
             DataSource = databasePath,
             Cache = SqliteCacheMode.Private,
         }.ToString();
+        _logger = logger;
         EnsureSchema();
     }
 
@@ -282,11 +286,16 @@ public class SqliteSessionStore : ISessionStore
         using var connection = new SqliteConnection(_connectionString);
         connection.Open();
 
-        // 自设 WAL（memory provider 没设，对齐拿不到，设计 §4.1）。
+        // 自设 WAL（memory provider 没设，对齐拿不到，设计 §4.1）。WAL 是库级持久属性
+        // （db 文件头），设一次后续连接自动继承。pragma 失败不抛错只返回当前模式（pi N2）。
         using (var pragma = connection.CreateCommand())
         {
             pragma.CommandText = "PRAGMA journal_mode = WAL;";
-            pragma.ExecuteNonQuery();
+            var mode = pragma.ExecuteScalar() as string;
+            if (!string.Equals(mode, "wal", StringComparison.OrdinalIgnoreCase))
+            {
+                _logger?.LogWarning("SQLite journal_mode is {Mode}, expected wal; concurrency falls back to rollback journal", mode);
+            }
         }
 
         using var command = connection.CreateCommand();
