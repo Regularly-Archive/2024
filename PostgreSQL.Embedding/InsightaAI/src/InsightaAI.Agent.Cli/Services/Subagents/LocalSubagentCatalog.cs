@@ -2,7 +2,7 @@ using System.Text.Json;
 using InsightaAI.Agents.Subagents.Catalog;
 using InsightaAI.Agents.Subagents.Definitions;
 
-namespace InsightaAI.Agent.Cli.Services;
+namespace InsightaAI.Agent.Cli.Services.Subagents;
 
 /// <summary>Loads named Insighta subagents from <c>~/.insighta/subagents/{id}/subagent.json</c>.</summary>
 public sealed class LocalSubagentDefinitionStore : ISubagentDefinitionStore

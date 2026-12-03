@@ -1,7 +1,7 @@
 using InsightaAI.Agent.Abstractions;
 using InsightaAI.Agent.Hooks;
 
-namespace InsightaAI.Agent.Cli.Services;
+namespace InsightaAI.Agent.Cli.Services.Subagents;
 
 /// <summary>
 /// Terminal implementation of <see cref="ISubagentInteractionChannel"/> for interactive

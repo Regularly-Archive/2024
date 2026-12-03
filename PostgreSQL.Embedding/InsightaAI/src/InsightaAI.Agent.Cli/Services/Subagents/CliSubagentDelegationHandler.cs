@@ -6,7 +6,7 @@ using InsightaAI.Agents.Subagents.Invocation;
 using InsightaAI.LLM.Models;
 using InsightaAI.Agent.Cli.Services.AgentHost;
 
-namespace InsightaAI.Agent.Cli.Services;
+namespace InsightaAI.Agent.Cli.Services.Subagents;
 
 /// <summary>CLI host bridge from DelegateTool to named local Subagent invocations.</summary>
 public sealed class CliSubagentDelegationHandler : IAgentDelegationHandler

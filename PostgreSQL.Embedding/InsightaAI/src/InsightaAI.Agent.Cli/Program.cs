@@ -5,6 +5,7 @@ using InsightaAI.Agent.Cli.Localization;
 using InsightaAI.Agent.Cli.Models;
 using InsightaAI.Agent.Cli.Apps.Run;
 using InsightaAI.Agent.Cli.Services;
+using InsightaAI.Agent.Cli.Services.Subagents;
 using InsightaAI.Agent.Cli.Services.AgentHost;
 using InsightaAI.Agent.Storage;
 using InsightaAI.Agents.Subagents.Catalog;

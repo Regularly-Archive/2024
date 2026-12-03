@@ -2,6 +2,7 @@
 using InsightaAI.Agent.Cli.Commands;
 using InsightaAI.Agent.Cli.Models;
 using InsightaAI.Agent.Cli.Services;
+using InsightaAI.Agent.Cli.Services.Subagents;
 using InsightaAI.Agents.Subagents.Definitions;
 
 namespace InsightaAI.Agent.Cli.Tests;

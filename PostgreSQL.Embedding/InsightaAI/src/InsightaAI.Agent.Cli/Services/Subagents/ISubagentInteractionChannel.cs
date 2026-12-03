@@ -1,6 +1,6 @@
 ﻿using InsightaAI.Agent.Hooks;
 
-namespace InsightaAI.Agent.Cli.Services;
+namespace InsightaAI.Agent.Cli.Services.Subagents;
 
 /// <summary>
 /// Parent-agent interaction channel for subagent approvals and asks

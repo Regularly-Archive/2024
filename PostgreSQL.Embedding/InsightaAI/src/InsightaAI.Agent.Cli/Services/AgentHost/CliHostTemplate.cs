@@ -1,4 +1,5 @@
 ﻿using InsightaAI.Agents.Subagents.Invocation;
+using InsightaAI.Agent.Cli.Services.Subagents;
 
 namespace InsightaAI.Agent.Cli.Services.AgentHost;
 

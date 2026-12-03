@@ -1,4 +1,5 @@
 using InsightaAI.Agent.Cli.Services;
+using InsightaAI.Agent.Cli.Services.Subagents;
 using InsightaAI.Agent.Hooks;
 
 namespace InsightaAI.Agent.Cli.Tests;

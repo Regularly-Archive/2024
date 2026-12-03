@@ -11,7 +11,7 @@ using InsightaAI.LLM.Models;
 using InsightaAI.Agent.Cli.Services.AgentHost;
 using System.Text;
 
-namespace InsightaAI.Agent.Cli.Services;
+namespace InsightaAI.Agent.Cli.Services.Subagents;
 
 /// <summary>
 /// CLI host adapter for Insighta-runtime subagents. It owns session/profile/tool preparation;

@@ -8,7 +8,7 @@ using InsightaAI.LLM.Models;
 using InsightaAI.Agent.Cli.Services.Sessions;
 using Microsoft.Extensions.Logging;
 
-namespace InsightaAI.Agent.Cli.Services;
+namespace InsightaAI.Agent.Cli.Services.Subagents;
 
 /// <summary>
 /// CLI host adapter that drives pi as an external child process in JSON event-stream mode

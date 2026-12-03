@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using InsightaAI.Agent.Cli.Services;
+using InsightaAI.Agent.Cli.Services.Subagents;
 
 namespace InsightaAI.Agents.Subagents.Tests.Services;
 

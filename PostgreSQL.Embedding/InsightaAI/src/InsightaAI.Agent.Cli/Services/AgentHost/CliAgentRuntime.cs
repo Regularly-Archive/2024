@@ -10,6 +10,7 @@ using InsightaAI.Agent.Storage;
 using InsightaAI.Agent.Tools;
 using InsightaAI.Agents.Subagents.Invocation;
 using InsightaAI.LLM.Abstractions;
+using InsightaAI.Agent.Cli.Services.Subagents;
 using Microsoft.Extensions.Logging;
 
 namespace InsightaAI.Agent.Cli.Services.AgentHost;

@@ -2,6 +2,7 @@ using InsightaAI.Agent.Abstractions;
 using InsightaAI.Agent.Cli.Hooks;
 using InsightaAI.Agent.Cli.Models;
 using InsightaAI.Agent.Cli.Services;
+using InsightaAI.Agent.Cli.Services.Subagents;
 using InsightaAI.Agent.Cli.Services.AgentHost;
 using InsightaAI.Agent.Cli.Services.Sessions;
 using InsightaAI.Agent.Context;

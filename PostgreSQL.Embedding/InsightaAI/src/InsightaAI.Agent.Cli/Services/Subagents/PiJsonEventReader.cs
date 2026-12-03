@@ -1,7 +1,7 @@
 using System.Text.Json;
 using InsightaAI.LLM.Models;
 
-namespace InsightaAI.Agent.Cli.Services;
+namespace InsightaAI.Agent.Cli.Services.Subagents;
 
 /// <summary>Host-neutral projection of the pi JSON-mode event subset the CLI adapter consumes.</summary>
 public sealed record PiEvent
