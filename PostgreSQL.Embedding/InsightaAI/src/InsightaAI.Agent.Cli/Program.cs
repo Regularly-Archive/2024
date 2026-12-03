@@ -45,7 +45,10 @@ public class Program
         hostBuilder.Logging.AddSerilog(Log.Logger, dispose: false);
         hostBuilder.Services.AddSingleton(cliConfig);
         hostBuilder.Services.AddSingleton(bootstrap);
-        hostBuilder.Services.AddSingleton<IMessageStorage, JsonlMessageStorage>();
+        hostBuilder.Services.AddSingleton<ISessionDirectoryProvider, DefaultSessionDirectoryProvider>();
+        hostBuilder.Services.AddSingleton<ISessionStore, JsonlSessionStore>();
+        hostBuilder.Services.AddSingleton<IMessageStore, JsonlMessageStore>();
+        hostBuilder.Services.AddSingleton<ISessionManager, SessionManager>();
         hostBuilder.Services.AddScoped<IAgentFactory, AgentFactory>();
         hostBuilder.Services.AddScoped<IChatApplication, ChatApplication>();
         hostBuilder.Services.AddScoped<RunApplication>();

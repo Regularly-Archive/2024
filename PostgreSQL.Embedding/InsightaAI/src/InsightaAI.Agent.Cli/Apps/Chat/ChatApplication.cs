@@ -57,7 +57,7 @@ public sealed class ChatApplication : IChatApplication
         new(CommandQuit, CliStrings.ChatSlashCommandQuitDescription)
     ];
 
-    private readonly IMessageStorage _storage;
+    private readonly ISessionManager _sessionManager;
     private readonly IAgentFactory _agentFactory;
     private readonly InsightaAI.LLM.LlmClientFactory _llmClientFactory;
     private readonly CliConfig _config;
@@ -66,7 +66,7 @@ public sealed class ChatApplication : IChatApplication
     private readonly ChatRenderer _renderer = new();
 
     public ChatApplication(
-        IMessageStorage storage,
+        ISessionManager sessionManager,
         IAgentFactory agentFactory,
         InsightaAI.LLM.LlmClientFactory llmClientFactory,
         CliConfig config,
@@ -74,12 +74,12 @@ public sealed class ChatApplication : IChatApplication
         CliAgentRuntime? runtime = null,
         ILoggerFactory? loggerFactory = null)
     {
-        _storage = storage;
+        _sessionManager = sessionManager;
         _agentFactory = agentFactory;
         _llmClientFactory = llmClientFactory;
         _config = config;
         _bootstrap = bootstrap;
-        _runtime = runtime ?? new CliAgentRuntime(config, storage, agentFactory, llmClientFactory, loggerFactory: loggerFactory);
+        _runtime = runtime ?? new CliAgentRuntime(config, sessionManager, agentFactory, llmClientFactory, loggerFactory: loggerFactory);
     }
 
     /// <summary>
@@ -674,7 +674,7 @@ public sealed class ChatApplication : IChatApplication
     {
         if (!string.IsNullOrEmpty(sessionId))
         {
-            var session = await ChatSession.LoadAsync(_storage, sessionId);
+            var session = await ChatSession.LoadAsync(_sessionManager, sessionId);
             if (session == null)
             {
                 _renderer.ShowError(CliStrings.Format("ChatSessionNotFoundFormat", sessionId));
@@ -687,13 +687,13 @@ public sealed class ChatApplication : IChatApplication
         if (continueLast)
         {
             var workDir = Directory.GetCurrentDirectory();
-            var record = await _storage.GetLastSessionForWorkDirAsync(workDir);
+            var record = await _sessionManager.GetLastSessionForWorkDirAsync(workDir);
             if (record == null)
             {
                 _renderer.ShowError(CliStrings.Format("ChatNoHistoryForWorkDirFormat", workDir));
                 return null;
             }
-            var session = await ChatSession.LoadAsync(_storage, record.Id);
+            var session = await ChatSession.LoadAsync(_sessionManager, record.Id);
             if (session == null)
             {
                 _renderer.ShowError(CliStrings.Format("ChatSessionCorruptedFormat", record.Id));
@@ -707,7 +707,7 @@ public sealed class ChatApplication : IChatApplication
         var workDir2 = Directory.GetCurrentDirectory();
         var project = await ProjectStore.UpsertAsync(workDir2);
         return await ChatSession.CreateAsync(
-            _storage,
+            _sessionManager,
             config.PrimaryModel,
             providerName,
             workDir2,

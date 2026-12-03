@@ -38,7 +38,7 @@ public sealed class RunApplication
     // 项目注册表（~/.insighta/projects.json）：新建会话时按归一化 workdir upsert 并记录 ProjectId
     private static readonly InsightaAI.Agent.Cli.Services.Sessions.JsonProjectStore ProjectStore = new();
 
-    private readonly IMessageStorage _storage;
+    private readonly ISessionManager _sessionManager;
     private readonly IAgentFactory _agentFactory;
     private readonly InsightaAI.LLM.LlmClientFactory _llmClientFactory;
     private readonly CliConfig _config;
@@ -48,7 +48,7 @@ public sealed class RunApplication
     private readonly CliAgentRuntime _runtime;
 
     public RunApplication(
-        IMessageStorage storage,
+        ISessionManager sessionManager,
         IAgentFactory agentFactory,
         InsightaAI.LLM.LlmClientFactory llmClientFactory,
         CliConfig config,
@@ -57,11 +57,11 @@ public sealed class RunApplication
         Func<string, CancellationToken, ValueTask<SubagentDefinition?>>? profileResolver = null,
         Microsoft.Extensions.Logging.ILoggerFactory? loggerFactory = null)
     {
-        ArgumentNullException.ThrowIfNull(storage);
+        ArgumentNullException.ThrowIfNull(sessionManager);
         ArgumentNullException.ThrowIfNull(agentFactory);
         ArgumentNullException.ThrowIfNull(llmClientFactory);
         ArgumentNullException.ThrowIfNull(config);
-        _storage = storage;
+        _sessionManager = sessionManager;
         _agentFactory = agentFactory;
         _llmClientFactory = llmClientFactory;
         _config = config;
@@ -72,7 +72,7 @@ public sealed class RunApplication
         _profileResolver = profileResolver ?? ((profileId, cancellationToken) =>
             new LocalSubagentDefinitionStore().FindAsync(profileId, cancellationToken));
         // 装配底座（chat/run 共用，设计 §3）：clientFactory 覆盖透传，保留测试 fake 客户端装配面
-        _runtime = new CliAgentRuntime(_config, _storage, _agentFactory, llmClientFactory, clientFactory, loggerFactory);
+        _runtime = new CliAgentRuntime(_config, _sessionManager, _agentFactory, llmClientFactory, clientFactory, loggerFactory);
     }
 
     public async Task<RunExecutionResult> ExecuteAsync(
@@ -547,7 +547,7 @@ public sealed class RunApplication
         cancellationToken.ThrowIfCancellationRequested();
         if (!string.IsNullOrWhiteSpace(sessionId))
         {
-            var existing = await ChatSession.LoadAsync(_storage, sessionId).ConfigureAwait(false)
+            var existing = await ChatSession.LoadAsync(_sessionManager, sessionId).ConfigureAwait(false)
                 ?? throw new InvalidOperationException($"Session '{sessionId}' was not found.");
             // 仅 profile 分支校验模型一致性（profile 锁模型）；普通 run 的单次覆盖是合法场景（§5.2）。
             if (validateModel && !string.Equals(existing.Model, model.ModelId, StringComparison.Ordinal))
@@ -565,14 +565,14 @@ public sealed class RunApplication
             GetModelReference(model.ModelId)).ProviderName;
         var workDir = Directory.GetCurrentDirectory();
         var project = await ProjectStore.UpsertAsync(workDir).ConfigureAwait(false);
-        var record = await _storage.CreateSessionAsync(
+        var record = await _sessionManager.CreateSessionAsync(
             model.ModelId,
             provider,
             userId: AgentFactory.GetOrCreateUserId(),
             workDir: workDir,
             projectId: project.Id,
             modelOverrides: createOverrides).ConfigureAwait(false);
-        return new ChatSession(_storage, record);
+        return new ChatSession(_sessionManager, record);
     }
 
     /// <summary>

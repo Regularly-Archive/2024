@@ -94,11 +94,11 @@ public sealed class AgentBuilder
         return this;
     }
 
-    public AgentBuilder WithMessageStore(IMessageStorage messageStorage)
+    public AgentBuilder WithSessionManager(ISessionManager sessionManager)
     {
-        ArgumentNullException.ThrowIfNull(messageStorage);
-        _services.RemoveAll<IMessageStorage>();
-        _services.AddSingleton(messageStorage);
+        ArgumentNullException.ThrowIfNull(sessionManager);
+        _services.RemoveAll<ISessionManager>();
+        _services.AddSingleton(sessionManager);
         return this;
     }
 

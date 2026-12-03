@@ -9,7 +9,7 @@ namespace InsightaAI.Agent.Cli.Services.Sessions;
 /// </summary>
 public class ChatSession
 {
-    private readonly IMessageStorage _storage;
+    private readonly ISessionManager _sessionManager;
     private readonly SessionRecord _session;
     private readonly List<MessageRecord> _messages = [];
     private bool _titleGenerationAttempted;
@@ -24,9 +24,9 @@ public class ChatSession
     public DateTime CreatedAt => _session.CreatedAt;
     public IReadOnlyList<MessageRecord> Messages => _messages;
 
-    public ChatSession(IMessageStorage storage, SessionRecord session)
+    public ChatSession(ISessionManager sessionManager, SessionRecord session)
     {
-        _storage = storage;
+        _sessionManager = sessionManager;
         _session = session;
         SessionId = session.Id;
     }
@@ -38,7 +38,7 @@ public class ChatSession
 
         _session.Title = title;
         _session.UpdatedAt = DateTime.UtcNow;
-        await _storage.UpdateSessionTitleAsync(SessionId, title);
+        await _sessionManager.UpdateSessionTitleAsync(SessionId, title);
     }
 
     /// <summary>
@@ -56,7 +56,7 @@ public class ChatSession
             (_session.Provider, _session.Model) = InsightaAI.Agent.Cli.Models.CliConfig.ParseModelReference(primaryKey);
         }
         _session.UpdatedAt = DateTime.UtcNow;
-        await _storage.UpdateSessionAsync(_session);
+        await _sessionManager.UpdateSessionAsync(_session);
     }
 
     public bool TryBeginTitleGeneration()
@@ -94,7 +94,7 @@ public class ChatSession
     /// </summary>
     public async Task LoadHistoryAsync()
     {
-        var messages = await _storage.GetMessagesAsync(SessionId);
+        var messages = await _sessionManager.GetMessagesAsync(SessionId);
         _messages.Clear();
         _messages.AddRange(messages);
     }
@@ -114,7 +114,7 @@ public class ChatSession
     public async Task ClearAsync()
     {
         _messages.Clear();
-        await _storage.ClearMessagesAsync(SessionId);
+        await _sessionManager.ClearMessagesAsync(SessionId);
     }
 
     /// <summary>
@@ -122,49 +122,40 @@ public class ChatSession
     /// </summary>
     public async Task ReplaceMessagesAsync(List<Message> messages)
     {
-        // 清空存储
-        await _storage.ClearMessagesAsync(SessionId);
-
-        // 清空内存缓存
+        // 转换并批量替换新消息（跳过系统消息，不需要持久化）
+        var records = messages
+            .Where(m => m.Role != MessageRole.System)
+            .Select(m => m.ToMessageRecord(SessionId))
+            .ToList();
+        await _sessionManager.ReplaceMessagesAsync(SessionId, records);
         _messages.Clear();
-
-        // 转换并添加新消息
-        foreach (var message in messages)
-        {
-            // 跳过系统消息（不需要持久化）
-            if (message.Role == MessageRole.System)
-                continue;
-
-            var record = message.ToMessageRecord(SessionId);
-            _messages.Add(record);
-            await _storage.AddMessageAsync(SessionId, record);
-        }
+        _messages.AddRange(records);
     }
 
     /// <summary>
     /// 创建新的会话
     /// </summary>
     public static async Task<ChatSession> CreateAsync(
-        IMessageStorage storage,
+        ISessionManager sessionManager,
         string model,
         string provider,
         string? workDir = null,
         string? projectId = null,
         InsightaAI.Agent.Models.ModelSelectionSet? modelOverrides = null)
     {
-        var session = await storage.CreateSessionAsync(model, provider, workDir: workDir, projectId: projectId, modelOverrides: modelOverrides);
-        return new ChatSession(storage, session);
+        var session = await sessionManager.CreateSessionAsync(model, provider, workDir: workDir, projectId: projectId, modelOverrides: modelOverrides);
+        return new ChatSession(sessionManager, session);
     }
 
     /// <summary>
     /// 加载已有会话
     /// </summary>
-    public static async Task<ChatSession?> LoadAsync(IMessageStorage storage, string sessionId)
+    public static async Task<ChatSession?> LoadAsync(ISessionManager sessionManager, string sessionId)
     {
-        var session = await storage.GetMainSessionAsync(sessionId);
+        var session = await sessionManager.GetMainSessionAsync(sessionId);
         if (session == null) return null;
 
-        var chatSession = new ChatSession(storage, session);
+        var chatSession = new ChatSession(sessionManager, session);
         await chatSession.LoadHistoryAsync();
         return chatSession;
     }

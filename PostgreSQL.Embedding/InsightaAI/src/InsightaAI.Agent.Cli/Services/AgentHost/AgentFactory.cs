@@ -32,19 +32,19 @@ namespace InsightaAI.Agent.Cli.Services.AgentHost;
 /// </summary>
 public sealed class AgentFactory : IAgentFactory
 {
-    private readonly IMessageStorage _messageStorage;
+    private readonly ISessionManager _sessionManager;
     private readonly ILoggerFactory _loggerFactory;
     private readonly InsightaAI.LLM.LlmClientFactory _llmClientFactory;
 
     public AgentFactory(
-        IMessageStorage messageStorage,
+        ISessionManager sessionManager,
         ILoggerFactory loggerFactory,
         InsightaAI.LLM.LlmClientFactory llmClientFactory)
     {
-        ArgumentNullException.ThrowIfNull(messageStorage);
+        ArgumentNullException.ThrowIfNull(sessionManager);
         ArgumentNullException.ThrowIfNull(loggerFactory);
         ArgumentNullException.ThrowIfNull(llmClientFactory);
-        _messageStorage = messageStorage;
+        _sessionManager = sessionManager;
         _loggerFactory = loggerFactory;
         _llmClientFactory = llmClientFactory;
     }
@@ -185,7 +185,7 @@ public sealed class AgentFactory : IAgentFactory
             .WithMcpRegistry(effectiveMcpRegistry)
             .WithContextManager(contextManager)
             .WithMemoryManager(memoryManager)
-            .WithMessageStore(_messageStorage)
+            .WithSessionManager(_sessionManager)
             .WithLoggerFactory(_loggerFactory!) // 构造函数 ThrowIfNull 保证非空
             .ConfigureServices(services =>
             {

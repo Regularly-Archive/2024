@@ -21,13 +21,13 @@ namespace InsightaAI.Agent.Cli.Commands;
 public class SessionsCommand
 {
     private const int PageSize = 10;
-    private readonly IMessageStorage _storage;
+    private readonly ISessionManager _sessionManager;
     private readonly IProjectStore _projectStore;
     private readonly ChatRenderer _renderer = new();
 
-    public SessionsCommand(IMessageStorage storage, IProjectStore? projectStore = null)
+    public SessionsCommand(ISessionManager sessionManager, IProjectStore? projectStore = null)
     {
-        _storage = storage;
+        _sessionManager = sessionManager;
         _projectStore = projectStore ?? new JsonProjectStore();
     }
 
@@ -288,7 +288,7 @@ public class SessionsCommand
 
     private async Task<int> DeleteSingleAsync(string sessionId)
     {
-        var session = await _storage.GetMainSessionAsync(sessionId);
+        var session = await _sessionManager.GetMainSessionAsync(sessionId);
         if (session == null)
         {
             _renderer.ShowWarning(CliStrings.Format("SessionNotFoundFormat", sessionId));
@@ -297,7 +297,7 @@ public class SessionsCommand
 
         try
         {
-            await _storage.DeleteSessionAsync(sessionId);
+            await _sessionManager.DeleteSessionAsync(sessionId);
         }
         catch (Exception ex) when (ex is InvalidOperationException or IOException or UnauthorizedAccessException)
         {
@@ -326,7 +326,7 @@ public class SessionsCommand
         {
             try
             {
-                await _storage.DeleteSessionAsync(session.Id);
+                await _sessionManager.DeleteSessionAsync(session.Id);
             }
             catch (Exception ex) when (ex is InvalidOperationException or IOException or UnauthorizedAccessException)
             {
@@ -425,7 +425,7 @@ public class SessionsCommand
             return 1;
         }
 
-        var session = await ChatSession.LoadAsync(_storage, sessionId);
+        var session = await ChatSession.LoadAsync(_sessionManager, sessionId);
         if (session == null)
         {
             _renderer.ShowError(CliStrings.Format("SessionNotFoundFormat", sessionId));
@@ -539,14 +539,14 @@ public class SessionsCommand
             return 1;
         }
 
-        var session = await _storage.GetMainSessionAsync(sessionId);
+        var session = await _sessionManager.GetMainSessionAsync(sessionId);
         if (session == null)
         {
             _renderer.ShowWarning(CliStrings.Format("SessionNotFoundFormat", sessionId));
             return 1;
         }
 
-        await _storage.UpdateSessionTitleAsync(sessionId, title);
+        await _sessionManager.UpdateSessionTitleAsync(sessionId, title);
         _renderer.ShowSuccess(CliStrings.Format("SessionRenamedFormat", sessionId, title));
         return 0;
     }
@@ -555,7 +555,7 @@ public class SessionsCommand
     {
         if (scope == null)
         {
-            return await _storage.GetSessionsAsync(offset: pageIndex * PageSize, limit: PageSize);
+            return await _sessionManager.GetSessionsAsync(offset: pageIndex * PageSize, limit: PageSize);
         }
 
         // 按项目过滤：内存过滤 + 分页（历史会话兜底匹配见 MatchesProject / MatchesPath）
@@ -568,7 +568,7 @@ public class SessionsCommand
 
     private async Task<List<SessionRecord>> GetAllAsync(ProjectScope? scope)
     {
-        var all = await _storage.GetSessionsAsync(offset: 0, limit: int.MaxValue);
+        var all = await _sessionManager.GetSessionsAsync(offset: 0, limit: int.MaxValue);
         return scope == null
             ? all
             : all.Where(session => MatchesScope(session, scope)).ToList();
@@ -587,7 +587,7 @@ public class SessionsCommand
         }
 
         // 宿主按工作目录分组的项目可能从未在 CLI 注册（如临时目录）：按归一化路径兜底
-        var all = await _storage.GetSessionsAsync(offset: 0, limit: int.MaxValue);
+        var all = await _sessionManager.GetSessionsAsync(offset: 0, limit: int.MaxValue);
         return all.Any(session => MatchesPath(session, projectFilter))
             ? new ProjectScope(null, projectFilter)
             : null;

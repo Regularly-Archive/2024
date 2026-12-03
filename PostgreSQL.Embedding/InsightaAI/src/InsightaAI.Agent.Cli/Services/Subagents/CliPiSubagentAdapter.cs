@@ -23,13 +23,13 @@ namespace InsightaAI.Agent.Cli.Services.Subagents;
 public sealed class CliPiSubagentAdapter : ISubagentAdapter
 {
     private readonly PiProcessOptions _options;
-    private readonly IMessageStorage? _storage;
+    private readonly ISessionDirectoryProvider? _sessionDirectories;
     private readonly ILogger<CliPiSubagentAdapter>? _logger;
 
-    public CliPiSubagentAdapter(PiProcessOptions? options = null, IMessageStorage? storage = null, ILogger<CliPiSubagentAdapter>? logger = null)
+    public CliPiSubagentAdapter(PiProcessOptions? options = null, ISessionDirectoryProvider? sessionDirectories = null, ILogger<CliPiSubagentAdapter>? logger = null)
     {
         _options = options ?? new PiProcessOptions();
-        _storage = storage;
+        _sessionDirectories = sessionDirectories;
         _logger = logger;
     }
 
@@ -221,7 +221,7 @@ public sealed class CliPiSubagentAdapter : ISubagentAdapter
         var parentDirectory = string.IsNullOrWhiteSpace(parentSessionId)
             ? null
             : IsSafePathSegment(parentSessionId)
-                ? _storage?.GetSessionDirectory(parentSessionId)
+                ? _sessionDirectories?.GetSessionDirectory(parentSessionId)
                 : throw new InvalidOperationException(
                     $"Parent session id '{parentSessionId}' is not a safe path segment.");
 
