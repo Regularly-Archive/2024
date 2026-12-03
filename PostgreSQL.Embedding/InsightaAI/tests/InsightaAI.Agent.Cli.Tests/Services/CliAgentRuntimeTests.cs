@@ -1,6 +1,7 @@
 ﻿using InsightaAI.Agent.Abstractions;
 using InsightaAI.Agent.Cli.Models;
 using InsightaAI.Agent.Cli.Services;
+using InsightaAI.Agent.Cli.Services.AgentHost;
 using InsightaAI.Agent.Storage;
 using InsightaAI.Agent.Tools;
 using InsightaAI.Agent.Tools.BuiltIn;

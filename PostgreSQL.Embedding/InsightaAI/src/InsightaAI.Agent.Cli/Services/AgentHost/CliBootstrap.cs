@@ -1,6 +1,6 @@
 using InsightaAI.Agent.Cli.Models;
 
-namespace InsightaAI.Agent.Cli.Services;
+namespace InsightaAI.Agent.Cli.Services.AgentHost;
 
 /// <summary>
 /// Resolves the configuration required before the CLI host is created.

@@ -36,7 +36,7 @@ InsightaAI.Agent.Cli/
     LiveDisplayGate.cs              ← 自 Services/（随迁后 EventRenderer 的
                                        using Cli.Services 可删，UI 不再依赖 Services）
   Services/
-    Agent/          AgentFactory, IAgentFactory, AgentCreationOptions, CliHostTemplate,
+    AgentHost/      AgentFactory, IAgentFactory, AgentCreationOptions, CliHostTemplate,
                     CliAgentRuntime, LlmClientFactory, CliBootstrap, CliEnvironment,
                     AgentCapabilityOptions, ModelReasoningMiddleware, ModelReasoningResolver
     Sessions/       ChatSession, SessionTodoStore, SessionToolPermissionStore,
@@ -57,6 +57,13 @@ InsightaAI.Agent.Cli/
 `IpcPermissionHook` 构成 "终端 vs IPC" 的对称命名。架构文档中 "审批 hook 归应用层" 的
 决策不受影响——只改名，不挪目录、不改挂载点。
 
+### 3.2 Agent → AgentHost（元培拍板，2026-12-03）
+
+阶段 3 实施时发现原计划的子命名空间 `Services.Agent` 与核心类型 `InsightaAI.Agent.Agent` 撞名
+（CS0118：`Services` 及 `Services.*` 内任何裸写 `Agent` 的名字查找都会先命中子命名空间，永远到不了
+核心类型）。当时仅 2 处中招，但这是留给 Sessions / Subagents 后续代码的持续陷阱，故改定为 `AgentHost`。
+教训：新增子命名空间前核对它与父命名空间树中已有类型是否同名。
+
 ## 4. 依赖关系现状（实测，重构后目标不变）
 
 ```
@@ -75,12 +82,12 @@ UI → Services.LiveDisplayGate ★ 唯一反向点，随 LiveDisplayGate 迁入
 |------|------|------|
 | 1 | 命名空间统一 | Apps.Chat / Apps.Run / Apps.Config / Program.cs；纯机械改名，先做避免后续 using 混乱 |
 | 2 | Services/Sessions | 6 文件 git mv + namespace |
-| 3 | Services/Agent | 11 文件 git mv + namespace |
+| 3 | Services/AgentHost | 11 文件 git mv + namespace（原名 Agent，撞名改定，见 §3.2） |
 | 4 | Services/Subagents | 8 文件 git mv + namespace |
 | 5 | UI 三件套迁入 | TerminalApprovalUi / TerminalAskUi / LiveDisplayGate → UI/；删 EventRenderer 反向引用 |
 | 6 | Hook 改名 | ToolPermissionHook → TerminalToolPermissionHook（含所有引用点） |
 
-- 一律 `git mv` 保留 blame；namespace 与目录对齐（子目录 namespace = `Cli.Services.Agent` 等）。
+- 一律 `git mv` 保留 blame；namespace 与目录对齐（子目录 namespace = `Cli.Services.AgentHost` 等）。
 - 每阶段影响面提示：ChatApplication（31 处）/ RunApplication（24 处）引用最重；
   测试涉及 Agent.Cli.Tests、Agent.Tests、Agents.Subagents.Tests 三个项目。
 - 全部完成后跑一次 `insighta chat` 实弹冒烟（审批弹出 + ask_user + /model 切换）。

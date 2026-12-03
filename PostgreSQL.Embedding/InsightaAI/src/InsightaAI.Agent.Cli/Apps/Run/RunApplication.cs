@@ -2,6 +2,7 @@ using InsightaAI.Agent.Abstractions;
 using InsightaAI.Agent.Cli.Hooks;
 using InsightaAI.Agent.Cli.Models;
 using InsightaAI.Agent.Cli.Services;
+using InsightaAI.Agent.Cli.Services.AgentHost;
 using InsightaAI.Agent.Cli.Services.Sessions;
 using InsightaAI.Agent.Context;
 using InsightaAI.Agent.Context.Summary;
@@ -65,8 +66,8 @@ public sealed class RunApplication
         _config = config;
         _auth = auth ?? AuthConfig.Load();
         _clientFactory = clientFactory ?? ((credentials, modelReference) => modelReference is null
-            ? Services.LlmClientFactory.Create(llmClientFactory, credentials, _config)
-            : Services.LlmClientFactory.Create(llmClientFactory, credentials, _config, modelReference));
+            ? Services.AgentHost.LlmClientFactory.Create(llmClientFactory, credentials, _config)
+            : Services.AgentHost.LlmClientFactory.Create(llmClientFactory, credentials, _config, modelReference));
         _profileResolver = profileResolver ?? ((profileId, cancellationToken) =>
             new LocalSubagentDefinitionStore().FindAsync(profileId, cancellationToken));
         // 装配底座（chat/run 共用，设计 §3）：clientFactory 覆盖透传，保留测试 fake 客户端装配面

@@ -1,5 +1,6 @@
 ﻿using InsightaAI.Agent.Cli.Models;
 using InsightaAI.Agent.Cli.Services;
+using InsightaAI.Agent.Cli.Services.AgentHost;
 using InsightaAI.Agent.Context.SystemPrompt;
 using InsightaAI.Agent.Models;
 

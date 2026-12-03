@@ -1,7 +1,7 @@
 using InsightaAI.Agent.Cli.Models;
 using InsightaAI.LLM.Models;
 
-namespace InsightaAI.Agent.Cli.Services;
+namespace InsightaAI.Agent.Cli.Services.AgentHost;
 
 /// <summary>Resolves one product preference against one configured model deployment.</summary>
 public sealed class ModelReasoningResolver

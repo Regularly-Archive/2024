@@ -12,7 +12,7 @@ using InsightaAI.Agents.Subagents.Invocation;
 using InsightaAI.LLM.Abstractions;
 using Microsoft.Extensions.Logging;
 
-namespace InsightaAI.Agent.Cli.Services;
+namespace InsightaAI.Agent.Cli.Services.AgentHost;
 
 /// <summary>
 /// CLI Agent 运行时底座：chat / run 共用的装配内核

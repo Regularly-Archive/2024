@@ -1,6 +1,6 @@
 using InsightaAI.Agent.Abstractions;
 
-namespace InsightaAI.Agent.Cli.Services;
+namespace InsightaAI.Agent.Cli.Services.AgentHost;
 
 /// <summary>
 /// Resolves Agent environment values from the process and CLI configuration.

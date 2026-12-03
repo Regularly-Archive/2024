@@ -2,7 +2,7 @@ using InsightaAI.Agent.Abstractions;
 using InsightaAI.Agent.Tools;
 using InsightaAI.Agents.Subagents.Definitions;
 
-namespace InsightaAI.Agent.Cli.Services;
+namespace InsightaAI.Agent.Cli.Services.AgentHost;
 
 /// <summary>
 /// Capability switches for one Agent (docs/architecture/cli-runtime-foundation-design.md §3.1).

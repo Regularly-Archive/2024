@@ -4,6 +4,7 @@ using InsightaAI.Agents.Subagents.Catalog;
 using InsightaAI.Agents.Subagents.Definitions;
 using InsightaAI.Agents.Subagents.Invocation;
 using InsightaAI.LLM.Models;
+using InsightaAI.Agent.Cli.Services.AgentHost;
 
 namespace InsightaAI.Agent.Cli.Services;
 

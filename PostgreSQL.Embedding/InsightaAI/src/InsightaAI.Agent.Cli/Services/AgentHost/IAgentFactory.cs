@@ -1,6 +1,6 @@
 using InsightaAI.Agent;
 
-namespace InsightaAI.Agent.Cli.Services;
+namespace InsightaAI.Agent.Cli.Services.AgentHost;
 
 /// <summary>
 /// CLI Agent 创建工厂。

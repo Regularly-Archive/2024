@@ -7,7 +7,7 @@ using InsightaAI.LLM.Abstractions;
 using InsightaAI.LLM.Models;
 using InsightaAI.Agent.Models;
 
-namespace InsightaAI.Agent.Cli.Services;
+namespace InsightaAI.Agent.Cli.Services.AgentHost;
 
 /// <summary>
 /// 创建一个 Agent 所需的运行时上下文。

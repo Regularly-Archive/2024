@@ -5,7 +5,7 @@ using InsightaAI.LLM.Anthropic;
 using InsightaAI.LLM.Gemini;
 using InsightaAI.LLM.OpenAI;
 
-namespace InsightaAI.Agent.Cli.Services;
+namespace InsightaAI.Agent.Cli.Services.AgentHost;
 
 /// <summary>
 /// LLM 客户端工厂（编排层）

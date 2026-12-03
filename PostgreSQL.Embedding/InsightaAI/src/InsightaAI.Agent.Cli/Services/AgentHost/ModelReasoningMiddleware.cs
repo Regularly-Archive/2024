@@ -1,7 +1,7 @@
 using InsightaAI.LLM.Abstractions;
 using InsightaAI.LLM.Models;
 
-namespace InsightaAI.Agent.Cli.Services;
+namespace InsightaAI.Agent.Cli.Services.AgentHost;
 
 /// <summary>Applies CLI model reasoning capability resolution to an outgoing LLM request.</summary>
 public sealed class ModelReasoningMiddleware(ModelReasoningResolver resolver) : ILlmRequestMiddleware

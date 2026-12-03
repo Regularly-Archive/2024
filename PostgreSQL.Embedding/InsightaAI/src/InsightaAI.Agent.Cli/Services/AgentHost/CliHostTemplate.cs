@@ -1,6 +1,6 @@
 ﻿using InsightaAI.Agents.Subagents.Invocation;
 
-namespace InsightaAI.Agent.Cli.Services;
+namespace InsightaAI.Agent.Cli.Services.AgentHost;
 
 /// <summary>
 /// CLI wrapper carrying the per-assembly <see cref="AgentCreationOptions"/> through the

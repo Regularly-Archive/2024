@@ -8,6 +8,7 @@ using InsightaAI.Agents.Subagents.Definitions;
 using InsightaAI.Agents.Subagents.Invocation;
 using InsightaAI.LLM.Abstractions;
 using InsightaAI.LLM.Models;
+using InsightaAI.Agent.Cli.Services.AgentHost;
 using System.Text;
 
 namespace InsightaAI.Agent.Cli.Services;
