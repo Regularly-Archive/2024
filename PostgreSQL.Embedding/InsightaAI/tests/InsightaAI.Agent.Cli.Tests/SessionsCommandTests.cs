@@ -1,7 +1,7 @@
 ﻿using InsightaAI.Agent.Cli.Commands;
 using InsightaAI.Agent.Cli.Services;
-using InsightaAI.Agent.Cli.Services.Sessions;
 using InsightaAI.Agent.Storage;
+using InsightaAI.Agent.Cli.Services.Sessions;
 using InsightaAI.LLM.Models;
 using InsightaAI.Tests.Shared;
 
