@@ -8,7 +8,7 @@ namespace InsightaAI.Agent.Cli.Services.Subagents;
 /// Terminal implementation of <see cref="ISubagentInteractionChannel"/> for interactive
 /// chat sessions (subagent-approval-policy-design.md §3.1, D5=b follow-up). Renders
 /// subagent approval requests and ask_user questions on the shared terminal, reusing
-/// the exact visuals of <see cref="Hooks.ToolPermissionHook"/> so the user sees one
+/// the exact visuals of <see cref="Hooks.TerminalToolPermissionHook"/> so the user sees one
 /// consistent approval UI regardless of which agent is asking — the subagent identity
 /// is a highlighted origin label on the ◆ line. Blocking prompts are wrapped by
 /// LiveDisplayGate (via the shared UIs) so the delegate tool's own progress Live

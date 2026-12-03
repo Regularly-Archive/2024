@@ -14,7 +14,7 @@ namespace InsightaAI.Agent.Cli.Apps.Run;
 /// <remarks>
 /// The hook suspends the tool call on a <see cref="TaskCompletionSource{TResult}"/>
 /// until the host answers — the same suspension model as the CLI's interactive
-/// <c>ToolPermissionHook</c>, which blocks on a terminal prompt instead.
+/// <c>TerminalToolPermissionHook</c>, which blocks on a terminal prompt instead.
 /// Unanswered requests (host EOF, stdin break) default to
 /// <see cref="ToolHookResult.Deny"/> via <see cref="CancelAll"/> so the agent can
 /// never hang on a missing host.

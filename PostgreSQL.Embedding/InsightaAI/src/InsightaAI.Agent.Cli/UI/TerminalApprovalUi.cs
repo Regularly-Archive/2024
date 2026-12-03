@@ -12,9 +12,9 @@ namespace InsightaAI.Agent.Cli.UI;
 
 /// <summary>
 /// Shared terminal visuals for tool-approval prompts. One implementation, two callers:
-/// <see cref="Hooks.ToolPermissionHook"/> (parent agent, no origin label) and
+/// <see cref="Hooks.TerminalToolPermissionHook"/> (parent agent, no origin label) and
 /// <see cref="TerminalSubagentChannel"/> (subagent passthrough, highlighted origin).
-/// Extracted verbatim from ToolPermissionHook so the subagent channel inherits diff
+/// Extracted verbatim from TerminalToolPermissionHook so the subagent channel inherits diff
 /// previews, truncation and i18n labels instead of growing a second approval UI.
 /// </summary>
 internal static class TerminalApprovalUi
@@ -143,7 +143,7 @@ internal static class TerminalApprovalUi
     }
 
     /// <summary>
-    /// 显示 inline diff 预览（与原 ToolPermissionHook 逐字一致）
+    /// 显示 inline diff 预览（与原 TerminalToolPermissionHook 逐字一致）
     /// </summary>
     private static void ShowDiffPreview(string filePath, string oldText, string newText)
     {

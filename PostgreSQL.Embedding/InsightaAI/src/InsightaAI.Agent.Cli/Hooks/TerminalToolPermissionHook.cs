@@ -13,7 +13,7 @@ namespace InsightaAI.Agent.Cli.Hooks;
 /// <summary>
 /// 工具权限确认钩子 - 在工具执行前向用户征求同意
 /// </summary>
-public class ToolPermissionHook : IToolHook
+public class TerminalToolPermissionHook : IToolHook
 {
     private const string PromptIndent = "  ";
     private readonly List<string>? _targetTools;
@@ -22,7 +22,7 @@ public class ToolPermissionHook : IToolHook
     /// 创建工具权限确认钩子
     /// </summary>
     /// <param name="targetTools">需要确认的工具列表，为空则对所有工具生效</param>
-    public ToolPermissionHook(params string[]? targetTools)
+    public TerminalToolPermissionHook(params string[]? targetTools)
     {
         _targetTools = targetTools?.Length > 0 ? [.. targetTools] : null;
     }

@@ -2,7 +2,7 @@
 
 /// <summary>
 /// Shared exemption guard for approval-gate hooks (IpcPermissionHook, SubagentPassthroughHook,
-/// ToolPermissionHook defense-in-depth). Single source of truth for "this tool call never
+/// TerminalToolPermissionHook defense-in-depth). Single source of truth for "this tool call never
 /// needs an approval round-trip" — previously duplicated verbatim in the IPC and passthrough
 /// hooks with mirrored comments (see the two hooks' "same guard" notes).
 /// </summary>
