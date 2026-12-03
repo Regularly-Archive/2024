@@ -85,7 +85,7 @@ public sealed class AgentFactory : IAgentFactory
         }
 
         // Interactive + Default = blocking terminal prompts in the tool loop (chat's
-        // TerminalToolPermissionHook): parallel execution would race two SelectionPrompts, or a
+        // TerminalPermissionHook): parallel execution would race two SelectionPrompts, or a
         // Live progress region against a prompt, on one console (TODO #49). Serialize that
         // quadrant unconditionally — interactive correctness outranks the parallel
         // throughput preference. The other two quadrants keep the config value:
@@ -250,7 +250,7 @@ public sealed class AgentFactory : IAgentFactory
 
         agent.AddHook(new SecurityPolicyHook(agentConfig.DenyRules));
         // Terminal approval gating is chat-owned (ChatApplication.CreateAgentAsync attaches
-        // TerminalToolPermissionHook) and run-owned (RunApplication attaches IpcPermissionHook) —
+        // TerminalPermissionHook) and run-owned (RunApplication attaches IpcPermissionHook) —
         // the factory has zero knowledge of interaction channels. SecurityPolicyHook above
         // is unconditional; it is the safety floor for every channel and policy.
 
@@ -293,7 +293,7 @@ public sealed class AgentFactory : IAgentFactory
 
     /// <summary>
     /// 工具执行串行化判据：交互会话 + Default 策略 = 工具循环里有阻塞式终端审批
-    /// （chat 的 TerminalToolPermissionHook），并行执行会在单个 console 上竞态（两个
+    /// （chat 的 TerminalPermissionHook），并行执行会在单个 console 上竞态（两个
     /// SelectionPrompt 并发、或 Live 进度区域与 Prompt 抢终端，TODO #49）→ 串行。
     /// 其余象限不触碰配置值：非交互（run IPC id 键控并发安全）、交互 + FullAccess
     /// （无阻塞 Prompt）。抽为纯函数供装配判据矩阵测试锁定（判据内联测不出错的教训，

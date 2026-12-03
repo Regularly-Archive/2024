@@ -5,6 +5,7 @@ using InsightaAI.Agent.Abstractions;
 using InsightaAI.Agent.Cli.Hooks;
 using InsightaAI.Agent.Cli.Models;
 using InsightaAI.Agent.Cli.Services;
+using InsightaAI.Agent.Cli.Apps.Chat;
 using InsightaAI.Agent.Cli.Services.AgentHost;
 using InsightaAI.Agent.Context.Summary;
 using InsightaAI.Agent.Hooks;
@@ -170,7 +171,7 @@ public sealed class AgentFactoryTests
     [Fact]
     public async Task CreateAsync_FactoryIsChannelAgnostic_NeverAttachesApprovalHook()
     {
-        // 审批 hook 归通道所有者（chat 挂 TerminalToolPermissionHook / run 挂 IpcPermissionHook）——
+        // 审批 hook 归通道所有者（chat 挂 TerminalPermissionHook / run 挂 IpcPermissionHook）——
         // factory 无论交互与否都不挂任何审批 hook；SecurityPolicyHook 是唯一无条件底线。
         var storage = new JsonlMessageStorage(Path.Combine(Path.GetTempPath(), "insighta-agent-permission-tests", Guid.NewGuid().ToString("N")));
         using var loggerFactory = LoggerFactory.Create(_ => { });
@@ -191,7 +192,7 @@ public sealed class AgentFactoryTests
 
         var hooks = GetToolHooks(agent);
 
-        Assert.DoesNotContain(hooks, hook => hook is TerminalToolPermissionHook);
+        Assert.DoesNotContain(hooks, hook => hook is TerminalPermissionHook);
         Assert.Contains(hooks, hook => hook is SecurityPolicyHook);
     }
 
@@ -220,7 +221,7 @@ public sealed class AgentFactoryTests
 
         var hooks = GetToolHooks(agent);
 
-        Assert.DoesNotContain(hooks, hook => hook is TerminalToolPermissionHook);
+        Assert.DoesNotContain(hooks, hook => hook is TerminalPermissionHook);
         Assert.Contains(hooks, hook => hook is SecurityPolicyHook);
     }
 

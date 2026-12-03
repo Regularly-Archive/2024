@@ -17,13 +17,13 @@ namespace InsightaAI.Agent.Cli.Apps.Run;
 /// the full timeout. The ct parameters from callers stay unconsumed — run-level scope
 /// comes from the single token captured at construction.
 /// </remarks>
-public sealed class StdioSubagentChannel : ISubagentInteractionChannel
+public sealed class IpcSubagentChannel : ISubagentInteractionChannel
 {
     private readonly IpcPermissionHook _permission;
     private readonly IpcAskChannel _ask;
     private readonly CancellationToken _runToken;
 
-    public StdioSubagentChannel(IpcPermissionHook permission, IpcAskChannel ask, CancellationToken runToken = default)
+    public IpcSubagentChannel(IpcPermissionHook permission, IpcAskChannel ask, CancellationToken runToken = default)
     {
         _permission = permission ?? throw new ArgumentNullException(nameof(permission));
         _ask = ask ?? throw new ArgumentNullException(nameof(ask));

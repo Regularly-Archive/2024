@@ -1,4 +1,5 @@
 using InsightaAI.Agent.Cli.Services;
+using InsightaAI.Agent.Cli.Apps.Chat;
 using InsightaAI.Agent.Cli.Services.Subagents;
 using InsightaAI.Agent.Hooks;
 
@@ -15,7 +16,7 @@ public sealed class TerminalSubagentChannelTests
     [Fact]
     public void ApprovalTargetTools_Should_Default_To_Null_All_Tools()
     {
-        // 与 run 侧 StdioSubagentChannel 一致：null = 全部工具走父通道（D4）。
+        // 与 run 侧 IpcSubagentChannel 一致：null = 全部工具走父通道（D4）。
         var channel = new TerminalSubagentChannel();
         Assert.Null(channel.ApprovalTargetTools);
     }

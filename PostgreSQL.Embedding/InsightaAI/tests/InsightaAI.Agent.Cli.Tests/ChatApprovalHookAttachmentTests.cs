@@ -21,7 +21,7 @@ namespace InsightaAI.Agent.Cli.Tests;
 /// <summary>
 /// ChatApplication.CreateAgentAsync helper 的行为锁定（refactor/agentfactory-kernel 补验）。
 /// chat 的两个 Agent 构造点（ExecuteAsync 初始创建 + /model 重建）共用此 helper——
-/// 锁定 helper 即锁定两条路径的审批 hook 存续语义：Default 挂 TerminalToolPermissionHook、
+/// 锁定 helper 即锁定两条路径的审批 hook 存续语义：Default 挂 TerminalPermissionHook、
 /// FullAccess 不挂（SecurityPolicyHook 由 factory 无条件链首，与本 helper 正交）。
 /// </summary>
 public sealed class ChatApprovalHookAttachmentTests
@@ -75,7 +75,7 @@ public sealed class ChatApprovalHookAttachmentTests
         using var agent = await app.CreateAgentAsync(Options(PermissionPolicy.Default), PermissionPolicy.Default);
 
         var hooks = ToolHooks(agent);
-        Assert.Contains(hooks, h => h is TerminalToolPermissionHook);
+        Assert.Contains(hooks, h => h is TerminalPermissionHook);
         Assert.Contains(hooks, h => h is SecurityPolicyHook);
     }
 
@@ -87,7 +87,7 @@ public sealed class ChatApprovalHookAttachmentTests
         using var agent = await app.CreateAgentAsync(Options(PermissionPolicy.FullAccess), PermissionPolicy.FullAccess);
 
         var hooks = ToolHooks(agent);
-        Assert.DoesNotContain(hooks, h => h is TerminalToolPermissionHook);
+        Assert.DoesNotContain(hooks, h => h is TerminalPermissionHook);
         Assert.Contains(hooks, h => h is SecurityPolicyHook);
     }
 }

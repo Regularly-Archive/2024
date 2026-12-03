@@ -14,7 +14,7 @@ namespace InsightaAI.Agent.Cli.Apps.Run;
 /// <remarks>
 /// The hook suspends the tool call on a <see cref="TaskCompletionSource{TResult}"/>
 /// until the host answers — the same suspension model as the CLI's interactive
-/// <c>TerminalToolPermissionHook</c>, which blocks on a terminal prompt instead.
+/// <c>TerminalPermissionHook</c>, which blocks on a terminal prompt instead.
 /// Unanswered requests (host EOF, stdin break) default to
 /// <see cref="ToolHookResult.Deny"/> via <see cref="CancelAll"/> so the agent can
 /// never hang on a missing host.
@@ -47,7 +47,7 @@ public sealed class IpcPermissionHook : IToolHook
 
     /// <summary>
     /// Source-aware approval request (subagent-approval-policy-design.md §3.4). The parent
-    /// agent's hook path passes no source; <c>StdioSubagentChannel</c> tags subagent frames
+    /// agent's hook path passes no source; <c>IpcSubagentChannel</c> tags subagent frames
     /// with <c>subagent:&lt;definitionId&gt;</c> + invocationId. Pending decisions share the
     /// same id-keyed dictionary, so the existing stdin routing and <see cref="CancelAll"/>
     /// cover parent and subagent requests alike.

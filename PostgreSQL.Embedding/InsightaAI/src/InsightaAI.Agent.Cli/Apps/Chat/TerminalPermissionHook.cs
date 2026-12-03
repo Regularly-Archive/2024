@@ -4,16 +4,15 @@ using InsightaAI.Agent.Cli.Localization;
 using InsightaAI.Agent.Cli.Models;
 using InsightaAI.Agent.Hooks;
 using InsightaAI.Agent.Tools;
-using InsightaAI.Agent.Cli.Services;
 using InsightaAI.Agent.Cli.UI;
 using Spectre.Console;
 
-namespace InsightaAI.Agent.Cli.Hooks;
+namespace InsightaAI.Agent.Cli.Apps.Chat;
 
 /// <summary>
 /// 工具权限确认钩子 - 在工具执行前向用户征求同意
 /// </summary>
-public class TerminalToolPermissionHook : IToolHook
+public class TerminalPermissionHook : IToolHook
 {
     private const string PromptIndent = "  ";
     private readonly List<string>? _targetTools;
@@ -22,7 +21,7 @@ public class TerminalToolPermissionHook : IToolHook
     /// 创建工具权限确认钩子
     /// </summary>
     /// <param name="targetTools">需要确认的工具列表，为空则对所有工具生效</param>
-    public TerminalToolPermissionHook(params string[]? targetTools)
+    public TerminalPermissionHook(params string[]? targetTools)
     {
         _targetTools = targetTools?.Length > 0 ? [.. targetTools] : null;
     }

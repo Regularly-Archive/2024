@@ -157,7 +157,7 @@ public sealed class RunApplication
                     ipcAsk = new IpcAskChannel(writer, IpcPermissionTimeout);
                     // 审批钩子提前创建（subagent-approval-policy-design.md §3.3）：
                     // AttachDelegationTools 需要完整的通道实体（hook + ask）构造
-                    // StdioSubagentChannel；agent.AddHook 仍在 Agent 创建后执行。
+                    // IpcSubagentChannel；agent.AddHook 仍在 Agent 创建后执行。
                     // 三者都持有 runToken（#51）：宿主死亡/取消时挂起的审批与 ask 立即收束。
                     ipcHook = new IpcPermissionHook(writer, IpcPermissionTimeout);
                     toolRegistry.Register(new AskUserTool(
@@ -245,7 +245,7 @@ public sealed class RunApplication
                 // 经父通道透传；FullAccess 无通道 → adapter 降级 Silent + Warning（§7）。
                 _runtime.AttachDelegationTools(toolRegistry, options,
                     ipcHook is not null && ipcAsk is not null
-                        ? new StdioSubagentChannel(ipcHook, ipcAsk, runToken)
+                        ? new IpcSubagentChannel(ipcHook, ipcAsk, runToken)
                         : null);
             }
 

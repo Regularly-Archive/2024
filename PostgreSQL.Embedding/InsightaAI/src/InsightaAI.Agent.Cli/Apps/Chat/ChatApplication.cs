@@ -635,7 +635,7 @@ public sealed class ChatApplication : IChatApplication
         var agent = await _agentFactory.CreateAsync(options);
         if (policy == PermissionPolicy.Default)
         {
-            agent.AddHook(new TerminalToolPermissionHook(TerminalApprovalTools));
+            agent.AddHook(new TerminalPermissionHook(TerminalApprovalTools));
         }
 
         return agent;
