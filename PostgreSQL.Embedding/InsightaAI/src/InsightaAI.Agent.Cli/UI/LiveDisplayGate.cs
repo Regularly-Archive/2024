@@ -1,4 +1,4 @@
-namespace InsightaAI.Agent.Cli.Services;
+namespace InsightaAI.Agent.Cli.UI;
 
 /// <summary>
 /// Static coordination point between the tool-progress Live region (EventRenderer) and

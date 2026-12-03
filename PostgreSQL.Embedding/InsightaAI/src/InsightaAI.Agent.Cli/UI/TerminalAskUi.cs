@@ -1,7 +1,7 @@
 using InsightaAI.Agent.Cli.Localization;
 using Spectre.Console;
 
-namespace InsightaAI.Agent.Cli.Services;
+namespace InsightaAI.Agent.Cli.UI;
 
 /// <summary>
 /// Shared terminal visuals for ask_user-style questions. Callers: chat's own

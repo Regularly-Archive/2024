@@ -5,6 +5,7 @@ using InsightaAI.Agent.Cli.Models;
 using InsightaAI.Agent.Hooks;
 using InsightaAI.Agent.Tools;
 using InsightaAI.Agent.Cli.Services;
+using InsightaAI.Agent.Cli.UI;
 using Spectre.Console;
 
 namespace InsightaAI.Agent.Cli.Hooks;

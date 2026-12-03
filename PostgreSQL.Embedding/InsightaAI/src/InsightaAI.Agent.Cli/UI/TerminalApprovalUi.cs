@@ -8,7 +8,7 @@ using InsightaAI.Agent.Cli.Models;
 using InsightaAI.Agent.Hooks;
 using Spectre.Console;
 
-namespace InsightaAI.Agent.Cli.Services;
+namespace InsightaAI.Agent.Cli.UI;
 
 /// <summary>
 /// Shared terminal visuals for tool-approval prompts. One implementation, two callers:

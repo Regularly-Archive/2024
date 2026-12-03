@@ -1,5 +1,6 @@
 using InsightaAI.Agent.Abstractions;
 using InsightaAI.Agent.Hooks;
+using InsightaAI.Agent.Cli.UI;
 
 namespace InsightaAI.Agent.Cli.Services.Subagents;
 
