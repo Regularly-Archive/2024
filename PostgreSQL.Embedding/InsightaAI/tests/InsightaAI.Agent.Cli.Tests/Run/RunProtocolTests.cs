@@ -135,7 +135,7 @@ public sealed class RunProtocolTests
     public async Task RunApplication_Should_Run_One_Turn_And_Emit_Existing_AgentEvents(bool useToolAndTelemetry)
     {
         var root = Path.Combine(Path.GetTempPath(), "insighta-run-protocol-tests", Guid.NewGuid().ToString("N"));
-        var storage = new JsonlMessageStorage(root);
+        var storage = TestSessionStorage.CreateManager(root);
         using var loggerFactory = LoggerFactory.Create(_ => { });
         using var llm = new MockLlmClient(response: "run completed",
             shortCircuitTitleRequests: true,
@@ -203,7 +203,7 @@ public sealed class RunProtocolTests
     public async Task RunApplication_Should_Use_Profile_Allowed_Tools()
     {
         var root = Path.Combine(Path.GetTempPath(), "insighta-run-profile-tests", Guid.NewGuid().ToString("N"));
-        var storage = new JsonlMessageStorage(root);
+        var storage = TestSessionStorage.CreateManager(root);
         using var loggerFactory = LoggerFactory.Create(_ => { });
         using var llm = new RecordingLlmClient();
         var agentFactory = new AgentFactory(storage, loggerFactory, new InsightaAI.LLM.LlmClientFactory());
@@ -257,7 +257,7 @@ public sealed class RunProtocolTests
     [Fact]
     public async Task RunApplication_Should_Reject_AllowedTools_Without_Profile()
     {
-        var storage = new JsonlMessageStorage(Path.Combine(Path.GetTempPath(), "insighta-run-tests", Guid.NewGuid().ToString("N")));
+        var storage = TestSessionStorage.CreateManager(Path.Combine(Path.GetTempPath(), "insighta-run-tests", Guid.NewGuid().ToString("N")));
         using var loggerFactory = LoggerFactory.Create(_ => { });
         using var llm = new MockLlmClient(shortCircuitTitleRequests: true);
         var application = new RunApplication(storage, new AgentFactory(storage, loggerFactory, new InsightaAI.LLM.LlmClientFactory()), new InsightaAI.LLM.LlmClientFactory(), CreateConfig(), CreateAuth(), (_, _) => llm);
@@ -279,7 +279,7 @@ public sealed class RunProtocolTests
     [Fact]
     public async Task RunApplication_Should_Reject_Tools_Not_Allowed_By_Profile()
     {
-        var storage = new JsonlMessageStorage(Path.Combine(Path.GetTempPath(), "insighta-run-tests", Guid.NewGuid().ToString("N")));
+        var storage = TestSessionStorage.CreateManager(Path.Combine(Path.GetTempPath(), "insighta-run-tests", Guid.NewGuid().ToString("N")));
         using var loggerFactory = LoggerFactory.Create(_ => { });
         using var llm = new MockLlmClient(shortCircuitTitleRequests: true);
         var profile = new InsightaSubagentDefinition { Id = "runner", Name = "Runner", ToolNames = ["read_file"] };
@@ -307,7 +307,7 @@ public sealed class RunProtocolTests
     [InlineData(ReasoningPreference.Off)]
     public async Task RunApplication_Should_Pass_Thinking_To_Llm_Request(ReasoningPreference thinking)
     {
-        var storage = new JsonlMessageStorage(
+        var storage = TestSessionStorage.CreateManager(
             Path.Combine(Path.GetTempPath(), "insighta-run-thinking-tests", Guid.NewGuid().ToString("N")));
         using var loggerFactory = LoggerFactory.Create(_ => { });
         using var llm = new MockLlmClient(response: "run completed", shortCircuitTitleRequests: true);
@@ -335,7 +335,7 @@ public sealed class RunProtocolTests
     [Fact]
     public async Task RunApplication_Should_Keep_Model_Default_When_Thinking_Omitted()
     {
-        var storage = new JsonlMessageStorage(
+        var storage = TestSessionStorage.CreateManager(
             Path.Combine(Path.GetTempPath(), "insighta-run-thinking-tests", Guid.NewGuid().ToString("N")));
         using var loggerFactory = LoggerFactory.Create(_ => { });
         using var llm = new MockLlmClient(response: "run completed", shortCircuitTitleRequests: true);
@@ -359,7 +359,7 @@ public sealed class RunProtocolTests
     [Fact]
     public async Task RunApplication_Should_Generate_Title_For_New_Session()
     {
-        var storage = new JsonlMessageStorage(
+        var storage = TestSessionStorage.CreateManager(
             Path.Combine(Path.GetTempPath(), "insighta-run-title-tests", Guid.NewGuid().ToString("N")));
         using var loggerFactory = LoggerFactory.Create(_ => { });
         using var llm = new MockLlmClient(response: "run completed", shortCircuitTitleRequests: true);
@@ -383,7 +383,7 @@ public sealed class RunProtocolTests
     [Fact]
     public async Task RunApplication_Should_Not_Regenerate_Title_When_Already_Set()
     {
-        var storage = new JsonlMessageStorage(
+        var storage = TestSessionStorage.CreateManager(
             Path.Combine(Path.GetTempPath(), "insighta-run-title-tests", Guid.NewGuid().ToString("N")));
         using var loggerFactory = LoggerFactory.Create(_ => { });
         using var llm = new MockLlmClient(response: "run completed", shortCircuitTitleRequests: true);
@@ -411,7 +411,7 @@ public sealed class RunProtocolTests
     [Fact]
     public async Task RunApplication_Should_Create_LlmClient_From_Resolved_Primary_Model()
     {
-        var storage = new JsonlMessageStorage(
+        var storage = TestSessionStorage.CreateManager(
             Path.Combine(Path.GetTempPath(), "insighta-run-thinking-tests", Guid.NewGuid().ToString("N")));
         using var loggerFactory = LoggerFactory.Create(_ => { });
         using var llm = new MockLlmClient(response: "run completed", shortCircuitTitleRequests: true);
@@ -454,7 +454,7 @@ public sealed class RunProtocolTests
     public async Task RunApplication_Should_Reject_Default_Policy_With_Profile()
     {
         // D2：profile 隐含 FullAccess（静态预授权），只有显式 Default + profile 才冲突。
-        var storage = new JsonlMessageStorage(
+        var storage = TestSessionStorage.CreateManager(
             Path.Combine(Path.GetTempPath(), "insighta-run-profile-policy-tests", Guid.NewGuid().ToString("N")));
         using var loggerFactory = LoggerFactory.Create(_ => { });
         using var llm = new MockLlmClient(shortCircuitTitleRequests: true);
@@ -485,7 +485,7 @@ public sealed class RunProtocolTests
         // 以 no-op ask 呈现（否则 CreateProfileToolRegistry 会因池中无 ask_user 直接报错），
         // 且 FullAccess 无阻塞等待点，run 无宿主也能跑完。
         var root = Path.Combine(Path.GetTempPath(), "insighta-run-profile-ask-tests", Guid.NewGuid().ToString("N"));
-        var storage = new JsonlMessageStorage(root);
+        var storage = TestSessionStorage.CreateManager(root);
         using var loggerFactory = LoggerFactory.Create(_ => { });
         using var llm = new RecordingLlmClient();
         var agentFactory = new AgentFactory(storage, loggerFactory, new InsightaAI.LLM.LlmClientFactory());
@@ -538,7 +538,7 @@ public sealed class RunProtocolTests
         // guarantees the run never finishes naturally, so the only way out is the
         // EOF-triggered cancellation; with a broken mechanism this test would hang on
         // ten-minute fail-closed timeouts rather than pass vacuously.
-        var storage = new JsonlMessageStorage(
+        var storage = TestSessionStorage.CreateManager(
             Path.Combine(Path.GetTempPath(), "insighta-run-eof-tests", Guid.NewGuid().ToString("N")));
         using var loggerFactory = LoggerFactory.Create(_ => { });
         using var llm = new MockLlmClient(
@@ -579,7 +579,7 @@ public sealed class RunProtocolTests
         // permissions.json, and run2 (resume via SessionId) executes the tool with zero
         // permission.request frames. The stdin reader holds the pipe open (never EOFs)
         // so run completion is deterministic rather than racing the EOF cancellation.
-        var storage = new JsonlMessageStorage(
+        var storage = TestSessionStorage.CreateManager(
             Path.Combine(Path.GetTempPath(), "insighta-run-allowalways-tests", Guid.NewGuid().ToString("N")));
         using var loggerFactory = LoggerFactory.Create(_ => { });
         var run1Llm = new MockLlmClient(
@@ -764,7 +764,7 @@ public sealed class RunProtocolTests
     [Fact]
     public async Task RunStarted_Should_Carry_Timestamp_And_Session_Title()
     {
-        var storage = new JsonlMessageStorage(
+        var storage = TestSessionStorage.CreateManager(
             Path.Combine(Path.GetTempPath(), "insighta-run-thinking-tests", Guid.NewGuid().ToString("N")));
         using var loggerFactory = LoggerFactory.Create(_ => { });
         using var llm = new MockLlmClient(response: "run completed", shortCircuitTitleRequests: true);

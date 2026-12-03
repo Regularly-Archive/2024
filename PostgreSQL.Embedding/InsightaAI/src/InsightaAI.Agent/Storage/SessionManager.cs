@@ -77,4 +77,24 @@ public class SessionManager : ISessionManager
     /// <inheritdoc />
     public Task UpdateSessionTitleAsync(string sessionId, string title)
         => _sessionStore.UpdateSessionTitleAsync(sessionId, title);
+
+    /// <inheritdoc />
+    public Task<SessionRecord?> GetSessionAsync(string sessionId)
+        => _sessionStore.GetSessionAsync(sessionId);
+
+    /// <inheritdoc />
+    public Task<SessionRecord?> GetMainSessionAsync(string sessionId)
+        => _sessionStore.GetMainSessionAsync(sessionId);
+
+    /// <inheritdoc />
+    public Task<List<SessionRecord>> GetSessionsAsync(int offset = 0, int limit = 20)
+        => _sessionStore.GetSessionsAsync(userId: null, offset, limit);
+
+    /// <inheritdoc />
+    public Task<SessionRecord?> GetLastSessionForWorkDirAsync(string workDir)
+        => _sessionStore.GetLastSessionForWorkDirAsync(workDir);
+
+    /// <inheritdoc />
+    public string? GetSessionDirectory(string sessionId)
+        => _directoryProvider?.GetSessionDirectory(sessionId);
 }

@@ -1,17 +1,18 @@
 using InsightaAI.Agent.Storage;
 using InsightaAI.LLM.Models;
+using InsightaAI.Tests.Shared;
 
 namespace InsightaAI.Agent.Tests.Storage;
 
 public sealed class JsonlMessageStorageTests : IDisposable
 {
     private readonly string _tempDir;
-    private readonly JsonlMessageStorage _storage;
+    private readonly ISessionManager _storage;
 
     public JsonlMessageStorageTests()
     {
         _tempDir = Path.Combine(Path.GetTempPath(), $"insighta-storage-test-{Guid.NewGuid():N}");
-        _storage = new JsonlMessageStorage(_tempDir);
+        _storage = TestSessionStorage.CreateManager(_tempDir);
     }
 
     public void Dispose()

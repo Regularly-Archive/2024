@@ -25,7 +25,7 @@ public sealed class AgentLoopContinuationTests
         var services = new ServiceCollection();
         services.AddSingleton<ILlmClient>(mock);
         services.AddSingleton(new ToolRegistry());
-        services.AddSingleton<IMessageStorage>(new JsonlMessageStorage(storageDir));
+        services.AddSingleton(TestSessionStorage.CreateManager(storageDir));
         using var serviceProvider = services.BuildServiceProvider();
 
         var config = new AgentConfig
@@ -38,7 +38,7 @@ public sealed class AgentLoopContinuationTests
             EnableOutputContinuation = enableOutputContinuation
         };
         var agent = new Agent(config, serviceProvider);
-        var storage = serviceProvider.GetRequiredService<IMessageStorage>();
+        var storage = serviceProvider.GetRequiredService<ISessionManager>();
         var session = await storage.CreateSessionAsync("test-model", "mock", workDir: storageDir);
 
         var events = new List<AgentEvent>();

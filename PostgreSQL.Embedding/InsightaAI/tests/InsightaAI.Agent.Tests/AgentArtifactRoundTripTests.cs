@@ -52,7 +52,7 @@ public sealed class AgentArtifactRoundTripTests
                 ],
                 secondResponse: "File read complete."));
             services.AddSingleton(toolRegistry);
-            services.AddSingleton<IMessageStorage>(new JsonlMessageStorage(storageDir));
+            services.AddSingleton(TestSessionStorage.CreateManager(storageDir));
             services.AddSingleton<IToolResultArtifactStore>(
                 new ToolResultArtifactStore(new LocalFileSystem(), artifactDir));
             using var serviceProvider = services.BuildServiceProvider();
@@ -66,7 +66,7 @@ public sealed class AgentArtifactRoundTripTests
                 MaxToolRounds = 5
             };
             var agent = new Agent(config, serviceProvider);
-            var storage = serviceProvider.GetRequiredService<IMessageStorage>();
+            var storage = serviceProvider.GetRequiredService<ISessionManager>();
             var session = await storage.CreateSessionAsync("test-model", "mock", workDir: storageDir);
 
             // Act：真实 Agent 执行大文件读取

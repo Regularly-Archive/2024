@@ -154,7 +154,7 @@ public sealed class CliAgentRuntime
         _insightaAdapter ??= new CliInsightaSubagentAdapter(_agentFactory, _sessionManager, _llmClientFactory);
         // pi adapter 同样无应用级以外的状态（options + storage），一并 runtime 级缓存
         _piAdapter ??= new CliPiSubagentAdapter(
-            storage: _sessionManager,
+            sessionManager: _sessionManager,
             logger: _loggerFactory?.CreateLogger<CliPiSubagentAdapter>());
         var dispatcher = new SubagentDispatcher([_insightaAdapter, _piAdapter]);
         var catalog = new LocalSubagentDefinitionStore();

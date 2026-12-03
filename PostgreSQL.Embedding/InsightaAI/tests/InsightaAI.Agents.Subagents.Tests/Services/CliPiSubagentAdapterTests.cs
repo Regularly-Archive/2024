@@ -4,6 +4,7 @@ using InsightaAI.Agent.Cli.Services.Subagents;
 using InsightaAI.Agent.Storage;
 using InsightaAI.Agents.Subagents.Definitions;
 using InsightaAI.Agents.Subagents.Invocation;
+using InsightaAI.Tests.Shared;
 
 namespace InsightaAI.Agents.Subagents.Tests.Services;
 
@@ -168,7 +169,7 @@ public sealed class CliPiSubagentAdapterTests : IDisposable
         // The storage exposes the parent session's directory; the adapter must derive
         // {parentDir}/pi-sessions/{invocationId} from it instead of assuming the sessions root.
         Directory.CreateDirectory(_stubDirectory);
-        var storage = new JsonlMessageStorage(_stubDirectory);
+        var storage = TestSessionStorage.CreateManager(_stubDirectory);
         var stubPath = Path.Combine(_stubDirectory, $"stub-{Guid.NewGuid():N}.js");
         await File.WriteAllTextAsync(stubPath, """
             const dir = process.argv[process.argv.indexOf("--session-dir") + 1];

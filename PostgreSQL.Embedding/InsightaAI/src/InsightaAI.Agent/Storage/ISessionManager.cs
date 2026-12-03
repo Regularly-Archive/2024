@@ -35,4 +35,21 @@ public interface ISessionManager
 
     /// <summary>仅更新标题，避免覆盖并发更新的计数等字段。</summary>
     Task UpdateSessionTitleAsync(string sessionId, string title);
+
+    // ---- 纯索引查询与目录派生（无状态副作用，透传底层 store；收进门面让调用方单依赖）----
+
+    /// <summary>按 ID 查会话（含子会话）。</summary>
+    Task<SessionRecord?> GetSessionAsync(string sessionId);
+
+    /// <summary>按 ID 查主会话（非子会话）。</summary>
+    Task<SessionRecord?> GetMainSessionAsync(string sessionId);
+
+    /// <summary>分页列出会话索引。</summary>
+    Task<List<SessionRecord>> GetSessionsAsync(int offset = 0, int limit = 20);
+
+    /// <summary>按归一化 workdir 查最近会话。</summary>
+    Task<SessionRecord?> GetLastSessionForWorkDirAsync(string workDir);
+
+    /// <summary>会话目录路径；无文件系统布局的实现返回 null（布局是存储私有细节）。</summary>
+    string? GetSessionDirectory(string sessionId);
 }

@@ -23,13 +23,14 @@ namespace InsightaAI.Agent.Cli.Services.Subagents;
 public sealed class CliPiSubagentAdapter : ISubagentAdapter
 {
     private readonly PiProcessOptions _options;
-    private readonly ISessionDirectoryProvider? _sessionDirectories;
+    private readonly ISessionManager? _sessionManager;
     private readonly ILogger<CliPiSubagentAdapter>? _logger;
 
-    public CliPiSubagentAdapter(PiProcessOptions? options = null, ISessionDirectoryProvider? sessionDirectories = null, ILogger<CliPiSubagentAdapter>? logger = null)
+    public CliPiSubagentAdapter(PiProcessOptions? options = null, ISessionManager? sessionManager = null, ILogger<CliPiSubagentAdapter>? logger = null)
     {
         _options = options ?? new PiProcessOptions();
-        _sessionDirectories = sessionDirectories;
+        // pi adapter 只做路径派生：经门面拿目录 provider（无文件系统布局的存储返回 null，走全局兜底根）
+        _sessionManager = sessionManager;
         _logger = logger;
     }
 
@@ -221,7 +222,7 @@ public sealed class CliPiSubagentAdapter : ISubagentAdapter
         var parentDirectory = string.IsNullOrWhiteSpace(parentSessionId)
             ? null
             : IsSafePathSegment(parentSessionId)
-                ? _sessionDirectories?.GetSessionDirectory(parentSessionId)
+                ? _sessionManager?.GetSessionDirectory(parentSessionId)
                 : throw new InvalidOperationException(
                     $"Parent session id '{parentSessionId}' is not a safe path segment.");
 
