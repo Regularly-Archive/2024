@@ -344,7 +344,7 @@ public sealed class ChatApplication : IChatApplication
                 History = await session.GetLlmHistoryAsync()
             };
 
-            // 执行 Agent（消息持久化由 Agent 通过 IMessageStorage 自动处理）
+            // 执行 Agent（消息持久化由 Agent 经 ISessionManager 自动处理）
             await ExecuteAgentAsync(currentAgent, userInput, context);
         }
     }
@@ -589,7 +589,7 @@ public sealed class ChatApplication : IChatApplication
 
         try
         {
-            // 消息持久化由 Agent 自动处理（通过 IMessageStorage）
+            // 消息持久化由 Agent 自动处理（经 ISessionManager）
             // 这里只负责渲染和展示
             await foreach (var agentEvent in agent.RunStreamAsync(userInput, context, cts.Token))
             {

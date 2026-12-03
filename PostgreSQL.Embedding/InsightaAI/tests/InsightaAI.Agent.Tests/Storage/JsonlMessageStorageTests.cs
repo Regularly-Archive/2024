@@ -25,9 +25,78 @@ public sealed class JsonlMessageStorageTests : IDisposable
     }
 
     [Fact]
-    public async Task GetSessionsAsync_Should_ApplyOffsetAndLimit()
+    public async Task AddMessageAsync_Should_IncrementMessageCount()
     {
-        var sessions = new List<SessionRecord>();
+        var session = await _storage.CreateSessionAsync("model", "provider");
+
+        await _storage.AddMessageAsync(session.Id, new MessageRecord { Role = "user", Content = [new TextContent { Text = "one" }] });
+        await _storage.AddMessageAsync(session.Id, new MessageRecord { Role = "assistant", Content = [new TextContent { Text = "two" }] });
+
+        var updated = await _storage.GetSessionAsync(session.Id);
+        Assert.NotNull(updated);
+        Assert.Equal(2, updated!.MessageCount);
+    }
+
+    [Fact]
+    public async Task ClearMessagesAsync_Should_ResetMessageCountToZero()
+    {
+        var session = await _storage.CreateSessionAsync("model", "provider");
+        await _storage.AddMessageAsync(session.Id, new MessageRecord { Role = "user", Content = [new TextContent { Text = "one" }] });
+        await _storage.AddMessageAsync(session.Id, new MessageRecord { Role = "assistant", Content = [new TextContent { Text = "two" }] });
+
+        await _storage.ClearMessagesAsync(session.Id);
+
+        var updated = await _storage.GetSessionAsync(session.Id);
+        Assert.NotNull(updated);
+        Assert.Equal(0, updated!.MessageCount);
+        Assert.Empty(await _storage.GetMessagesAsync(session.Id));
+    }
+
+    [Fact]
+    public async Task ReplaceMessagesAsync_Should_WriteCountExactlyOnce()
+    {
+        var session = await _storage.CreateSessionAsync("model", "provider");
+        await _storage.AddMessageAsync(session.Id, new MessageRecord { Role = "user", Content = [new TextContent { Text = "old" }] });
+
+        var records = new List<MessageRecord>
+        {
+            new() { Role = "user", Content = [new TextContent { Text = "compacted-1" }] },
+            new() { Role = "assistant", Content = [new TextContent { Text = "compacted-2" }] },
+            new() { Role = "user", Content = [new TextContent { Text = "compacted-3" }] }
+        };
+
+        await _storage.ReplaceMessagesAsync(session.Id, records);
+
+        var updated = await _storage.GetSessionAsync(session.Id);
+        Assert.NotNull(updated);
+        Assert.Equal(records.Count, updated!.MessageCount);
+
+        var messages = await _storage.GetMessagesAsync(session.Id);
+        Assert.Equal(3, messages.Count);
+        Assert.Equal("compacted-1", Assert.IsType<TextContent>(messages[0].Content[0]).Text);
+    }
+
+    [Fact]
+    public async Task DeleteSessionAsync_WhenDirectoryDeleteFails_Should_ThrowAndRetainIndex()
+    {
+        var session = await _storage.CreateSessionAsync("model", "provider");
+        await _storage.AddMessageAsync(session.Id, new MessageRecord { Role = "user", Content = [new TextContent { Text = "keep" }] });
+
+        // 占用会话目录内文件 → Directory.Delete 失败 → 门面必须向上抛，索引保留（M4 纪律：先删目录成功才删索引）
+        var blockerPath = Path.Combine(_tempDir, session.Id, "messages.jsonl");
+        using (var blocker = new FileStream(blockerPath, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            await Assert.ThrowsAsync<InvalidOperationException>(() => _storage.DeleteSessionAsync(session.Id));
+        }
+
+        var retained = await _storage.GetSessionAsync(session.Id);
+        Assert.NotNull(retained);
+        Assert.Equal(1, retained!.MessageCount);
+    }
+
+    [Fact]
+    public async Task GetSessionsAsync_Should_ApplyOffsetAndLimit()
+    {        var sessions = new List<SessionRecord>();
         for (var index = 0; index < 5; index++)
         {
             var session = await _storage.CreateSessionAsync("model", "provider");

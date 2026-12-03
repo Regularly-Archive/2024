@@ -44,8 +44,8 @@ public interface ISessionManager
     /// <summary>按 ID 查主会话（非子会话）。</summary>
     Task<SessionRecord?> GetMainSessionAsync(string sessionId);
 
-    /// <summary>分页列出会话索引。</summary>
-    Task<List<SessionRecord>> GetSessionsAsync(int offset = 0, int limit = 20);
+    /// <summary>分页列出会话索引（默认 limit 与 ISessionStore 一致）。</summary>
+    Task<List<SessionRecord>> GetSessionsAsync(int offset = 0, int limit = 50);
 
     /// <summary>按归一化 workdir 查最近会话。</summary>
     Task<SessionRecord?> GetLastSessionForWorkDirAsync(string workDir);

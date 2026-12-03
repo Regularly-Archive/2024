@@ -87,7 +87,7 @@ public class SessionManager : ISessionManager
         => _sessionStore.GetMainSessionAsync(sessionId);
 
     /// <inheritdoc />
-    public Task<List<SessionRecord>> GetSessionsAsync(int offset = 0, int limit = 20)
+    public Task<List<SessionRecord>> GetSessionsAsync(int offset = 0, int limit = 50)
         => _sessionStore.GetSessionsAsync(userId: null, offset, limit);
 
     /// <inheritdoc />
