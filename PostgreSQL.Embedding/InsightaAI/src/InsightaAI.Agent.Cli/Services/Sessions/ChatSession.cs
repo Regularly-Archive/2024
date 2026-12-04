@@ -21,6 +21,7 @@ public class ChatSession
     public InsightaAI.Agent.Models.ModelSelectionSet? ModelOverrides => _session.ModelOverrides;
     public string? Title => _session.Title;
     public string? WorkDir => _session.WorkDir;
+    public string? ProjectId => _session.ProjectId;
     public DateTime CreatedAt => _session.CreatedAt;
     public IReadOnlyList<MessageRecord> Messages => _messages;
 

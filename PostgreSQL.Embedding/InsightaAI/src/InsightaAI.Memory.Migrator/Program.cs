@@ -1,4 +1,4 @@
-using System.Text.Json;
+﻿using System.Text.Json;
 using InsightaAI.Agent.Memory;
 using Microsoft.Data.Sqlite;
 
@@ -102,12 +102,12 @@ internal static class MemoryMigrationProgram
                     if (scope == MemoryScope.Private)
                     {
                         entry.UserId = owner;
-                        entry.Project = null;
+                        entry.ProjectId = null;
                     }
                     else
                     {
                         entry.UserId = string.Empty;
-                        entry.Project = owner;
+                        entry.ProjectId = owner;
                     }
 
                     if (apply)

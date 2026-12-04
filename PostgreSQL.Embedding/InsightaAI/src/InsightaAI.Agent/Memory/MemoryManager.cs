@@ -1,4 +1,4 @@
-using System.Text;
+﻿using System.Text;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -31,8 +31,9 @@ public sealed class MemoryManager : IMemoryManager
         MemoryType? type = null,
         List<string>? tags = null,
         string? source = null,
-        string? project = null,
         MemoryActivation activation = MemoryActivation.OnDemand,
+        string? projectId = null,
+        string? projectName = null,
         CancellationToken cancellationToken = default)
     {
         // 检查是否应该保存（What NOT to Save）
@@ -51,8 +52,8 @@ public sealed class MemoryManager : IMemoryManager
         // 自动分类（如果未指定类型）
         var resolvedType = type ?? ClassifyContent(content);
 
-        // 确定作用域
-        var scope = DetermineScope(resolvedType, project);
+        // 确定作用域：P5 权威归属是 projectId；legacy 名字绑定（project）依然合法
+        var scope = DetermineScope(resolvedType, projectId);
 
         // 自动生成名称和描述
         var (name, description) = GenerateNameAndDescription(content, resolvedType);
@@ -61,7 +62,7 @@ public sealed class MemoryManager : IMemoryManager
         var resolvedTags = tags ?? ExtractTags(content);
 
         // 检查是否存在相似记忆（去重）
-        var existingMemory = await FindSimilarMemoryAsync(userId, content, resolvedType, project, cancellationToken);
+        var existingMemory = await FindSimilarMemoryAsync(userId, content, resolvedType, projectId, cancellationToken);
         if (existingMemory != null)
         {
             // 更新现有记忆而非创建新记忆
@@ -85,7 +86,8 @@ public sealed class MemoryManager : IMemoryManager
             Scope = scope,
             Tags = resolvedTags,
             Source = source ?? "user_input",
-            Project = project,
+            ProjectId = projectId,
+            ProjectName = projectName,
             Activation = activation
         };
 
@@ -124,7 +126,7 @@ public sealed class MemoryManager : IMemoryManager
         if (type.HasValue)
         {
             existing.Type = type.Value;
-            existing.Scope = DetermineScope(type.Value, existing.Project);
+            existing.Scope = DetermineScope(type.Value, existing.ProjectId);
         }
 
         // 更新标签（如果提供）
@@ -445,13 +447,13 @@ public sealed class MemoryManager : IMemoryManager
     /// <summary>
     /// 确定记忆作用域
     /// </summary>
-    private static MemoryScope DetermineScope(MemoryType type, string? project)
+    private static MemoryScope DetermineScope(MemoryType type, string? projectId)
     {
         return type switch
         {
             MemoryType.User => MemoryScope.Private,      // 始终私有
             MemoryType.Feedback => MemoryScope.Private,  // 默认私有
-            MemoryType.Project => !string.IsNullOrEmpty(project) ? MemoryScope.Team : MemoryScope.Private,
+            MemoryType.Project => !string.IsNullOrEmpty(projectId) ? MemoryScope.Team : MemoryScope.Private,
             MemoryType.Reference => MemoryScope.Team,    // 通常团队
             _ => MemoryScope.Private
         };

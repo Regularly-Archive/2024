@@ -88,6 +88,15 @@ public sealed record AgentConfig
     /// <summary>用户 ID（用于记忆系统）</summary>
     public string? UserId { get; init; }
 
+    /// <summary>
+    /// 当前项目 ID（宿主权威注入，P5 记忆项目内化）。工具执行时经 ToolExecutionContext
+    /// 透出；save_memory 对 project/reference 类型记忆自动归属。null = 无项目上下文。
+    /// </summary>
+    public string? ProjectId { get; init; }
+
+    /// <summary>当前项目显示名，与 <see cref="ProjectId"/> 同源。</summary>
+    public string? ProjectName { get; init; }
+
     /// <summary>工作目录（用于加载 AGENTS.md 等项目上下文）</summary>
     public string? WorkingDirectory { get; init; }
 

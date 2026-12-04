@@ -367,7 +367,8 @@ CREATE TABLE IF NOT EXISTS memory_entries (
     activation TEXT NOT NULL DEFAULT 'OnDemand',  -- 'OnDemand' | 'Core'
     tags_json TEXT NOT NULL,     -- JSON 数组
     source TEXT NOT NULL,
-    project TEXT NULL,
+    project_id TEXT NULL,        -- P5: 宿主注入的项目 uuid（type ∈ project/reference 时填充）
+    project_name TEXT NULL,      -- P5: 冗余展示名
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     last_accessed_at TEXT NULL,
@@ -383,7 +384,7 @@ CREATE TABLE IF NOT EXISTS user_profiles (
 
 -- 索引
 CREATE INDEX IF NOT EXISTS idx_memory_private ON memory_entries (user_id, scope, updated_at DESC);
-CREATE INDEX IF NOT EXISTS idx_memory_team ON memory_entries (project, scope, updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_memory_team ON memory_entries (project_id, scope, updated_at DESC);
 
 -- FTS5 虚拟表（trigram tokenizer，支持中文子串匹配）
 CREATE VIRTUAL TABLE IF NOT EXISTS memory_fts USING fts5(
@@ -467,7 +468,7 @@ public class SaveMemoryTool : IToolExecutor
     public string? Tags { get; set; }
 
     [ToolParameter("project", "关联的项目名称", required: false)]
-    public string? Project { get; set; }
+    public string? Project { get; set; }   // P5 起该参数已从模型 schema 删除（宿主注入，模型零感知）
 
     [ToolParameter("activation", "注入策略：on_demand（按任务检索）或 core（每轮常驻）", required: false)]
     public string? Activation { get; set; }
@@ -486,7 +487,7 @@ public class SearchMemoryTool : IToolExecutor
     [ToolParameter("type", "限定搜索的记忆类型", required: false)]
     public string? Type { get; set; }
 
-    [ToolParameter("project", "限定搜索的项目", required: false)]
+    [ToolParameter("project", "限定搜索的项目（缺省=全量召回；指定时按 ProjectId/project 严格过滤）", required: false)]
     public string? Project { get; set; }
 
     [ToolParameter("max_results", "最大返回结果数", required: false)]
@@ -984,7 +985,53 @@ private static bool IsContentSimilar(string content1, string content2)
 }
 ```
 
-## 16. Implementation Status
+## 16. Memory Project 内化（P5，2026-12-04 定稿）
+
+### 16.1 语义（与旧"类型分档收窄"方案的差异）
+
+- **写侧**：`save_memory` 的 `project` 参数从模型 schema 删除，模型零感知。宿主经
+  `AgentCreationOptions.ProjectId/ProjectName` → `ToolExecutionContext` 注入当前项目身份。
+  type ∈ {project, reference} 时填充 `MemoryEntry.ProjectId/ProjectName`；user/feedback
+  类型保持 null（全局记忆，针对"我"而非项目，跨项目成立）。自动归属，模型与宿主均不做判断。
+- **读侧（简化拍板，替代旧的"默认收窄 + `*` 跨项目"方案）**：`search_memory` 省缺
+  `project` = **按 user_id 全量召回 + Core**，不做项目收窄——FTS trigram 召回与自动注入
+  门槛已是第一道信噪比防线；显式指定 project = **严格过滤**（按 ProjectId/project 匹配，
+  不含未绑定条目），未绑定的存量记忆靠省缺查询兜底。不再需要 `*` 跨项目逃生门。
+- **存量零迁移**：现有 339 条记忆不做批量补绑。盘点（2026-12-04）：总 339（Project 139 /
+  Feedback 101 / User 80 / Reference 19），`project` 列有值仅 91 条；67 条无归属的
+  project/reference 记忆中近半 type 标注本身不可信（早期 markdown→SQLite 迁移产物），
+  机械补绑等于固化错误，检索层容忍模糊优于精确收窄被脏数据架空。
+
+### 16.2 注入链与落点
+
+```
+AgentCreationOptions.ProjectId / ProjectName   （宿主权威，CLI 从 working directory 项目解析）
+  → AgentFactory 构造 SaveMemoryTool / SearchMemoryTool 时传入
+  → ToolExecutionContext 新增 ProjectId / ProjectName（record init 属性）
+  → SaveMemoryTool.ExecuteAsync 读 context，type ∈ {project, reference} 时写入 entry
+  → SearchMemoryTool.ExecuteAsync 的显式 project 参数 → projectId 过滤
+```
+
+- `MemoryEntry` 仅保留 `ProjectId`（uuid，null=个人/全局）与 `ProjectName`（冗余展示）；
+  legacy `Project`（string 名字）属性与 `project` 列已删除（2026-12-04）。运行时
+  EnsureSchema 只加列不删列；存量库下线 `project` 列用一次性脚本
+  `tools/migrate-drop-legacy-project-column.py` 手动执行（先 DROP 引用列的索引
+  `idx_memory_team`，再 DROP COLUMN，最后按 `(project_id, scope, updated_at DESC)`
+  重建索引——SQLite 的 DROP COLUMN 遇索引引用会直接报错）。
+- 过滤语义：显式 project 时匹配 `project_id = @id OR project_name = @name`（legacy
+  `project` 列已下线；原 91 条按名字绑定的存量已在 P5 迁移期回填 ProjectId），
+  未绑定条目不出现在显式结果中。
+- 子代理继承宿主注入的项目身份（同一 ToolExecutionContext 管道），无需单独配置。
+- **Agent 感知**：`whereami` 输出新增 `project: { id, name }`（来自 ToolExecutionContext），
+  模型可主动感知当前项目身份；无项目上下文时为空串。
+
+### 16.3 实弹验收（2026-12-04，迁移后 CLI）
+
+写入/召回/更新三链路独立进程验证：save 中文 tags 原样落库（unicode 修复：序列化用
+`UnsafeRelaxedJsonEscaping`，存量 `\uXXXX` 转义无功能影响、未刷）；新会话 search_memory
+命中目标记忆（score 0.89）；update_memory 按 id 原地更新、无重复条目。
+
+## 17. Implementation Status
 
 ### 已完成
 
@@ -1014,6 +1061,6 @@ private static bool IsContentSimilar(string content1, string content2)
 
 ---
 
-**Document Version**: 2.1
-**Last Updated**: 2026-08-04
+**Document Version**: 2.2
+**Last Updated**: 2026-12-04
 **Author**: InsightaAI Team

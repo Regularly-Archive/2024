@@ -227,6 +227,9 @@ public sealed class RunApplication
                 // 客户端与模型名必须同源：按解析出的 primary 建 LLM 客户端，
                 // 避免会话 overrides / --model 指向其他 provider 时仍用全局主模型的客户端（智谱 1211 错配）
                 client = _clientFactory(_auth, primaryKey);
+                // P5 记忆项目内化：宿主权威解析项目身份（会话归属优先，缺失按 workDir upsert）
+                var project = await ResolveProjectAsync(session).ConfigureAwait(false);
+                if (project != null) await _projectStore.TouchAsync(project.Id).ConfigureAwait(false);
                 options = new AgentCreationOptions
                 {
                     Config = _config,
@@ -241,6 +244,8 @@ public sealed class RunApplication
                     ThinkingPreference = primaryThinking,
                     VisionModelOverride = visionRef,
                     SessionId = session.SessionId,
+                    ProjectId = project?.Id,
+                    ProjectName = project?.Name,
                     PermissionPolicy = resolvedPolicy
                 };
 
@@ -520,6 +525,9 @@ public sealed class RunApplication
             toolRegistry.Register(_runtime.CreateNoOpAskUser());
 
         var capabilities = AgentCapabilityOptions.FromSubagentRequest(insightaDefinition.Capabilities, hostTools);
+        // P5 记忆项目内化：profile 子代理继承宿主项目身份（§16.2，经 ToolExecutionContext 透出）
+        var workDir = Directory.GetCurrentDirectory();
+        var project = await _projectStore.UpsertAsync(workDir).ConfigureAwait(false);
         var options = new AgentCreationOptions
         {
             Config = _config,
@@ -534,10 +542,28 @@ public sealed class RunApplication
             // profile 隐含 FullAccess（静态预授权，设计 §2 矩阵）；显式 Default 已在 ValidateRequest 拒绝。
             PermissionPolicy = PermissionPolicy.FullAccess,
             CapabilityOptions = capabilities,
+            ProjectId = project.Id,
+            ProjectName = project.Name,
             AgentConfigOverride = CreateProfile(insightaDefinition, model, capabilities)
         };
 
         return new ResolvedProfile(client, options);
+    }
+
+    /// <summary>
+    /// P5 记忆项目内化：宿主权威解析当前项目身份。resume 会话按 ProjectId 精确回查
+    /// （项目被删则降级按 workDir upsert）；新会话按 workDir Upsert（命中复用/未命中注册）。
+    /// </summary>
+    private async Task<ProjectRecord?> ResolveProjectAsync(ChatSession session)
+    {
+        if (session.ProjectId is { } pid)
+        {
+            var resolved = await _projectStore.ResolveAsync(pid).ConfigureAwait(false);
+            if (resolved != null) return resolved;
+        }
+
+        var workDir = session.WorkDir ?? Directory.GetCurrentDirectory();
+        return await _projectStore.UpsertAsync(workDir).ConfigureAwait(false);
     }
 
     private async Task<ChatSession> GetSessionAsync(

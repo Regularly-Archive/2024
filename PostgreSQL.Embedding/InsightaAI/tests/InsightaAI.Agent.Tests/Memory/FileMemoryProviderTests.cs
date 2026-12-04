@@ -1,4 +1,4 @@
-using InsightaAI.Agent.Memory;
+﻿using InsightaAI.Agent.Memory;
 
 namespace InsightaAI.Agent.Tests.Memory;
 
@@ -87,7 +87,7 @@ public class FileMemoryProviderTests : IDisposable
     public async Task SaveMemoryAsync_TeamScope_Should_SaveToTeamDirectory()
     {
         // Arrange
-        var entry = CreateTestMemory("team-001", "团队记忆", scope: MemoryScope.Team, project: "project-abc");
+        var entry = CreateTestMemory("team-001", "团队记忆", scope: MemoryScope.Team, projectId: "project-abc");
 
         // Act
         await _provider.SaveMemoryAsync(entry);
@@ -404,7 +404,7 @@ public class FileMemoryProviderTests : IDisposable
         string content,
         MemoryType type = MemoryType.User,
         MemoryScope scope = MemoryScope.Private,
-        string? project = null)
+        string? projectId = null)
     {
         return new MemoryEntry
         {
@@ -417,7 +417,7 @@ public class FileMemoryProviderTests : IDisposable
             Scope = scope,
             Tags = ["test"],
             Source = "unit_test",
-            Project = project
+            ProjectId = projectId
         };
     }
 

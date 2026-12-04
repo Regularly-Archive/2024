@@ -1,4 +1,4 @@
-using System.Text;
+﻿using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
@@ -328,18 +328,18 @@ public sealed class FileMemoryProvider : IMemoryProvider
 
     private string GetMemoriesDirectory(MemoryEntry entry)
     {
-        if (entry.Scope == MemoryScope.Team && !string.IsNullOrEmpty(entry.Project))
+        if (entry.Scope == MemoryScope.Team && !string.IsNullOrEmpty(entry.ProjectId))
         {
-            return Path.Combine(GetTeamDirectory(entry.Project), "memories");
+            return Path.Combine(GetTeamDirectory(entry.ProjectId!), "memories");
         }
         return Path.Combine(GetPrivateDirectory(entry.UserId), "memories");
     }
 
     private string GetBaseDirectory(MemoryEntry entry)
     {
-        if (entry.Scope == MemoryScope.Team && !string.IsNullOrEmpty(entry.Project))
+        if (entry.Scope == MemoryScope.Team && !string.IsNullOrEmpty(entry.ProjectId))
         {
-            return GetTeamDirectory(entry.Project);
+            return GetTeamDirectory(entry.ProjectId!);
         }
         return GetPrivateDirectory(entry.UserId);
     }

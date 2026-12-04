@@ -16,6 +16,16 @@ public sealed record ToolExecutionContext
     /// <summary>会话 ID</summary>
     public string? SessionId { get; init; }
 
+    /// <summary>
+    /// Host-injected current project identity (P5 memory project internalization). Tools
+    /// such as save_memory use it to attribute project/reference memories automatically;
+    /// null means no project context (global/personal memory).
+    /// </summary>
+    public string? ProjectId { get; init; }
+
+    /// <summary>Display name paired with <see cref="ProjectId"/>.</summary>
+    public string? ProjectName { get; init; }
+
     /// <summary>取消令牌</summary>
     public CancellationToken CancellationToken { get; init; }
 

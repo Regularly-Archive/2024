@@ -1,4 +1,4 @@
-using InsightaAI.Agent.Memory;
+﻿using InsightaAI.Agent.Memory;
 using InsightaAI.Agent.Abstractions;
 using Microsoft.Data.Sqlite;
 
@@ -21,6 +21,110 @@ public sealed class SqliteMemoryProviderTests : IAsyncLifetime
         SqliteConnection.ClearAllPools();
         foreach (var path in Directory.GetFiles(Path.GetDirectoryName(_databasePath)!, $"{Path.GetFileName(_databasePath)}*"))
             File.Delete(path);
+    }
+
+    [Fact]
+    public async Task SaveAndGetMemoryAsync_PersistsProjectBinding()
+    {
+        var memory = CreateMemory("proj-note", "Session storage migration", "Sessions live in SQLite.");
+        memory.Type = MemoryType.Project;
+        memory.Scope = MemoryScope.Team;
+        memory.ProjectId = "a1b2c3d4e5f6";
+        memory.ProjectName = "InsightaAI";
+
+        await _provider.SaveMemoryAsync(memory);
+
+        var actual = await _provider.GetMemoryAsync(memory.Id);
+
+        Assert.NotNull(actual);
+        Assert.Equal("a1b2c3d4e5f6", actual.ProjectId);
+        Assert.Equal("InsightaAI", actual.ProjectName);
+    }
+
+    [Fact]
+    public async Task SearchMemoriesAsync_ExplicitProjectMatchesIdAndLegacyName()
+    {
+        // 新形态：宿主注入的 ProjectId 绑定（宿主写入的 project/reference 记忆为 Team scope）
+        await _provider.SaveMemoryAsync(new MemoryEntry
+        {
+            Id = "bound-by-id",
+            UserId = "yuanpei",
+            Name = "Run channel design",
+            Description = "Run channel decision",
+            Content = "Run channel policy convergence is documented.",
+            Type = MemoryType.Project,
+            Scope = MemoryScope.Team,
+            ProjectId = "a1b2c3d4e5f6",
+            ProjectName = "InsightaAI"
+        });
+        // legacy 形态：仅按名字绑定（存量 91 条）
+        await _provider.SaveMemoryAsync(new MemoryEntry
+        {
+            Id = "bound-by-name",
+            UserId = "yuanpei",
+            Name = "SQLite memory design",
+            Description = "Legacy binding",
+            Content = "SQLite FTS5 is the selected memory index.",
+            Type = MemoryType.Project,
+            Scope = MemoryScope.Team,
+            ProjectId = "InsightaAI"
+        });
+        // 未绑定：显式 project 查询不得命中（严格过滤语义）
+        await _provider.SaveMemoryAsync(new MemoryEntry
+        {
+            Id = "unbound",
+            UserId = "yuanpei",
+            Name = "Run channel design",
+            Description = "Unbound memory",
+            Content = "Run channel policy convergence is documented.",
+            Type = MemoryType.Project,
+            Scope = MemoryScope.Private
+        });
+
+        var byId = await _provider.SearchMemoriesAsync("yuanpei", "Run channel", new MemorySearchOptions
+        {
+            ProjectId = "a1b2c3d4e5f6"
+        });
+        var byLegacyName = await _provider.SearchMemoriesAsync("yuanpei", "SQLite FTS5", new MemorySearchOptions
+        {
+            ProjectId = "InsightaAI"
+        });
+
+        var byIdItem = Assert.Single(byId);
+        Assert.Equal("bound-by-id", byIdItem.Id);
+        var byNameItem = Assert.Single(byLegacyName);
+        Assert.Equal("bound-by-name", byNameItem.Id);
+    }
+
+    [Fact]
+    public async Task SearchMemoriesAsync_OmittedProjectReturnsAllUserMemories()
+    {
+        await _provider.SaveMemoryAsync(new MemoryEntry
+        {
+            Id = "bound",
+            UserId = "yuanpei",
+            Name = "Run channel design",
+            Description = "Bound",
+            Content = "Run channel policy convergence is documented.",
+            Type = MemoryType.Project,
+            Scope = MemoryScope.Private,
+            ProjectId = "a1b2c3d4e5f6"
+        });
+        await _provider.SaveMemoryAsync(new MemoryEntry
+        {
+            Id = "unbound",
+            UserId = "yuanpei",
+            Name = "Run channel design",
+            Description = "Unbound",
+            Content = "Run channel policy convergence is documented.",
+            Type = MemoryType.User,
+            Scope = MemoryScope.Private
+        });
+
+        // P5 读侧语义：省缺 project = 按 user_id 全量召回，不收窄
+        var results = await _provider.SearchMemoriesAsync("yuanpei", "Run channel");
+
+        Assert.Equal(2, results.Count);
     }
 
     [Fact]
@@ -58,7 +162,7 @@ public sealed class SqliteMemoryProviderTests : IAsyncLifetime
         {
             Id = "team-memory",
             UserId = "owner",
-            Project = "insighta",
+            ProjectId = "insighta",
             Name = "SQLite memory design",
             Description = "Team decision",
             Content = "SQLite FTS5 is the selected memory index.",
@@ -226,7 +330,7 @@ public sealed class SqliteMemoryProviderTests : IAsyncLifetime
         {
             Id = "team",
             UserId = "owner",
-            Project = "insighta",
+            ProjectId = "insighta",
             Name = "Team memory",
             Description = "A team entry.",
             Content = "The shared project decision.",

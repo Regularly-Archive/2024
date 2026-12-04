@@ -1,4 +1,4 @@
-namespace InsightaAI.Agent.Memory;
+﻿namespace InsightaAI.Agent.Memory;
 
 /// <summary>
 /// 记忆管理器接口 - 提供高级记忆操作
@@ -14,8 +14,9 @@ public interface IMemoryManager
         MemoryType? type = null,
         List<string>? tags = null,
         string? source = null,
-        string? project = null,
         MemoryActivation activation = MemoryActivation.OnDemand,
+        string? projectId = null,
+        string? projectName = null,
         CancellationToken cancellationToken = default);
 
     /// <summary>

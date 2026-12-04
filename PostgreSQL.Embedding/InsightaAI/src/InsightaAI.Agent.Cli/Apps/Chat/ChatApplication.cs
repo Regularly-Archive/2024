@@ -165,6 +165,10 @@ public sealed class ChatApplication : IChatApplication
         var summaryService = _runtime.CreateSummaryService(auth);
         var userId = AgentFactory.GetOrCreateUserId();
 
+        // P5 记忆项目内化：宿主权威解析项目身份（resume 按会话归属回查，新会话按 workDir upsert）
+        var project = await ResolveProjectAsync(session);
+        if (project != null) await _projectStore.TouchAsync(project.Id);
+
         // 创建 Agent（传入 sessionId 以注册会话记忆钩子）
         var agentOptions = new AgentCreationOptions
         {
@@ -178,6 +182,8 @@ public sealed class ChatApplication : IChatApplication
             McpRegistry = mcpRegistry,
             SessionId = session.SessionId,
             UserId = userId,
+            ProjectId = project?.Id,
+            ProjectName = project?.Name,
             ThinkingPreference = primaryThinking,
             PermissionPolicy = permissionPolicy
         };
@@ -483,6 +489,7 @@ public sealed class ChatApplication : IChatApplication
 
         // 用新模型重建 Agent（thinking 与启动/resume 同链：会话 override → 全局 model_defaults；
         // 非 default 档位必须随切换覆盖，否则新模型应用不到当前推理强度）
+        var project = await ResolveProjectAsync(session);
         var agentOptions = new AgentCreationOptions
         {
             Config = config,
@@ -495,6 +502,8 @@ public sealed class ChatApplication : IChatApplication
             McpRegistry = mcpRegistry,
             SessionId = session.SessionId,
             UserId = userId,
+            ProjectId = project?.Id,
+            ProjectName = project?.Name,
             ThinkingPreference = thinkingPreference,
             PermissionPolicy = permissionPolicy
         };
@@ -713,6 +722,19 @@ public sealed class ChatApplication : IChatApplication
             workDir2,
             project.Id,
             modelOverrides: null); // overrides 只存偏离全局的状态：新会话不快照全局默认（设计 §6.2 v2）
+    }
+
+    /// <summary>
+    /// P5 记忆项目内化：宿主权威解析当前项目身份。resume 会话按 ProjectId 精确回查
+    /// （项目被删则降级为 null，不误绑新项目）；新会话按 workDir Upsert（命中复用/未命中注册）。
+    /// </summary>
+    private async Task<ProjectRecord?> ResolveProjectAsync(ChatSession session)
+    {
+        if (session.ProjectId is { } pid)
+            return await _projectStore.ResolveAsync(pid);
+
+        var workDir = session.WorkDir ?? Directory.GetCurrentDirectory();
+        return await _projectStore.UpsertAsync(workDir);
     }
 
     private void RestoreWorkDir(string? workDir)

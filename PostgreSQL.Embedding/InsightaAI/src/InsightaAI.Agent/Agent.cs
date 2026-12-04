@@ -844,6 +844,8 @@ public class Agent : IDisposable
             AgentId = _config.Id,
             ToolCallId = toolCall.Id,
             SessionId = sessionId,
+            ProjectId = _config.ProjectId,
+            ProjectName = _config.ProjectName,
             CancellationToken = cancellationToken,
             Progress = progress,
             Events = events,

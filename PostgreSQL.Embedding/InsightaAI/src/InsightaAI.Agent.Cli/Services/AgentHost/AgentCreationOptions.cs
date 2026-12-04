@@ -37,6 +37,14 @@ public sealed record AgentCreationOptions
     /// <summary>Host-validated user identity for this Agent instance.</summary>
     public string? UserId { get; init; }
     /// <summary>
+    /// Host-authoritative current project identity (P5 memory project internalization).
+    /// Flows into AgentConfig and then ToolExecutionContext; memory tools use it to
+    /// attribute project/reference memories. Null = no project context.
+    /// </summary>
+    public string? ProjectId { get; init; }
+    /// <summary>Display name paired with <see cref="ProjectId"/>.</summary>
+    public string? ProjectName { get; init; }
+    /// <summary>
     /// Whether an interactive terminal is in the loop for this session (blocking prompts
     /// possible: chat's approval hook and ask_user). Drives tool-serialization in the
     /// factory (interactive + Default → serial, TODO #49) and the subagent parallel-forcing

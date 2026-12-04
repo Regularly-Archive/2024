@@ -1,4 +1,4 @@
-using InsightaAI.Agent.Memory;
+﻿using InsightaAI.Agent.Memory;
 
 namespace InsightaAI.Agent.Tests.Memory;
 
@@ -266,11 +266,11 @@ public class MemoryManagerTests : IDisposable
         var result = await _manager.SaveMemoryAsync(TestUserId,
             "项目决策：使用微服务架构",
             type: MemoryType.Project,
-            project: "my-project");
+            projectId: "my-project");
 
         // Assert
         Assert.Equal(MemoryScope.Team, result.Scope);
-        Assert.Equal("my-project", result.Project);
+        Assert.Equal("my-project", result.ProjectId);
     }
 
     #endregion
