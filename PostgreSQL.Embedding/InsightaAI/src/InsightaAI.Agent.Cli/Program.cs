@@ -45,10 +45,23 @@ public class Program
         hostBuilder.Logging.AddSerilog(Log.Logger, dispose: false);
         hostBuilder.Services.AddSingleton(cliConfig);
         hostBuilder.Services.AddSingleton(bootstrap);
-        hostBuilder.Services.AddSingleton<ISessionDirectoryProvider, DefaultSessionDirectoryProvider>();
-        hostBuilder.Services.AddSingleton<ISessionStore, JsonlSessionStore>();
-        hostBuilder.Services.AddSingleton<IMessageStore, JsonlMessageStore>();
-        hostBuilder.Services.AddSingleton<ISessionManager, SessionManager>();
+        // 会话存储（session-storage-sqlite-design §6.3 切换策略）：索引族已切 SQLite
+        // （insighta.db，WAL），正文族保持 JSONL（messages.jsonl 直读协议冻结，desktop 依赖），
+        // 会话目录族不变（~/.insighta/sessions/{id}/）。
+        // m2：ISessionStore/IMessageStore/ISessionDirectoryProvider 不进公共容器——
+        // ISessionManager 是唯一公共面，防越级消费；实现经工厂显式组装（与 TestSessionStorage 同构）。
+        hostBuilder.Services.AddSingleton<ISessionManager>(sp =>
+        {
+            var insightaRoot = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".insighta");
+            var sessionsRoot = Path.Combine(insightaRoot, "sessions");
+            return new SessionManager(
+                new SqliteSessionStore(
+                    Path.Combine(insightaRoot, "insighta.db"),
+                    sp.GetRequiredService<ILogger<SqliteSessionStore>>()),
+                new JsonlMessageStore(sessionsRoot),
+                new DefaultSessionDirectoryProvider(sessionsRoot));
+        });
         hostBuilder.Services.AddScoped<IAgentFactory, AgentFactory>();
         hostBuilder.Services.AddScoped<IChatApplication, ChatApplication>();
         hostBuilder.Services.AddScoped<RunApplication>();
