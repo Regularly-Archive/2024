@@ -1,7 +1,7 @@
 ﻿# 会话索引 SQLite 化与 Project 内化设计
 
 > 状态：定稿（2026-12-03，pi 二轮复审后落字；一轮 5M/9m/3N + 二轮 3m/2N 全部处置；D1-a 拍板）；二轮结论：P1 可动工
-> Review：pi-coder 2026-12-03 一轮（5 Major / 9 Minor / 3 Nit，`pi-sessions/d2376a946b294e69bf2b05f37829368d/`）+ 二轮复审（0 Major / 3 Minor / 2 Nit，`pi-sessions/b4463c4011804e2387917a2740423738/`），全部处置
+> Review：pi-coder 2026-12-03 一轮（5 Major / 9 Minor / 3 Nit，`pi_sessions/d2376a946b294e69bf2b05f37829368d/`）+ 二轮复审（0 Major / 3 Minor / 2 Nit，`pi_sessions/b4463c4011804e2387917a2740423738/`），全部处置
 > 关联：`agent-invocation-design.md`、`agent-security-design.md`、AGENTS.md「Memory 索引与活跃快照」
 
 ## 1. 背景与动机
@@ -93,7 +93,7 @@ IMessageStorage（已退役，c017b50）
 
 - `Agent` core 只依赖 `ISessionManager`（`AgentBuilder.WithSessionManager`），永不见 ISessionStore；计数同步完全内化于门面（§3.1 三点由 SessionManager 编排，不是调用方责任）。
 - compaction 用 `ReplaceMessagesAsync` 批量替换（过滤 System 后 `ToMessageRecord`），替代旧的 Clear+循环。
-- `CliPiSubagentAdapter` 只做路径派生，收 `ISessionManager?` 经 `GetSessionDirectory`（null → 全局 pi-sessions 兜底根）。
+- `CliPiSubagentAdapter` 只做路径派生，收 `ISessionManager?` 经 `GetSessionDirectory`（null → 全局 pi_sessions 兜底根）。
 - **防门面复活条款修正**：门面允许存在，但**不得成为万能袋子**——新能力优先进三个 store 契约，门面只组合既有成员；编排逻辑（计数、删除顺序）只属于 SessionManager。
 - pi review m2（DI 收窄）：P4 装配切换时把 ISessionStore/IMessageStore/ISessionDirectoryProvider 撤出公共容器（生产消费方全部走 ISessionManager；参数化测试经测试工厂 `TestSessionStorage.CreateManager` 自行组装）。
 

@@ -35,7 +35,7 @@ TODO #20 已预留 `ExternalCliAgentDefinition` 设计草案（command / args / 
 | 会话句柄 | sessionFile（绝对路径） | `thread_id` | `sessionId` |
 | 会话续接 | resume 参数 | `codex exec resume <thread_id> --json`（**子命令形态**） | `--session-id <id>`（flag 形态） |
 | 静态授权表达 | descriptor 工具白名单（恒 Silent） | `-s read-only\|workspace-write\|danger-full-access`（OS 沙箱强制；exec 无人工审批通道） | `--permission-mode <preset>` + `--approval-policy never` |
-| 会话目录注入 | `--session-dir` ✅（父会话 `pi-sessions/<invocationId>/`） | ❌ 固定 `~/.codex/sessions/YYYY/MM/DD/` | ❌ 按 cwd 编码分桶 `~/.dsh/sessions/<cwd编码>/session-<id>/` |
+| 会话目录注入 | `--session-dir` ✅（父会话 `pi_sessions/<invocationId>/`） | ❌ 固定 `~/.codex/sessions/YYYY/MM/DD/` | ❌ 按 cwd 编码分桶 `~/.dsh/sessions/<cwd编码>/session-<id>/` |
 | 落盘格式 | JSONL（明文） | `rollout-<ts>-<thread_id>.jsonl`（历史版本有 `.jsonl.zst` 压缩变体） | `session.v4.jsonl.zstd`（zstd 压缩） |
 | 任务传入 | argv | argv 或 stdin（piped stdin 附加为 `<stdin>` 块） | argv（多词 join）或 `-` stdin |
 | workspace 控制 | cwd 继承 | `-C/--cd <dir>`、`--add-dir`、`--ephemeral`（不落盘）、worktree 隔离 | cwd 继承（会话分桶依赖它） |
@@ -49,7 +49,7 @@ TODO #20 已预留 `ExternalCliAgentDefinition` 设计草案（command / args / 
 
 - `PiSubagentDefinition` + `CliPiSubagentAdapter`：spawn `pi --mode json`，事件流消费至 `agent_settled`；`SubagentDispatcher` 零改动（AdapterKey 路由当初已预留）。
 - **spawn stdin 契约**（desktop-hang 根因修复）：`RedirectStandardInput=true` + Start 后立即 Close（EOF）、`RedirectStandardError=true` + 排空。此契约是 AGENTS.md 级约束，**任何新 spawn 点（含 codex/dsh adapter）一律遵守**。
-- 会话注入父会话目录 `pi-sessions/<invocationId>/`，SessionReference 为可打开绝对路径；结果 PreferPersistence artifact + preview + 统一脱敏。
+- 会话注入父会话目录 `pi_sessions/<invocationId>/`，SessionReference 为可打开绝对路径；结果 PreferPersistence artifact + preview + 统一脱敏。
 - pi 恒 Silent（外部引擎无钩子注入面）——codex/dsh 的静态授权形态与之天然同构（见 §5）。
 
 ## 4. 逐家实证
@@ -92,7 +92,7 @@ TODO #20 已预留 `ExternalCliAgentDefinition` 设计草案（command / args / 
 
 1. **终态语义最干净**：`final` 事件携带结构化 `reason`（成功/失败同构）+ `text`，错误运行也产出 final + exit 1 + 落盘会话——终态判定 = final 事件 + 退出码双信号。
 2. **静态授权有直接等价物**：`--approval-policy never` ≈ pi 的恒 Silent；`--permission-mode <preset>`（workspace-write 等）≈ descriptor 的能力声明。
-3. **会话按 cwd 编码分桶**：`~/.dsh/sessions/--D-Projects-…-InsightaAI--/session-<uuid>/session.v4.jsonl.zstd`。集成时应把子进程 cwd 指到父会话专用目录（对齐 pi-sessions 模式），SessionReference 即可推导；zstd 压缩意味着回查需解压（dsh 自身 node 依赖里有 zstd 库可复用）。
+3. **会话按 cwd 编码分桶**：`~/.dsh/sessions/--D-Projects-…-InsightaAI--/session-<uuid>/session.v4.jsonl.zstd`。集成时应把子进程 cwd 指到父会话专用目录（对齐 pi_sessions 模式），SessionReference 即可推导；zstd 压缩意味着回查需解压（dsh 自身 node 依赖里有 zstd 库可复用）。
 4. **模型可换、provider 不可换**（实证边界）：headless 的 `agent-default-model` 插件由 dsh-headless patch 层注入（base 模板无此插件），默认 `deepseek-official/deepseek-flash`。**无 CLI flag 换模型，但 `--patch` overlay 可覆盖**——实测 patch 将 model 改为 `deepseek-chat` 后 `dump-config` 组合结果生效。provider 字段理论同样可 patch，但启动器只装了 DeepSeek 路由扩展，**非 DeepSeek 第三方路由（zhipu 等）无证据支持**。集成的运行门槛 = DeepSeek API key。
 5. **与 pi 同源最深**：内置 `llm-pi-ai` 插件（spawn/fork provider）复用 pi 的 LLM 客户端生态，并打包 ACP SDK（`@agentclientprotocol/sdk`）。模型配置层可类比 pi 的既有经验。
 6. **凭据现状**（本机）：`~/.dsh/.credentials.yaml` 中 `DEEPSEEK_API_KEY` 仅有 ref 无值（MISSING_CREDENTIAL）；历史会话（dc-api-library、dsh-explorer 项目）表明 key 曾配置过。恢复方式：dsh web 的 Models 页补值，或启动环境 export。

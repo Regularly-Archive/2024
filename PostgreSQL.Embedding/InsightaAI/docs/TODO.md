@@ -773,7 +773,7 @@ CliConfig (config.json) ←最终配置链路─ AgentFactory 映射 → AgentCo
 
 - 动机：测试/自动化产生的会话混入 `~/.insighta/sessions` 主目录，污染真实会话列表与记忆底座。pi 支持变更 session 目录，insighta 缺同等的注入点。
 - 期望：支持外部注入 session 根目录——测试时注入环境变量即可整体隔离，像 pi 一样可重定向。
-- [ ] 勘察会话根路径消费点：`JsonlMessageStorage` 基路径及 `SessionDirectory` 派生资源（memories、tool_results、permissions.json、todos.json、pi-sessions）
+- [ ] 勘察会话根路径消费点：`JsonlMessageStorage` 基路径及 `SessionDirectory` 派生资源（memories、tool_results、permissions.json、todos.json、pi_sessions）
 - [ ] 定注入形态：环境变量优先（测试注入最轻，如 `INSIGHTA_SESSIONS_DIR`），评估 CLI flag / CliConfig 是否需要；明确与其他 `INSIGHTA_*` 目录类变量的关系
 - [ ] 回归：注入后 `sessions list` / resume / 会话级资源整体落位，主目录零写入
 

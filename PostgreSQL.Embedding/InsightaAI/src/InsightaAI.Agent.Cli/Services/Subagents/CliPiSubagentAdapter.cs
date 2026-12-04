@@ -206,7 +206,7 @@ public sealed class CliPiSubagentAdapter : ISubagentAdapter
 
     /// <summary>
     /// Delegation session files live under the parent Insighta session (falling back to a global
-    /// pi-sessions root when no parent session is known or the storage exposes no file-system
+    /// pi_sessions root when no parent session is known or the storage exposes no file-system
     /// layout), one directory per invocation. The parent directory comes from the storage, so the
     /// sessions-root layout stays a private detail of <c>JsonlMessageStorage</c>.
     /// </summary>
@@ -227,9 +227,9 @@ public sealed class CliPiSubagentAdapter : ISubagentAdapter
                     $"Parent session id '{parentSessionId}' is not a safe path segment.");
 
         var root = parentDirectory is not null
-            ? Path.Combine(parentDirectory, "pi-sessions")
+            ? Path.Combine(parentDirectory, "pi_sessions")
             : Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".insighta", "pi-sessions");
+                Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".insighta", "pi_sessions");
 
         return Path.Combine(root, invocationId);
     }
