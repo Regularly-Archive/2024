@@ -1,4 +1,4 @@
-﻿using InsightaAI.Agent;
+using InsightaAI.Agent;
 using InsightaAI.Agent.Abstractions;
 using InsightaAI.Agent.Cli.Hooks;
 using InsightaAI.Agent.Cli.Models;
@@ -34,6 +34,7 @@ public sealed class ChatApprovalHookAttachmentTests
         var factory = new AgentFactory(sessionManager, LoggerFactory.Create(_ => { }), LlmClientFactory);
         return new ChatApplication(
             sessionManager,
+            new InsightaAI.Agent.Storage.JsonProjectStore(Path.Combine(Path.GetTempPath(), "insighta-cli-tests", "projects.json")),
             factory,
             LlmClientFactory,
             config,

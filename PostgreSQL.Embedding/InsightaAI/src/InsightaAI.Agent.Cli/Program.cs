@@ -62,6 +62,17 @@ public class Program
                 new JsonlMessageStore(sessionsRoot),
                 new DefaultSessionDirectoryProvider(sessionsRoot));
         });
+        // 项目注册表：与 sessions 同库（insighta.db projects 表，P3 已迁移存量）。
+        // 应用层（Chat/Run）经构造注入 IProjectStore——不感知 jsonl/SQLite 存储细节；
+        // 旧的 JsonProjectStore 静态实例已移除（projects.json 已被 P3 归档为 .migrated）。
+        hostBuilder.Services.AddSingleton<IProjectStore>(sp =>
+        {
+            var insightaRoot = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".insighta");
+            return new SqliteProjectStore(
+                Path.Combine(insightaRoot, "insighta.db"),
+                sp.GetRequiredService<ILogger<SqliteProjectStore>>());
+        });
         hostBuilder.Services.AddScoped<IAgentFactory, AgentFactory>();
         hostBuilder.Services.AddScoped<IChatApplication, ChatApplication>();
         hostBuilder.Services.AddScoped<RunApplication>();

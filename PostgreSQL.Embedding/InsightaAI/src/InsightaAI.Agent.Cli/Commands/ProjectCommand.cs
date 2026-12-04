@@ -1,4 +1,4 @@
-﻿using System.CommandLine;
+using System.CommandLine;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -16,6 +16,13 @@ namespace InsightaAI.Agent.Cli.Commands;
 /// </summary>
 public class ProjectCommand
 {
+    private static readonly InsightaAI.Agent.Storage.IProjectStore Store =
+        new InsightaAI.Agent.Storage.SqliteProjectStore(
+            System.IO.Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+                ".insighta", "insighta.db"));
+
+    private static IProjectStore CreateStore() => Store;
     public Command Create()
     {
         var command = new Command("project", CliStrings.ProjectDescription);
@@ -94,7 +101,7 @@ public class ProjectCommand
 
     private static async Task<int> HandleListAsync(bool json)
     {
-        var store = new JsonProjectStore();
+        var store = CreateStore();
         var projects = await store.ListAsync().ConfigureAwait(false);
         if (json)
         {
@@ -127,7 +134,7 @@ public class ProjectCommand
 
     private static async Task<int> HandleAddAsync(string path, string? name)
     {
-        var store = new JsonProjectStore();
+        var store = CreateStore();
         if (!Directory.Exists(path))
         {
             return Fail(CliStrings.Format("ProjectPathNotFoundFormat", path));
@@ -150,7 +157,7 @@ public class ProjectCommand
 
     private static async Task<int> HandleOpenAsync(string path)
     {
-        var store = new JsonProjectStore();
+        var store = CreateStore();
         if (!Directory.Exists(path))
         {
             return Fail(CliStrings.Format("ProjectPathNotFoundFormat", path));
@@ -163,7 +170,7 @@ public class ProjectCommand
 
     private static async Task<int> HandleRenameAsync(string target, string? name)
     {
-        var store = new JsonProjectStore();
+        var store = CreateStore();
         var record = await store.ResolveAsync(target).ConfigureAwait(false);
         if (record == null)
         {
@@ -177,7 +184,7 @@ public class ProjectCommand
 
     private static async Task<int> HandleMoveAsync(string target, string newPath)
     {
-        var store = new JsonProjectStore();
+        var store = CreateStore();
         var record = await store.ResolveAsync(target).ConfigureAwait(false);
         if (record == null)
         {
@@ -203,7 +210,7 @@ public class ProjectCommand
 
     private static async Task<int> HandleRemoveAsync(string target)
     {
-        var store = new JsonProjectStore();
+        var store = CreateStore();
         var record = await store.ResolveAsync(target).ConfigureAwait(false);
         if (record == null)
         {

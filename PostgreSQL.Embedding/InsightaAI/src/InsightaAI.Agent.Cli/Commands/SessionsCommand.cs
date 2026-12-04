@@ -1,4 +1,4 @@
-﻿using System.CommandLine;
+using System.CommandLine;
 using System.CommandLine.Invocation;
 using System.Text.Encodings.Web;
 using System.Text.Json;
@@ -22,6 +22,10 @@ namespace InsightaAI.Agent.Cli.Commands;
 /// </summary>
 public class SessionsCommand
 {
+    private static IProjectStore CreateDefaultProjectStore() =>
+        new SqliteProjectStore(Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+            ".insighta", "insighta.db"));
     private const int PageSize = 10;
     private readonly ISessionManager _sessionManager;
     private readonly IProjectStore _projectStore;
@@ -30,7 +34,7 @@ public class SessionsCommand
     public SessionsCommand(ISessionManager sessionManager, IProjectStore? projectStore = null)
     {
         _sessionManager = sessionManager;
-        _projectStore = projectStore ?? new JsonProjectStore();
+        _projectStore = projectStore ?? CreateDefaultProjectStore();
     }
 
     /// <summary>

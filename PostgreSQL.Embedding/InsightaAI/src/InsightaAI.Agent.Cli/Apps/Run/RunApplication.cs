@@ -37,10 +37,8 @@ public sealed class RunApplication
     // skills/mcp/memory 分组名单已迁移：AgentCapabilityOptions.ToExcludedToolNames（能力开关转译）。
     // run 工具集恒为全量 host 池（通道/策略收束设计 D3）：收窄由 profile / capability 表达，无裁剪名单。
 
-    // 项目注册表（~/.insighta/projects.json）：新建会话时按归一化 workdir upsert 并记录 ProjectId
-    private static readonly JsonProjectStore ProjectStore = new();
-
     private readonly ISessionManager _sessionManager;
+    private readonly IProjectStore _projectStore;
     private readonly IAgentFactory _agentFactory;
     private readonly InsightaAI.LLM.LlmClientFactory _llmClientFactory;
     private readonly CliConfig _config;
@@ -51,6 +49,7 @@ public sealed class RunApplication
 
     public RunApplication(
         ISessionManager sessionManager,
+        IProjectStore projectStore,
         IAgentFactory agentFactory,
         InsightaAI.LLM.LlmClientFactory llmClientFactory,
         CliConfig config,
@@ -60,10 +59,12 @@ public sealed class RunApplication
         Microsoft.Extensions.Logging.ILoggerFactory? loggerFactory = null)
     {
         ArgumentNullException.ThrowIfNull(sessionManager);
+        ArgumentNullException.ThrowIfNull(projectStore);
         ArgumentNullException.ThrowIfNull(agentFactory);
         ArgumentNullException.ThrowIfNull(llmClientFactory);
         ArgumentNullException.ThrowIfNull(config);
         _sessionManager = sessionManager;
+        _projectStore = projectStore;
         _agentFactory = agentFactory;
         _llmClientFactory = llmClientFactory;
         _config = config;
@@ -566,7 +567,7 @@ public sealed class RunApplication
         var provider = CliConfig.ParseModelReference(
             GetModelReference(model.ModelId)).ProviderName;
         var workDir = Directory.GetCurrentDirectory();
-        var project = await ProjectStore.UpsertAsync(workDir).ConfigureAwait(false);
+        var project = await _projectStore.UpsertAsync(workDir).ConfigureAwait(false);
         var record = await _sessionManager.CreateSessionAsync(
             model.ModelId,
             provider,

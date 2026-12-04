@@ -1,4 +1,4 @@
-﻿using InsightaAI.Agent.Cli.Models;
+using InsightaAI.Agent.Cli.Models;
 using InsightaAI.Agent.Cli.Apps.Run;
 using InsightaAI.Agent.Cli.Services;
 using InsightaAI.Agent.Cli.Services.AgentHost;
@@ -16,6 +16,11 @@ namespace InsightaAI.Agent.Cli.Tests;
 [Collection("Run telemetry")]
 public sealed class RunProtocolTests
 {
+    // 测试专用项目注册表：固定临时目录，测试只依赖 UpsertAsync 可用，不断言内容
+    private static readonly InsightaAI.Agent.Storage.IProjectStore Projects =
+        new InsightaAI.Agent.Storage.JsonProjectStore(
+            Path.Combine(Path.GetTempPath(), "insighta-cli-tests", "projects.json"));
+
     [Fact]
     public async Task JsonlWriter_Should_Serialize_Existing_AgentEvent_Without_Remapping()
     {
@@ -159,6 +164,7 @@ public sealed class RunProtocolTests
 
         var application = new RunApplication(
             storage,
+            Projects,
             useToolAndTelemetry ? new TelemetryAgentFactory(agentFactory) : agentFactory,
             new InsightaAI.LLM.LlmClientFactory(),
             config,
@@ -229,6 +235,7 @@ public sealed class RunProtocolTests
 
         var application = new RunApplication(
             storage,
+            Projects,
             agentFactory,
             new InsightaAI.LLM.LlmClientFactory(),
             config,
@@ -260,7 +267,7 @@ public sealed class RunProtocolTests
         var storage = TestSessionStorage.CreateManager(Path.Combine(Path.GetTempPath(), "insighta-run-tests", Guid.NewGuid().ToString("N")));
         using var loggerFactory = LoggerFactory.Create(_ => { });
         using var llm = new MockLlmClient(shortCircuitTitleRequests: true);
-        var application = new RunApplication(storage, new AgentFactory(storage, loggerFactory, new InsightaAI.LLM.LlmClientFactory()), new InsightaAI.LLM.LlmClientFactory(), CreateConfig(), CreateAuth(), (_, _) => llm);
+        var application = new RunApplication(storage, Projects, new AgentFactory(storage, loggerFactory, new InsightaAI.LLM.LlmClientFactory()), new InsightaAI.LLM.LlmClientFactory(), CreateConfig(), CreateAuth(), (_, _) => llm);
         using var output = new StringWriter();
 
         var result = await application.ExecuteAsync(new RunRequest
@@ -284,7 +291,7 @@ public sealed class RunProtocolTests
         using var llm = new MockLlmClient(shortCircuitTitleRequests: true);
         var profile = new InsightaSubagentDefinition { Id = "runner", Name = "Runner", ToolNames = ["read_file"] };
         var application = new RunApplication(
-            storage, new AgentFactory(storage, loggerFactory, new InsightaAI.LLM.LlmClientFactory()), new InsightaAI.LLM.LlmClientFactory(), CreateConfig(), CreateAuth(), (_, _) => llm,
+            storage, Projects, new AgentFactory(storage, loggerFactory, new InsightaAI.LLM.LlmClientFactory()), new InsightaAI.LLM.LlmClientFactory(), CreateConfig(), CreateAuth(), (_, _) => llm,
             (profileId, _) => ValueTask.FromResult<SubagentDefinition?>(profileId == "runner" ? profile : null));
         using var output = new StringWriter();
 
@@ -313,6 +320,7 @@ public sealed class RunProtocolTests
         using var llm = new MockLlmClient(response: "run completed", shortCircuitTitleRequests: true);
         var application = new RunApplication(
             storage,
+            Projects,
             new AgentFactory(storage, loggerFactory, new InsightaAI.LLM.LlmClientFactory()),
             new InsightaAI.LLM.LlmClientFactory(),
             CreateConfig(),
@@ -341,6 +349,7 @@ public sealed class RunProtocolTests
         using var llm = new MockLlmClient(response: "run completed", shortCircuitTitleRequests: true);
         var application = new RunApplication(
             storage,
+            Projects,
             new AgentFactory(storage, loggerFactory, new InsightaAI.LLM.LlmClientFactory()),
             new InsightaAI.LLM.LlmClientFactory(),
             CreateConfig(),
@@ -365,6 +374,7 @@ public sealed class RunProtocolTests
         using var llm = new MockLlmClient(response: "run completed", shortCircuitTitleRequests: true);
         var application = new RunApplication(
             storage,
+            Projects,
             new AgentFactory(storage, loggerFactory, new InsightaAI.LLM.LlmClientFactory()),
             new InsightaAI.LLM.LlmClientFactory(),
             CreateConfig(),
@@ -389,6 +399,7 @@ public sealed class RunProtocolTests
         using var llm = new MockLlmClient(response: "run completed", shortCircuitTitleRequests: true);
         var application = new RunApplication(
             storage,
+            Projects,
             new AgentFactory(storage, loggerFactory, new InsightaAI.LLM.LlmClientFactory()),
             new InsightaAI.LLM.LlmClientFactory(),
             CreateConfig(),
@@ -425,6 +436,7 @@ public sealed class RunProtocolTests
         var requestedRefs = new List<string?>();
         var application = new RunApplication(
             storage,
+            Projects,
             new AgentFactory(storage, loggerFactory, new InsightaAI.LLM.LlmClientFactory()),
             new InsightaAI.LLM.LlmClientFactory(),
             config,
@@ -460,7 +472,7 @@ public sealed class RunProtocolTests
         using var llm = new MockLlmClient(shortCircuitTitleRequests: true);
         var profile = new InsightaSubagentDefinition { Id = "runner", Name = "Runner", ToolNames = ["read_file"] };
         var application = new RunApplication(
-            storage, new AgentFactory(storage, loggerFactory, new InsightaAI.LLM.LlmClientFactory()), new InsightaAI.LLM.LlmClientFactory(), CreateConfig(), CreateAuth(), (_, _) => llm,
+            storage, Projects, new AgentFactory(storage, loggerFactory, new InsightaAI.LLM.LlmClientFactory()), new InsightaAI.LLM.LlmClientFactory(), CreateConfig(), CreateAuth(), (_, _) => llm,
             (profileId, _) => ValueTask.FromResult<SubagentDefinition?>(profileId == "runner" ? profile : null));
         using var output = new StringWriter();
 
@@ -498,6 +510,7 @@ public sealed class RunProtocolTests
 
         var application = new RunApplication(
             storage,
+            Projects,
             agentFactory,
             new InsightaAI.LLM.LlmClientFactory(),
             CreateConfig(),
@@ -551,6 +564,7 @@ public sealed class RunProtocolTests
             }]);
         var application = new RunApplication(
             storage,
+            Projects,
             new AgentFactory(storage, loggerFactory, new InsightaAI.LLM.LlmClientFactory()),
             new InsightaAI.LLM.LlmClientFactory(),
             CreateConfig(),
@@ -602,6 +616,7 @@ public sealed class RunProtocolTests
             }]);
         var application = new RunApplication(
             storage,
+            Projects,
             new AgentFactory(storage, loggerFactory, new InsightaAI.LLM.LlmClientFactory()),
             new InsightaAI.LLM.LlmClientFactory(),
             CreateConfig(),
@@ -635,6 +650,7 @@ public sealed class RunProtocolTests
 
             var run2Application = new RunApplication(
                 storage,
+                Projects,
                 new AgentFactory(storage, loggerFactory, new InsightaAI.LLM.LlmClientFactory()),
                 new InsightaAI.LLM.LlmClientFactory(),
                 CreateConfig(),
@@ -770,6 +786,7 @@ public sealed class RunProtocolTests
         using var llm = new MockLlmClient(response: "run completed", shortCircuitTitleRequests: true);
         var application = new RunApplication(
             storage,
+            Projects,
             new AgentFactory(storage, loggerFactory, new InsightaAI.LLM.LlmClientFactory()),
             new InsightaAI.LLM.LlmClientFactory(),
             CreateConfig(),

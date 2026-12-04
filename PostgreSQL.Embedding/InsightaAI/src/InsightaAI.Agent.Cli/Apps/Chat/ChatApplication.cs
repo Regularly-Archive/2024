@@ -41,9 +41,6 @@ namespace InsightaAI.Agent.Cli.Apps.Chat;
 /// </summary>
 public sealed class ChatApplication : IChatApplication
 {
-    // 项目注册表（~/.insighta/projects.json）：新建会话时按归一化 workdir upsert 并记录 ProjectId
-    private static readonly JsonProjectStore ProjectStore = new();
-
     private const string CommandExit = "/exit";
     private const string CommandQuit = "/quit";
     private const string CommandClear = "/clear";
@@ -58,6 +55,7 @@ public sealed class ChatApplication : IChatApplication
     ];
 
     private readonly ISessionManager _sessionManager;
+    private readonly IProjectStore _projectStore;
     private readonly IAgentFactory _agentFactory;
     private readonly InsightaAI.LLM.LlmClientFactory _llmClientFactory;
     private readonly CliConfig _config;
@@ -67,6 +65,7 @@ public sealed class ChatApplication : IChatApplication
 
     public ChatApplication(
         ISessionManager sessionManager,
+        IProjectStore projectStore,
         IAgentFactory agentFactory,
         InsightaAI.LLM.LlmClientFactory llmClientFactory,
         CliConfig config,
@@ -75,6 +74,7 @@ public sealed class ChatApplication : IChatApplication
         ILoggerFactory? loggerFactory = null)
     {
         _sessionManager = sessionManager;
+        _projectStore = projectStore;
         _agentFactory = agentFactory;
         _llmClientFactory = llmClientFactory;
         _config = config;
@@ -705,7 +705,7 @@ public sealed class ChatApplication : IChatApplication
         }
 
         var workDir2 = Directory.GetCurrentDirectory();
-        var project = await ProjectStore.UpsertAsync(workDir2);
+        var project = await _projectStore.UpsertAsync(workDir2);
         return await ChatSession.CreateAsync(
             _sessionManager,
             config.PrimaryModel,
