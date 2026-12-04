@@ -1,6 +1,6 @@
 ﻿using InsightaAI.Agent.Models;
 
-namespace InsightaAI.Agent.Storage;
+namespace InsightaAI.Agent.Storage.Sessions;
 
 /// <summary>
 /// 会话管理门面（session-storage-sqlite-design §3.1 v3）。

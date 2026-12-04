@@ -1,5 +1,8 @@
+using InsightaAI.Agent.Common;
 using System.Text.Json;
 using InsightaAI.Agent.Storage;
+using InsightaAI.Agent.Storage.Sessions;
+using InsightaAI.Agent.Storage.Projects;
 using Microsoft.Data.Sqlite;
 
 return await StorageMigrationProgram.RunAsync(args);

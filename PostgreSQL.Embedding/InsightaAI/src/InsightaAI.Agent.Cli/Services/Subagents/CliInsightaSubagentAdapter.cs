@@ -3,6 +3,7 @@ using InsightaAI.Agent.Cli.Hooks;
 using InsightaAI.Agent.Cli.Models;
 using InsightaAI.Agent.Models;
 using InsightaAI.Agent.Storage;
+using InsightaAI.Agent.Storage.Sessions;
 using InsightaAI.Agent.Tools;
 using InsightaAI.Agents.Subagents.Definitions;
 using InsightaAI.Agents.Subagents.Invocation;

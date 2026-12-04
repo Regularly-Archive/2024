@@ -16,6 +16,7 @@ using InsightaAI.Agent.Models;
 using InsightaAI.Agent.Security;
 using InsightaAI.Agent.Skills;
 using InsightaAI.Agent.Storage;
+using InsightaAI.Agent.Storage.Sessions;
 using InsightaAI.LLM.Models;
 using InsightaAI.Tests.Shared;
 using Microsoft.Extensions.DependencyInjection;

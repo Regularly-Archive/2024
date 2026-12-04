@@ -1,6 +1,6 @@
 ﻿using InsightaAI.Agent.Models;
 
-namespace InsightaAI.Agent.Storage;
+namespace InsightaAI.Agent.Storage.Sessions;
 
 /// <summary>
 /// <see cref="ISessionManager"/> 缺省实现：组合三 store，拥有计数同步不变量。

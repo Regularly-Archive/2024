@@ -1,5 +1,6 @@
 using InsightaAI.Agent.Models;
 using InsightaAI.Agent.Storage;
+using InsightaAI.Agent.Storage.Sessions;
 using InsightaAI.LLM.Models;
 using InsightaAI.Tests.Shared;
 

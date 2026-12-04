@@ -1,5 +1,6 @@
 using System.Text.Json;
 using InsightaAI.Agent.Storage;
+using InsightaAI.Agent.Storage.Sessions;
 using InsightaAI.LLM.Models;
 using Xunit;
 

@@ -1,5 +1,6 @@
 using InsightaAI.Agent.Context.Summary;
 using InsightaAI.Agent.Storage;
+using InsightaAI.Agent.Storage.Sessions;
 using InsightaAI.LLM.Models;
 
 namespace InsightaAI.Agent.Cli.Services.Sessions;

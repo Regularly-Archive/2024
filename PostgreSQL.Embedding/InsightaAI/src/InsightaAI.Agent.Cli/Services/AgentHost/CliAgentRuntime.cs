@@ -6,7 +6,7 @@ using InsightaAI.Agent.Mcp;
 using InsightaAI.Agent.Mcp.Local;
 using InsightaAI.Agent.Skills;
 using InsightaAI.Agent.Skills.Local;
-using InsightaAI.Agent.Storage;
+using InsightaAI.Agent.Storage.Sessions;
 using InsightaAI.Agent.Tools;
 using InsightaAI.Agents.Subagents.Invocation;
 using InsightaAI.LLM.Abstractions;

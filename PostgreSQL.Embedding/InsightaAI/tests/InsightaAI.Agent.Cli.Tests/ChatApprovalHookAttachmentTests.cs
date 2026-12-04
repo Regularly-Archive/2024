@@ -11,6 +11,8 @@ using InsightaAI.Agent.Security;
 using InsightaAI.Agent.Mcp;
 using InsightaAI.Agent.Skills;
 using InsightaAI.Agent.Storage;
+using InsightaAI.Agent.Storage.Sessions;
+using InsightaAI.Agent.Storage.Projects;
 using InsightaAI.Agent.Tools;
 using InsightaAI.LLM.Models;
 using InsightaAI.Tests.Shared;
@@ -34,7 +36,7 @@ public sealed class ChatApprovalHookAttachmentTests
         var factory = new AgentFactory(sessionManager, LoggerFactory.Create(_ => { }), LlmClientFactory);
         return new ChatApplication(
             sessionManager,
-            new InsightaAI.Agent.Storage.JsonProjectStore(Path.Combine(Path.GetTempPath(), "insighta-cli-tests", "projects.json")),
+            new InsightaAI.Agent.Storage.Projects.JsonProjectStore(Path.Combine(Path.GetTempPath(), "insighta-cli-tests", "projects.json")),
             factory,
             LlmClientFactory,
             config,

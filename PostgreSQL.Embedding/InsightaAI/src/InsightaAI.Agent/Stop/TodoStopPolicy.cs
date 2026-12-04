@@ -1,7 +1,7 @@
 using System.Globalization;
 using InsightaAI.Agent.Context.SystemPrompt;
 using InsightaAI.Agent.Prompts;
-using InsightaAI.Agent.Storage;
+using InsightaAI.Agent.Storage.Todos;
 using Microsoft.Extensions.Logging;
 
 namespace InsightaAI.Agent.Stop;

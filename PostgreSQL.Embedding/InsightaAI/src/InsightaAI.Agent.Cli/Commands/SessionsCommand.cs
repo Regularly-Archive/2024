@@ -1,3 +1,4 @@
+using InsightaAI.Agent.Common;
 using System.CommandLine;
 using System.CommandLine.Invocation;
 using System.Text.Encodings.Web;
@@ -8,6 +9,8 @@ using InsightaAI.Agent.Cli.Models;
 using InsightaAI.Agent.Cli.Services;
 using InsightaAI.Agent.Cli.Services.AgentHost;
 using InsightaAI.Agent.Storage;
+using InsightaAI.Agent.Storage.Sessions;
+using InsightaAI.Agent.Storage.Projects;
 using InsightaAI.Agent.Cli.Services.Sessions;
 using InsightaAI.Agent.Cli.UI;
 

@@ -1,11 +1,11 @@
 using System.Diagnostics;
 using System.Text;
-using InsightaAI.Agent.Storage;
+using InsightaAI.Agent.Storage.Sessions;
 using InsightaAI.Agent.Tools;
 using InsightaAI.Agents.Subagents.Definitions;
 using InsightaAI.Agents.Subagents.Invocation;
 using InsightaAI.LLM.Models;
-using InsightaAI.Agent.Cli.Services.Sessions;
+using InsightaAI.Agent.Common;
 using Microsoft.Extensions.Logging;
 
 namespace InsightaAI.Agent.Cli.Services.Subagents;

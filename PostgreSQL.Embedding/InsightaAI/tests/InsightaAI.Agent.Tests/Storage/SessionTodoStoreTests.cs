@@ -1,8 +1,9 @@
 ﻿using InsightaAI.Agent.Cli.Services;
 using InsightaAI.Agent.Cli.Services.Sessions;
 using InsightaAI.Agent.Storage;
+using InsightaAI.Agent.Storage.Todos;
 
-namespace InsightaAI.Agent.Cli.Tests.Services;
+namespace InsightaAI.Agent.Tests.Storage;
 
 public sealed class SessionTodoStoreTests
 {

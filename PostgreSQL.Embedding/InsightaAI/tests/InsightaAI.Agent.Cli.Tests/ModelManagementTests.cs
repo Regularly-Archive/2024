@@ -5,6 +5,8 @@ using InsightaAI.Agent.Cli.Services;
 using InsightaAI.Agent.Cli.Services.AgentHost;
 using InsightaAI.Agent.Cli.Services.Sessions;
 using InsightaAI.Agent.Storage;
+using InsightaAI.Agent.Storage.Sessions;
+using InsightaAI.Agent.Storage.Projects;
 using InsightaAI.Tests.Shared;
 using System.CommandLine;
 using System.Text.Json;
@@ -304,7 +306,7 @@ public class ModelManagementTests : IDisposable
 
         var application = new RunApplication(
             storage,
-            new InsightaAI.Agent.Storage.JsonProjectStore(Path.Combine(root, "projects.json")),
+            new InsightaAI.Agent.Storage.Projects.JsonProjectStore(Path.Combine(root, "projects.json")),
             agentFactory,
             new InsightaAI.LLM.LlmClientFactory(),
             config,

@@ -1,3 +1,4 @@
+using InsightaAI.Agent.Common;
 using System.Text.Json;
 using InsightaAI.Agent.Context.Summary;
 using InsightaAI.Agent.Hooks;

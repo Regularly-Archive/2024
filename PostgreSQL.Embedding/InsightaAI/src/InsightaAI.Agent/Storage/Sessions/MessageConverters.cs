@@ -1,7 +1,7 @@
 using InsightaAI.LLM.Models;
 using System.Text.Json;
 
-namespace InsightaAI.Agent.Storage;
+namespace InsightaAI.Agent.Storage.Sessions;
 
 /// <summary>
 /// Message (LLM) 与 MessageRecord (Storage) 之间的转换

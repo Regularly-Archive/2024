@@ -2,7 +2,7 @@ using System.Text.Json;
 using InsightaAI.Agent.Abstractions;
 using InsightaAI.Agent.Context.SystemPrompt;
 using InsightaAI.Agent.Models;
-using InsightaAI.Agent.Storage;
+using InsightaAI.Agent.Storage.Todos;
 using InsightaAI.LLM.Models;
 using Microsoft.Extensions.DependencyInjection;
 

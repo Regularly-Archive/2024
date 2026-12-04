@@ -1,7 +1,7 @@
 ﻿using System.Security.Cryptography;
 using System.Text;
 
-namespace InsightaAI.Agent.Storage;
+namespace InsightaAI.Agent.Common;
 
 /// <summary>
 /// 跨进程文件互斥。

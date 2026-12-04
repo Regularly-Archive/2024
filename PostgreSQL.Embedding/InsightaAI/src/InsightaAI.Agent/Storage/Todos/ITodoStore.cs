@@ -1,7 +1,7 @@
 ﻿using System.Text.Json;
 using System.Text.Json.Serialization;
 
-namespace InsightaAI.Agent.Storage;
+namespace InsightaAI.Agent.Storage.Todos;
 
 /// <summary>Todo 条目状态（三态，整表替换协议）。</summary>
 public enum TodoStatus

@@ -1,4 +1,4 @@
-﻿namespace InsightaAI.Agent.Storage;
+﻿namespace InsightaAI.Agent.Storage.Sessions;
 
 /// <summary>
 /// 会话目录布局契约（session-storage-sqlite-design §3.1）。

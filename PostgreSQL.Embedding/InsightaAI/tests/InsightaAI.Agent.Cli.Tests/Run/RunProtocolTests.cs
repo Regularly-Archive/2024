@@ -4,6 +4,8 @@ using InsightaAI.Agent.Cli.Services;
 using InsightaAI.Agent.Cli.Services.AgentHost;
 using InsightaAI.Agent.Models;
 using InsightaAI.Agent.Storage;
+using InsightaAI.Agent.Storage.Projects;
+using InsightaAI.Agent.Storage.Todos;
 using InsightaAI.Agents.Subagents.Definitions;
 using InsightaAI.LLM.Models;
 using InsightaAI.Tests.Shared;
@@ -17,8 +19,8 @@ namespace InsightaAI.Agent.Cli.Tests;
 public sealed class RunProtocolTests
 {
     // 测试专用项目注册表：固定临时目录，测试只依赖 UpsertAsync 可用，不断言内容
-    private static readonly InsightaAI.Agent.Storage.IProjectStore Projects =
-        new InsightaAI.Agent.Storage.JsonProjectStore(
+    private static readonly InsightaAI.Agent.Storage.Projects.IProjectStore Projects =
+        new InsightaAI.Agent.Storage.Projects.JsonProjectStore(
             Path.Combine(Path.GetTempPath(), "insighta-cli-tests", "projects.json"));
 
     [Fact]

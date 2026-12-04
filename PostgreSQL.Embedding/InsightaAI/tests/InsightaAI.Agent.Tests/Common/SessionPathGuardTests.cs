@@ -1,7 +1,6 @@
-﻿using InsightaAI.Agent.Cli.Services;
-using InsightaAI.Agent.Cli.Services.Sessions;
+﻿using InsightaAI.Agent.Common;
 
-namespace InsightaAI.Agent.Cli.Tests.Services;
+namespace InsightaAI.Agent.Tests.Common;
 
 public sealed class SessionPathGuardTests
 {

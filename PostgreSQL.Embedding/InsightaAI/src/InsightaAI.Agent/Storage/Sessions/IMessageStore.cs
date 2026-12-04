@@ -1,6 +1,6 @@
 ﻿using InsightaAI.Agent.Models;
 
-namespace InsightaAI.Agent.Storage;
+namespace InsightaAI.Agent.Storage.Sessions;
 
 /// <summary>
 /// 消息正文存储契约（session-storage-sqlite-design §3.1/§3.2）。

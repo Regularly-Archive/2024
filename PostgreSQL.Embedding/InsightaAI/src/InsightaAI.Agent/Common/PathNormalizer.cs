@@ -1,4 +1,4 @@
-﻿namespace InsightaAI.Agent.Storage;
+﻿namespace InsightaAI.Agent.Common;
 
 /// <summary>
 /// 工作目录路径归一化——会话 WorkDir 与项目 path 匹配的统一口径。

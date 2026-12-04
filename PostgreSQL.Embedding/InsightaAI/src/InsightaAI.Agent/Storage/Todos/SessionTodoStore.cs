@@ -1,8 +1,9 @@
-﻿using System.Text.Json;
+﻿using InsightaAI.Agent.Common;
+using System.Text.Json;
 using System.Text.Json.Serialization;
-using InsightaAI.Agent.Storage;
+using InsightaAI.Agent.Storage.Todos;
 
-namespace InsightaAI.Agent.Cli.Services.Sessions;
+namespace InsightaAI.Agent.Storage.Todos;
 
 /// <summary>
 /// 会话 todo 清单的文件实现（~/.insighta/sessions/{sessionId}/todos.json）。

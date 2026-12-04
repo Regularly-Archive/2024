@@ -1,4 +1,5 @@
-﻿using System.Diagnostics;
+﻿using InsightaAI.Agent.Common;
+using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
 using InsightaAI.Agent.Storage;

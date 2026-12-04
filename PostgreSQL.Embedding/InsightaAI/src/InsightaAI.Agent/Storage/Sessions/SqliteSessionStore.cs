@@ -1,10 +1,11 @@
+using InsightaAI.Agent.Common;
 using System.Text.Json;
 using InsightaAI.Agent.Models;
 using System.Globalization;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging;
 
-namespace InsightaAI.Agent.Storage;
+namespace InsightaAI.Agent.Storage.Sessions;
 
 /// <summary>
 /// SQLite 会话索引存储（session-storage-sqlite-design §4）。

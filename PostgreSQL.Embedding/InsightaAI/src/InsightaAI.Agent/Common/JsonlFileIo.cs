@@ -2,7 +2,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
-namespace InsightaAI.Agent.Storage;
+namespace InsightaAI.Agent.Common;
 
 /// <summary>
 /// 会话存储序列化的唯一口径（camelCase + 宽松转义 + 枚举 camelCase 字符串）。

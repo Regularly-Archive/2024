@@ -63,7 +63,7 @@ public static class AgentTelemetryExtensions
         Mcp.McpRegistry? mcpRegistry = null,
         Context.IContextManager? contextManager = null,
         Memory.IMemoryManager? memoryManager = null,
-        Storage.ISessionManager? sessionManager = null,
+        Storage.Sessions.ISessionManager? sessionManager = null,
         string? sessionId = null)
     {
         var instrumentedLlm = new LlmClientTelemetryProxy(llmClient);

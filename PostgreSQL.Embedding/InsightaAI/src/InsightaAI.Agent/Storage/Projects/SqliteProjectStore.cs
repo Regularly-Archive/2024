@@ -1,9 +1,10 @@
+using InsightaAI.Agent.Common;
 using System.Globalization;
 
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging;
 
-namespace InsightaAI.Agent.Storage;
+namespace InsightaAI.Agent.Storage.Projects;
 
 /// <summary>
 /// SQLite 项目注册表（session-storage-sqlite-design §6.2）。

@@ -1,6 +1,7 @@
 using InsightaAI.Agent.Cli.Models;
 using InsightaAI.Agent.Cli.Services;
 using InsightaAI.Agent.Storage;
+using InsightaAI.Agent.Storage.Projects;
 
 namespace InsightaAI.Agent.Cli.Tests;
 

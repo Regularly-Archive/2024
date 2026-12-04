@@ -2,7 +2,7 @@
 using System.Text;
 using System.Text.Json;
 
-namespace InsightaAI.Agent.Storage;
+namespace InsightaAI.Agent.Common;
 
 /// <summary>
 /// 统一的原子文件替换与安全读取原语（#47/#35 收口）。

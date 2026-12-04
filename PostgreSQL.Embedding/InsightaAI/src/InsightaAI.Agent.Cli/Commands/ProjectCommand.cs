@@ -5,7 +5,7 @@ using System.Text.Json.Serialization;
 using InsightaAI.Agent.Cli.Models;
 using InsightaAI.Agent.Cli.Localization;
 using InsightaAI.Agent.Cli.Services;
-using InsightaAI.Agent.Storage;
+using InsightaAI.Agent.Storage.Projects;
 using Spectre.Console;
 
 namespace InsightaAI.Agent.Cli.Commands;
@@ -16,8 +16,8 @@ namespace InsightaAI.Agent.Cli.Commands;
 /// </summary>
 public class ProjectCommand
 {
-    private static readonly InsightaAI.Agent.Storage.IProjectStore Store =
-        new InsightaAI.Agent.Storage.SqliteProjectStore(
+    private static readonly InsightaAI.Agent.Storage.Projects.IProjectStore Store =
+        new InsightaAI.Agent.Storage.Projects.SqliteProjectStore(
             System.IO.Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
                 ".insighta", "insighta.db"));

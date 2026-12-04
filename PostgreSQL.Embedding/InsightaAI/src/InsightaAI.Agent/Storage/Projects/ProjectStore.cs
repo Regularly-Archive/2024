@@ -1,10 +1,11 @@
+using InsightaAI.Agent.Common;
 using System.Globalization;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 
-namespace InsightaAI.Agent.Storage;
+namespace InsightaAI.Agent.Storage.Projects;
 
 /// <summary>
 /// 项目注册表契约（薄接口，对齐 <c>IToolPermissionStore</c> 原则——不做万能袋子）。

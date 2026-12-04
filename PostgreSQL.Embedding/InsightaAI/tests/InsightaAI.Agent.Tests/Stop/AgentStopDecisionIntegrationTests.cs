@@ -2,6 +2,7 @@
 using InsightaAI.Agent.Abstractions;
 using InsightaAI.Agent.Models;
 using InsightaAI.Agent.Storage;
+using InsightaAI.Agent.Storage.Todos;
 using InsightaAI.Agent.Stop;
 using InsightaAI.Agent.Tools.BuiltIn;
 using InsightaAI.LLM.Abstractions;

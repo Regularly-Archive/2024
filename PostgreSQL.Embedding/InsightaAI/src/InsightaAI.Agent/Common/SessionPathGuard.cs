@@ -1,4 +1,4 @@
-﻿namespace InsightaAI.Agent.Cli.Services.Sessions;
+﻿namespace InsightaAI.Agent.Common;
 
 /// <summary>
 /// 会话与调用标识作为路径段的安全校验（单一实现）。

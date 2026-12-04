@@ -5,6 +5,8 @@ using InsightaAI.Agent.Cli.Services;
 using InsightaAI.Agent.Cli.Services.Subagents;
 using InsightaAI.Agent.Cli.Services.AgentHost;
 using InsightaAI.Agent.Storage;
+using InsightaAI.Agent.Storage.Sessions;
+using InsightaAI.Agent.Storage.Projects;
 using InsightaAI.Agent.Cli.Services.Sessions;
 using InsightaAI.Agent.Context;
 using InsightaAI.Agent.Context.Summary;

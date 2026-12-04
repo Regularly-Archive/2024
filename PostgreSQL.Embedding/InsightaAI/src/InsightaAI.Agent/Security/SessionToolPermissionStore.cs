@@ -1,9 +1,9 @@
-﻿using System.Text.Json;
-using System.Text.Json.Serialization;
-using InsightaAI.Agent.Storage;
+﻿using InsightaAI.Agent.Common;
 using InsightaAI.Agent.Security;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 
-namespace InsightaAI.Agent.Cli.Services.Sessions;
+namespace InsightaAI.Agent.Security;
 
 /// <summary>
 /// 会话目录文件实现（~/.insighta/sessions/{sessionId}/permissions.json）。

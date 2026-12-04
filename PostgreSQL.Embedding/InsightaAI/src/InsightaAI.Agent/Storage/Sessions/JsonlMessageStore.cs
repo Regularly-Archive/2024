@@ -1,7 +1,8 @@
-﻿using System.Text.Json;
+﻿using InsightaAI.Agent.Common;
+using System.Text.Json;
 using InsightaAI.Agent.Models;
 
-namespace InsightaAI.Agent.Storage;
+namespace InsightaAI.Agent.Storage.Sessions;
 
 /// <summary>
 /// messages.jsonl 消息正文存储（session-storage-sqlite-design §3.1/§3.2）。

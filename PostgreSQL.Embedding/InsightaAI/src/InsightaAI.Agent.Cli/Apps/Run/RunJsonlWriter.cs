@@ -238,7 +238,7 @@ public sealed class RunJsonlWriter(TextWriter output)
         //（inProgress）——desktop extractTodos 只认协议串，camelCase 会整条丢 in_progress 行。
         Converters =
         {
-            new InsightaAI.Agent.Storage.TodoStatusJsonConverter(),
+            new InsightaAI.Agent.Storage.Todos.TodoStatusJsonConverter(),
             new System.Text.Json.Serialization.JsonStringEnumConverter(System.Text.Json.JsonNamingPolicy.CamelCase),
         }
     };

@@ -3,6 +3,7 @@ using InsightaAI.Agent.Abstractions;
 using InsightaAI.Agent.Harness.Local;
 using InsightaAI.Agent.Models;
 using InsightaAI.Agent.Storage;
+using InsightaAI.Agent.Storage.Sessions;
 using InsightaAI.Agent.Tools;
 using InsightaAI.LLM.Abstractions;
 using InsightaAI.LLM.Models;

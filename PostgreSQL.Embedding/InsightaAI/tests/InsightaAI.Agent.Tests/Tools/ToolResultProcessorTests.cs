@@ -4,6 +4,7 @@ using InsightaAI.Agent.Models;
 using InsightaAI.Agent.Tools;
 using InsightaAI.Agent.Tools.BuiltIn;
 using InsightaAI.Agent.Storage;
+using InsightaAI.Agent.Storage.Sessions;
 using InsightaAI.LLM.Models;
 using Microsoft.Extensions.DependencyInjection;
 using System.Text.Json;

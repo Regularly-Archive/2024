@@ -1,4 +1,4 @@
-using InsightaAI.Agent.Storage;
+using InsightaAI.Agent.Storage.Sessions;
 
 namespace InsightaAI.Tests.Shared;
 
