@@ -52,7 +52,20 @@ public sealed class MemoryManager : IMemoryManager
         // 自动分类（如果未指定类型）
         var resolvedType = type ?? ClassifyContent(content);
 
-        // 确定作用域：P5 权威归属是 projectId；legacy 名字绑定（project）依然合法
+        // P5 绑定决策（必须在分类之后）：仅 project/reference 且宿主身份非空时绑定；
+        // user/feedback 是针对"我"的全局记忆，即使宿主有项目上下文也保持 null（M2）。
+        if (resolvedType is not (MemoryType.Project or MemoryType.Reference)
+            || string.IsNullOrWhiteSpace(projectId))
+        {
+            projectId = null;
+            projectName = null;
+        }
+        else
+        {
+            projectName ??= projectId;
+        }
+
+        // 确定作用域：P5 权威归属是 projectId
         var scope = DetermineScope(resolvedType, projectId);
 
         // 自动生成名称和描述
@@ -200,7 +213,6 @@ public sealed class MemoryManager : IMemoryManager
 
     public async Task<string> GetUserContextAsync(
         string userId,
-        string? currentProject = null,
         CancellationToken cancellationToken = default)
     {
         var sb = new StringBuilder();
@@ -228,8 +240,8 @@ public sealed class MemoryManager : IMemoryManager
             sb.AppendLine();
         }
 
-        // 获取 MEMORY.md 索引
-        var memoryIndex = await GetMemoryIndexAsync(userId, currentProject, cancellationToken);
+        // 获取 MEMORY.md 索引（用户画像与项目无关，不做项目过滤）
+        var memoryIndex = await GetMemoryIndexAsync(userId, null, cancellationToken);
         if (!string.IsNullOrWhiteSpace(memoryIndex))
         {
             sb.AppendLine(memoryIndex);

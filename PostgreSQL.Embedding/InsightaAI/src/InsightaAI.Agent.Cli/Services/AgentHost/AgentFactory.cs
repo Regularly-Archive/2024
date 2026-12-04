@@ -450,7 +450,10 @@ public sealed class AgentFactory : IAgentFactory
             MaxToolRounds = Math.Min(profile.MaxToolRounds, cliDefaults.MaxToolRounds),
             UserId = cliDefaults.UserId,
             WorkingDirectory = cliDefaults.WorkingDirectory,
-            DenyRules = cliDefaults.DenyRules
+            DenyRules = cliDefaults.DenyRules,
+            // 项目身份由宿主权威注入，子代理与 profile 一律继承（设计 §16.2）
+            ProjectId = cliDefaults.ProjectId,
+            ProjectName = cliDefaults.ProjectName
         };
     }
 }

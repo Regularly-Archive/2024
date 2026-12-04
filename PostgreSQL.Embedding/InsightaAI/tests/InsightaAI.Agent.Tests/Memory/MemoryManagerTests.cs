@@ -100,6 +100,46 @@ public class MemoryManagerTests : IDisposable
     }
 
     [Fact]
+    public async Task SaveMemoryAsync_UntypedReferenceContent_WithHostProject_BindsAfterClassify()
+    {
+        // M2 回归（pi review）：模型省略 type 时工具层无法预判绑定，原实现绑定决策
+        // 先于自动分类——自动分类为 Reference 的内容带宿主身份时 ArgumentNullException。
+        // 修复后绑定决策在 Manager 内、分类之后进行：应成功绑定宿主项目而非抛异常。
+        var result = await _manager.SaveMemoryAsync(
+            TestUserId, "部署文档在 docs/deploy.md，链接见内部 wiki",
+            projectId: "e673e7a157ef", projectName: "InsightaAI");
+
+        Assert.Equal(MemoryType.Reference, result.Type);
+        Assert.Equal(MemoryScope.Team, result.Scope);
+        Assert.Equal("e673e7a157ef", result.ProjectId);
+    }
+
+    [Fact]
+    public async Task SaveMemoryAsync_UserType_WithHostProject_StaysUnbound()
+    {
+        // 绑定判据：user/feedback 是针对"我"的全局记忆，宿主身份不得绑定。
+        var result = await _manager.SaveMemoryAsync(
+            TestUserId, "我最喜欢的编程语言是 Python",
+            projectId: "e673e7a157ef", projectName: "InsightaAI");
+
+        Assert.Equal(MemoryType.User, result.Type);
+        Assert.Equal(MemoryScope.Private, result.Scope);
+        Assert.Null(result.ProjectId);
+    }
+
+    [Fact]
+    public async Task SaveMemoryAsync_UntypedUserContent_WithHostProject_StaysUnbound()
+    {
+        // 自动分类为 User 且带宿主身份：不得绑定（工具层无条件下传身份，Manager 兜底）。
+        var result = await _manager.SaveMemoryAsync(
+            TestUserId, "我的偏好是简洁回复",
+            projectId: "e673e7a157ef", projectName: "InsightaAI");
+
+        Assert.Equal(MemoryType.User, result.Type);
+        Assert.Null(result.ProjectId);
+    }
+
+    [Fact]
     public async Task SaveMemoryAsync_Should_ClassifyAsReference_WhenContainsDocument()
     {
         // Act

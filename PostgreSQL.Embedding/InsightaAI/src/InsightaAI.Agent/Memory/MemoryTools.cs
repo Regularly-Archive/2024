@@ -114,22 +114,12 @@ internal class SaveMemoryTool : ITool
         if (arguments.TryGetString("activation", out var activationValue) && activationValue is not null)
             Enum.TryParse<MemoryActivation>(activationValue.Replace("_", string.Empty), true, out activation);
 
-        // P5 宿主权威归属：project/reference 类型按宿主注入的项目身份绑定；user/feedback
-        // 保持 null（全局记忆，针对"我"而非项目）。模型提供的 project 参数已从 schema 删除，
-        // project 变量仅为兼容旧签名保留，恒为 null。
-        string? boundProjectId = null;
-        string? boundProjectName = null;
-        var resolvedType = type;
-        if (resolvedType is MemoryType.Project or MemoryType.Reference
-            && !string.IsNullOrWhiteSpace(context.ProjectId))
-        {
-            boundProjectId = context.ProjectId;
-            boundProjectName = context.ProjectName ?? context.ProjectId;
-        }
-
+        // P5 宿主权威归属：宿主身份无条件下传，由 SaveMemoryAsync 在自动分类完成后
+        // 决定是否绑定（仅 type ∈ project/reference 且宿主身份非空；user/feedback 保持
+        // null）。绑定决策不能在工具层做——模型省略 type 时此处类型未知（M2）。
         var entry = await _memoryManager.SaveMemoryAsync(
-            _userId, content, resolvedType, tags, "user_input", activation,
-            boundProjectId, boundProjectName, context.CancellationToken);
+            _userId, content, type, tags, "user_input", activation,
+            context.ProjectId, context.ProjectName, context.CancellationToken);
 
         // 检查是否被过滤
         if (entry.Source == "filtered")
@@ -433,29 +423,20 @@ internal class GetUserProfileTool : ITool
 
         Definition = new ToolDefinition
         {
+            // 用户画像纯 user 维度（AI 对用户的长期建模），与项目无关；P5 起不带 project 参数
             Name = Name,
-            Description = "获取用户偏好和项目上下文。返回用户的技术栈、沟通风格、项目信息等。",
+            Description = "获取用户偏好。返回用户的技术栈、沟通风格等长期画像。",
             Schema = JsonSerializer.SerializeToElement(new
             {
                 type = "object",
-                properties = new
-                {
-                    project = new
-                    {
-                        type = "string",
-                        description = "Current project name (optional, for fetching project-specific context)"
-                    }
-                }
+                properties = new { }
             })
         };
     }
 
     public async Task<ToolResult> ExecuteAsync(IDictionary<string, object> args, ToolExecutionContext context)
     {
-        var arguments = new ToolArgumentReader(Definition.Schema, args);
-        arguments.TryGetString("project", out var project);
-
-        var userContext = await _memoryManager.GetUserContextAsync(_userId, project, context.CancellationToken);
+        var userContext = await _memoryManager.GetUserContextAsync(_userId, context.CancellationToken);
 
         if (string.IsNullOrWhiteSpace(userContext))
         {

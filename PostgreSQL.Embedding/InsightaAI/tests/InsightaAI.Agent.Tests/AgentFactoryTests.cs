@@ -170,6 +170,42 @@ public sealed class AgentFactoryTests
     }
 
     [Fact]
+    public async Task CreateAsync_ProfileOverride_InheritsHostInjectedProjectIdentity()
+    {
+        // M1 回归（pi review）：ApplyProfile 的 with 白名单漏 ProjectId/ProjectName，
+        // 导致子代理 / ad-hoc / run --profile 项目身份为 null —— save_memory type=project
+        // 静默错绑 Private、type=reference 直接抛异常。宿主注入的身份必须穿透 profile 覆盖。
+        var storage = TestSessionStorage.CreateManager(Path.Combine(Path.GetTempPath(), "insighta-agent-profile-tests", Guid.NewGuid().ToString("N")));
+        using var loggerFactory = LoggerFactory.Create(_ => { });
+        using var llmClient = new MockLlmClient();
+        var factory = new AgentFactory(storage, loggerFactory, new InsightaAI.LLM.LlmClientFactory());
+        var profile = new AgentConfig
+        {
+            Id = "explorer",
+            Name = "Explorer",
+            Model = "test-model",
+            MaxToolRounds = 1
+        };
+
+        using var agent = await factory.CreateAsync(new AgentCreationOptions
+        {
+            Config = new CliConfig { PrimaryModel = "test/model", MaxToolRounds = 4 },
+            Auth = new AuthConfig(),
+            LlmClient = llmClient,
+            Model = new ModelEntry { ModelId = "test-model", MaxTokens = 128, ContextWindow = 4096 },
+            ToolRegistry = new ToolRegistry(),
+            SkillRegistry = new SkillRegistry(),
+            SummaryService = new SummaryService(new SummaryOptions { Model = "test/model", ClientFactory = _ => new MockLlmClient() }),
+            AgentConfigOverride = profile,
+            ProjectId = "e673e7a157ef",
+            ProjectName = "InsightaAI"
+        });
+
+        Assert.Equal("e673e7a157ef", agent.Config.ProjectId);
+        Assert.Equal("InsightaAI", agent.Config.ProjectName);
+    }
+
+    [Fact]
     public async Task CreateAsync_FactoryIsChannelAgnostic_NeverAttachesApprovalHook()
     {
         // 审批 hook 归通道所有者（chat 挂 TerminalPermissionHook / run 挂 IpcPermissionHook）——

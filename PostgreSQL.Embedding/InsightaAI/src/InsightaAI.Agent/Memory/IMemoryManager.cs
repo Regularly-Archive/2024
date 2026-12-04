@@ -72,11 +72,10 @@ public interface IMemoryManager
         CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// 获取用户上下文（合并画像和索引）
+    /// 获取用户上下文（合并画像和索引；纯 user 维度，不含项目过滤）
     /// </summary>
     Task<string> GetUserContextAsync(
         string userId,
-        string? currentProject = null,
         CancellationToken cancellationToken = default);
 
     /// <summary>
