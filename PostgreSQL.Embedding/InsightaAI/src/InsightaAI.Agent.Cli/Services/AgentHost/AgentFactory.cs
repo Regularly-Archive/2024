@@ -32,19 +32,19 @@ namespace InsightaAI.Agent.Cli.Services.AgentHost;
 /// </summary>
 public sealed class AgentFactory : IAgentFactory
 {
-    private readonly IMessageStorage _messageStorage;
+    private readonly ISessionManager _sessionManager;
     private readonly ILoggerFactory _loggerFactory;
     private readonly InsightaAI.LLM.LlmClientFactory _llmClientFactory;
 
     public AgentFactory(
-        IMessageStorage messageStorage,
+        ISessionManager sessionManager,
         ILoggerFactory loggerFactory,
         InsightaAI.LLM.LlmClientFactory llmClientFactory)
     {
-        ArgumentNullException.ThrowIfNull(messageStorage);
+        ArgumentNullException.ThrowIfNull(sessionManager);
         ArgumentNullException.ThrowIfNull(loggerFactory);
         ArgumentNullException.ThrowIfNull(llmClientFactory);
-        _messageStorage = messageStorage;
+        _sessionManager = sessionManager;
         _loggerFactory = loggerFactory;
         _llmClientFactory = llmClientFactory;
     }
@@ -66,6 +66,8 @@ public sealed class AgentFactory : IAgentFactory
             MaxTokens = options.Model.MaxTokens,
             MaxToolRounds = options.Config.MaxToolRounds,
             UserId = userId,
+            ProjectId = options.ProjectId,
+            ProjectName = options.ProjectName,
             WorkingDirectory = Directory.GetCurrentDirectory(),
             DenyRules = CreateDenyRules(options.Config.Security),
             ParallelToolExecution = options.Config.ParallelToolExecution,
@@ -185,7 +187,7 @@ public sealed class AgentFactory : IAgentFactory
             .WithMcpRegistry(effectiveMcpRegistry)
             .WithContextManager(contextManager)
             .WithMemoryManager(memoryManager)
-            .WithMessageStore(_messageStorage)
+            .WithSessionManager(_sessionManager)
             .WithLoggerFactory(_loggerFactory!) // 构造函数 ThrowIfNull 保证非空
             .ConfigureServices(services =>
             {
@@ -448,7 +450,10 @@ public sealed class AgentFactory : IAgentFactory
             MaxToolRounds = Math.Min(profile.MaxToolRounds, cliDefaults.MaxToolRounds),
             UserId = cliDefaults.UserId,
             WorkingDirectory = cliDefaults.WorkingDirectory,
-            DenyRules = cliDefaults.DenyRules
+            DenyRules = cliDefaults.DenyRules,
+            // 项目身份由宿主权威注入，子代理与 profile 一律继承（设计 §16.2）
+            ProjectId = cliDefaults.ProjectId,
+            ProjectName = cliDefaults.ProjectName
         };
     }
 }

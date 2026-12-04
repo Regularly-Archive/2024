@@ -6,6 +6,7 @@ using InsightaAI.Agent.Storage;
 using InsightaAI.Agent.Tools;
 using InsightaAI.Agent.Tools.BuiltIn;
 using InsightaAI.LLM.Abstractions;
+using InsightaAI.Tests.Shared;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 
@@ -19,7 +20,7 @@ public sealed class CliAgentRuntimeTests
 {
     private static CliAgentRuntime CreateRuntime(CliConfig? config = null, Func<AuthConfig, string?, ILlmClient>? clientFactory = null)
     {
-        var storage = new JsonlMessageStorage(Path.Combine(Path.GetTempPath(), "insighta-runtime-tests", Guid.NewGuid().ToString("N")));
+        var storage = TestSessionStorage.CreateManager(Path.Combine(Path.GetTempPath(), "insighta-runtime-tests", Guid.NewGuid().ToString("N")));
         return new CliAgentRuntime(
             config ?? new CliConfig(),
             storage,

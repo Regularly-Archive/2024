@@ -1,4 +1,4 @@
-using System.Text.Json;
+﻿using System.Text.Json;
 using System.Text;
 using Microsoft.Data.Sqlite;
 
@@ -14,6 +14,15 @@ public sealed class SqliteMemoryProvider : IMemoryProvider, IAsyncDisposable
     private readonly string _connectionString;
     private readonly SemaphoreSlim _initializationLock = new(1, 1);
     private volatile bool _initialized;
+
+    /// <summary>
+    /// Tags JSON 序列化配置：允许非 ASCII 字符（中文等）原样落库，避免 tags_json
+    /// 存成 \uXXXX 转义串导致人肉查库不可读。读取侧默认配置即可解析。
+    /// </summary>
+    private static readonly JsonSerializerOptions TagsJsonOptions = new()
+    {
+        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+    };
 
     public SqliteMemoryProvider(string? databasePath = null)
     {
@@ -40,7 +49,7 @@ public sealed class SqliteMemoryProvider : IMemoryProvider, IAsyncDisposable
         if (entry.Scope == MemoryScope.Private)
             ArgumentException.ThrowIfNullOrWhiteSpace(entry.UserId);
         if (entry.Scope == MemoryScope.Team)
-            ArgumentException.ThrowIfNullOrWhiteSpace(entry.Project);
+            ArgumentException.ThrowIfNullOrWhiteSpace(entry.ProjectId);
 
         if (entry.CreatedAt == default)
             entry.CreatedAt = DateTime.UtcNow;
@@ -54,10 +63,10 @@ public sealed class SqliteMemoryProvider : IMemoryProvider, IAsyncDisposable
         command.Transaction = transaction;
         command.CommandText = """
             INSERT INTO memory_entries (
-                id, user_id, name, description, content, type, scope, activation, tags_json, source, project,
+                id, user_id, name, description, content, type, scope, activation, tags_json, source, project_id, project_name,
                 created_at, updated_at, last_accessed_at, access_count)
             VALUES (
-                $id, $userId, $name, $description, $content, $type, $scope, $activation, $tagsJson, $source, $project,
+                $id, $userId, $name, $description, $content, $type, $scope, $activation, $tagsJson, $source, $projectId2, $projectName,
                 $createdAt, $updatedAt, $lastAccessedAt, $accessCount)
             ON CONFLICT(id) DO UPDATE SET
                 user_id = excluded.user_id,
@@ -69,7 +78,8 @@ public sealed class SqliteMemoryProvider : IMemoryProvider, IAsyncDisposable
                 activation = excluded.activation,
                 tags_json = excluded.tags_json,
                 source = excluded.source,
-                project = excluded.project,
+                project_id = excluded.project_id,
+                project_name = excluded.project_name,
                 updated_at = excluded.updated_at,
                 last_accessed_at = excluded.last_accessed_at,
                 access_count = excluded.access_count;
@@ -106,10 +116,14 @@ public sealed class SqliteMemoryProvider : IMemoryProvider, IAsyncDisposable
 
         await using var connection = await OpenConnectionAsync(cancellationToken);
         var command = connection.CreateCommand();
-        var scopeFilter = "(m.scope = $privateScope AND m.user_id = $userId)" +
-            (string.IsNullOrWhiteSpace(options.ProjectId)
-                ? string.Empty
-                : " OR (m.scope = $teamScope AND m.project = $projectId)");
+        // P5 搜索语义：省缺 project = 本人 Private 记忆 + 本人可见的 Team 记忆（既有默认可见性）；
+        // 显式 project = 严格过滤（uuid、名字、展示名三形态命中；project_name 由宿主写入回填）。
+        var projectMatch = "(m.project_id = $projectId OR m.project_name = $projectId)";
+        var scopeFilter = string.IsNullOrWhiteSpace(options.ProjectId)
+            ? "(m.scope = $privateScope AND m.user_id = $userId)" +
+              " OR (m.scope = $teamScope AND m.user_id = $userId)"
+            : "(m.scope = $teamScope AND " + projectMatch + ")" +
+              " OR (m.scope = $privateScope AND m.user_id = $userId AND " + projectMatch + ")";
         var typeFilter = options.Type.HasValue ? " AND m.type = $type" : string.Empty;
         var tagFilter = options.Tags is { Count: > 0 }
             ? " AND " + string.Join(" AND ", options.Tags.Select((_, index) =>
@@ -298,7 +312,7 @@ public sealed class SqliteMemoryProvider : IMemoryProvider, IAsyncDisposable
         var teamCount = string.IsNullOrWhiteSpace(projectId)
             ? 0
             : await CountMemoriesAsync(connection,
-                "scope = $scope AND project = $projectId", cancellationToken,
+                "scope = $scope AND project_id = $projectId", cancellationToken,
                 ("$scope", MemoryScope.Team.ToString()), ("$projectId", projectId));
 
         if (privateCount == 0 && teamCount == 0)
@@ -383,7 +397,8 @@ public sealed class SqliteMemoryProvider : IMemoryProvider, IAsyncDisposable
                     activation TEXT NOT NULL DEFAULT 'OnDemand',
                     tags_json TEXT NOT NULL,
                     source TEXT NOT NULL,
-                    project TEXT NULL,
+                    project_id TEXT NULL,
+                    project_name TEXT NULL,
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL,
                     last_accessed_at TEXT NULL,
@@ -399,7 +414,7 @@ public sealed class SqliteMemoryProvider : IMemoryProvider, IAsyncDisposable
                 CREATE INDEX IF NOT EXISTS idx_memory_private
                     ON memory_entries (user_id, scope, updated_at DESC);
                 CREATE INDEX IF NOT EXISTS idx_memory_team
-                    ON memory_entries (project, scope, updated_at DESC);
+                    ON memory_entries (project_id, scope, updated_at DESC);
 
                 CREATE VIRTUAL TABLE IF NOT EXISTS memory_fts USING fts5(
                     memory_id UNINDEXED,
@@ -413,6 +428,8 @@ public sealed class SqliteMemoryProvider : IMemoryProvider, IAsyncDisposable
             await command.ExecuteNonQueryAsync(cancellationToken);
             await EnsureColumnAsync(connection, "memory_entries", "activation",
                 "TEXT NOT NULL DEFAULT 'OnDemand'", cancellationToken);
+            await EnsureColumnAsync(connection, "memory_entries", "project_id", "TEXT NULL", cancellationToken);
+            await EnsureColumnAsync(connection, "memory_entries", "project_name", "TEXT NULL", cancellationToken);
             _initialized = true;
         }
         finally
@@ -500,9 +517,10 @@ public sealed class SqliteMemoryProvider : IMemoryProvider, IAsyncDisposable
         command.Parameters.AddWithValue("$type", entry.Type.ToString());
         command.Parameters.AddWithValue("$scope", entry.Scope.ToString());
         command.Parameters.AddWithValue("$activation", entry.Activation.ToString());
-        command.Parameters.AddWithValue("$tagsJson", JsonSerializer.Serialize(entry.Tags));
+        command.Parameters.AddWithValue("$tagsJson", JsonSerializer.Serialize(entry.Tags, TagsJsonOptions));
         command.Parameters.AddWithValue("$source", entry.Source);
-        command.Parameters.AddWithValue("$project", entry.Project ?? (object)DBNull.Value);
+        command.Parameters.AddWithValue("$projectId2", entry.ProjectId ?? (object)DBNull.Value);
+        command.Parameters.AddWithValue("$projectName", entry.ProjectName ?? (object)DBNull.Value);
         command.Parameters.AddWithValue("$createdAt", entry.CreatedAt.ToString("O"));
         command.Parameters.AddWithValue("$updatedAt", entry.UpdatedAt.ToString("O"));
         command.Parameters.AddWithValue("$lastAccessedAt", entry.LastAccessedAt?.ToString("O") ?? (object)DBNull.Value);
@@ -523,7 +541,8 @@ public sealed class SqliteMemoryProvider : IMemoryProvider, IAsyncDisposable
             Activation = Enum.Parse<MemoryActivation>(reader.GetString(reader.GetOrdinal("activation"))),
             Tags = JsonSerializer.Deserialize<List<string>>(reader.GetString(reader.GetOrdinal("tags_json"))) ?? [],
             Source = reader.GetString(reader.GetOrdinal("source")),
-            Project = reader.IsDBNull(reader.GetOrdinal("project")) ? null : reader.GetString(reader.GetOrdinal("project")),
+            ProjectId = reader.IsDBNull(reader.GetOrdinal("project_id")) ? null : reader.GetString(reader.GetOrdinal("project_id")),
+            ProjectName = reader.IsDBNull(reader.GetOrdinal("project_name")) ? null : reader.GetString(reader.GetOrdinal("project_name")),
             CreatedAt = DateTime.Parse(reader.GetString(reader.GetOrdinal("created_at"))),
             UpdatedAt = DateTime.Parse(reader.GetString(reader.GetOrdinal("updated_at"))),
             LastAccessedAt = reader.IsDBNull(reader.GetOrdinal("last_accessed_at"))
@@ -545,8 +564,12 @@ public sealed class SqliteMemoryProvider : IMemoryProvider, IAsyncDisposable
             return [];
 
         var command = connection.CreateCommand();
-        var scopeFilter = "(m.scope = $privateScope AND m.user_id = $userId)" +
-            (string.IsNullOrWhiteSpace(options.ProjectId) ? string.Empty : " OR (m.scope = $teamScope AND m.project = $projectId)");
+        // P5 搜索语义（短词回退路径）：与 FTS 主路径一致的省缺/显式 project 行为
+        var projectMatch = "(m.project_id = $projectId OR m.project_name = $projectId)";
+        var scopeFilter = string.IsNullOrWhiteSpace(options.ProjectId)
+            ? "(m.scope = $privateScope AND m.user_id = $userId) OR (m.scope = $teamScope AND m.user_id = $userId)"
+            : "(m.scope = $teamScope AND " + projectMatch + ")" +
+              " OR (m.scope = $privateScope AND m.user_id = $userId AND " + projectMatch + ")";
         var typeFilter = options.Type.HasValue ? " AND m.type = $type" : string.Empty;
         var matches = string.Join(" OR ", terms.Select((_, index) =>
             $"m.name LIKE $term{index} ESCAPE '^' OR m.description LIKE $term{index} ESCAPE '^' OR m.content LIKE $term{index} ESCAPE '^' OR m.tags_json LIKE $term{index} ESCAPE '^'"));
@@ -572,7 +595,7 @@ public sealed class SqliteMemoryProvider : IMemoryProvider, IAsyncDisposable
 
     private const string MemoryColumns = """
         m.id, m.user_id, m.name, m.description, m.content, m.type, m.scope, m.activation, m.tags_json,
-        m.source, m.project, m.created_at, m.updated_at, m.last_accessed_at, m.access_count
+        m.source, m.project_id, m.project_name, m.created_at, m.updated_at, m.last_accessed_at, m.access_count
         """;
 
     private static string BuildFtsQuery(string value)

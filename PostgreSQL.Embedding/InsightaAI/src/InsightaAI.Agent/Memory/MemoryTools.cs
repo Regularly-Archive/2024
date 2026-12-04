@@ -1,4 +1,4 @@
-using System.Text;
+﻿using System.Text;
 using System.Text.Json;
 using InsightaAI.Agent.Abstractions;
 using InsightaAI.Agent.Tools;
@@ -73,11 +73,6 @@ internal class SaveMemoryTool : ITool
                         type = "string",
                         description = "Comma-separated tag list. e.g. 'csharp,docker,optimization'. If not specified, auto-extracted."
                     },
-                    project = new
-                    {
-                        type = "string",
-                        description = "Associated project name (for team memories)."
-                    },
                     activation = new
                     {
                         type = "string",
@@ -115,14 +110,16 @@ internal class SaveMemoryTool : ITool
                 .ToList();
         }
 
-        arguments.TryGetString("project", out var project);
-
         var activation = MemoryActivation.OnDemand;
         if (arguments.TryGetString("activation", out var activationValue) && activationValue is not null)
             Enum.TryParse<MemoryActivation>(activationValue.Replace("_", string.Empty), true, out activation);
 
+        // P5 宿主权威归属：宿主身份无条件下传，由 SaveMemoryAsync 在自动分类完成后
+        // 决定是否绑定（仅 type ∈ project/reference 且宿主身份非空；user/feedback 保持
+        // null）。绑定决策不能在工具层做——模型省略 type 时此处类型未知（M2）。
         var entry = await _memoryManager.SaveMemoryAsync(
-            _userId, content, type, tags, "user_input", project, activation, context.CancellationToken);
+            _userId, content, type, tags, "user_input", activation,
+            context.ProjectId, context.ProjectName, context.CancellationToken);
 
         // 检查是否被过滤
         if (entry.Source == "filtered")
@@ -349,7 +346,7 @@ internal class SearchMemoryTool : ITool
                     project = new
                     {
                         type = "string",
-                        description = "Limit search to a specific project (for team memories)"
+                        description = "Limit search to a specific project (matches project id or name; omitted = search all of the user's memories)."
                     }
                 },
                 required = new[] { "query" }
@@ -374,6 +371,7 @@ internal class SearchMemoryTool : ITool
         }
 
         var maxResults = arguments.GetInt32("max_results", 5);
+        // P5：search 的 project 仍在 schema 中（显式过滤参数），TryGetString 安全。
         arguments.TryGetString("project", out var project);
 
         var memories = await _memoryManager.SearchRelevantMemoriesAsync(
@@ -425,29 +423,20 @@ internal class GetUserProfileTool : ITool
 
         Definition = new ToolDefinition
         {
+            // 用户画像纯 user 维度（AI 对用户的长期建模），与项目无关；P5 起不带 project 参数
             Name = Name,
-            Description = "获取用户偏好和项目上下文。返回用户的技术栈、沟通风格、项目信息等。",
+            Description = "获取用户偏好。返回用户的技术栈、沟通风格等长期画像。",
             Schema = JsonSerializer.SerializeToElement(new
             {
                 type = "object",
-                properties = new
-                {
-                    project = new
-                    {
-                        type = "string",
-                        description = "Current project name (optional, for fetching project-specific context)"
-                    }
-                }
+                properties = new { }
             })
         };
     }
 
     public async Task<ToolResult> ExecuteAsync(IDictionary<string, object> args, ToolExecutionContext context)
     {
-        var arguments = new ToolArgumentReader(Definition.Schema, args);
-        arguments.TryGetString("project", out var project);
-
-        var userContext = await _memoryManager.GetUserContextAsync(_userId, project, context.CancellationToken);
+        var userContext = await _memoryManager.GetUserContextAsync(_userId, context.CancellationToken);
 
         if (string.IsNullOrWhiteSpace(userContext))
         {

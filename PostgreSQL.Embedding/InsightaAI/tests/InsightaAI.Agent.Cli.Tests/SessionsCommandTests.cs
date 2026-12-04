@@ -1,15 +1,16 @@
 ﻿using InsightaAI.Agent.Cli.Commands;
 using InsightaAI.Agent.Cli.Services;
-using InsightaAI.Agent.Cli.Services.Sessions;
 using InsightaAI.Agent.Storage;
+using InsightaAI.Agent.Cli.Services.Sessions;
 using InsightaAI.LLM.Models;
+using InsightaAI.Tests.Shared;
 
 namespace InsightaAI.Agent.Cli.Tests;
 
 public class SessionsCommandTests : IDisposable
 {
     private readonly string _tempDir;
-    private readonly JsonlMessageStorage _storage;
+    private readonly ISessionManager _storage;
     private readonly JsonProjectStore _store;
     private readonly SessionsCommand _command;
 
@@ -17,7 +18,7 @@ public class SessionsCommandTests : IDisposable
     {
         _tempDir = Path.Combine(Path.GetTempPath(), "insighta-sess-" + Guid.NewGuid().ToString("N")[..12]);
         Directory.CreateDirectory(_tempDir);
-        _storage = new JsonlMessageStorage(Path.Combine(_tempDir, "sessions"));
+        _storage = TestSessionStorage.CreateManager(Path.Combine(_tempDir, "sessions"));
         _store = new JsonProjectStore(Path.Combine(_tempDir, "projects.json"));
         _command = new SessionsCommand(_storage, _store);
     }

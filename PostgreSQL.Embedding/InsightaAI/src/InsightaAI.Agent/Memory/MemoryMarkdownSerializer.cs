@@ -1,4 +1,4 @@
-using System.Text.RegularExpressions;
+﻿using System.Text.RegularExpressions;
 
 namespace InsightaAI.Agent.Memory;
 
@@ -12,7 +12,8 @@ public static class MemoryMarkdownSerializer
     {
         var tags = string.Join(", ", entry.Tags);
         var scope = entry.Scope.ToString().ToLowerInvariant();
-        var project = entry.Project ?? "";
+        // legacy front-matter 键 project 保留为 project_id（迁移期兼容 Markdown 事实源）
+        var project = entry.ProjectId ?? "";
         var lastAccessed = entry.LastAccessedAt?.ToString("O") ?? "";
 
         return $"""
@@ -49,7 +50,7 @@ public static class MemoryMarkdownSerializer
         };
 
         if (scope == MemoryScope.Team)
-            entry.Project = ownerOrProject;
+            entry.ProjectId = ownerOrProject;
         else
             entry.UserId = ownerOrProject;
 
@@ -68,7 +69,7 @@ public static class MemoryMarkdownSerializer
                 case "type" when Enum.TryParse<MemoryType>(value, true, out var type): entry.Type = type; break;
                 case "scope" when Enum.TryParse<MemoryScope>(value, true, out var parsedScope): entry.Scope = parsedScope; break;
                 case "activation" when Enum.TryParse<MemoryActivation>(value, true, out var activation): entry.Activation = activation; break;
-                case "project" when !string.IsNullOrEmpty(value): entry.Project = value; break;
+                case "project" when !string.IsNullOrEmpty(value): entry.ProjectId = value; break;
                 case "tags":
                     entry.Tags = value.Trim('[', ']')
                         .Split(',', StringSplitOptions.RemoveEmptyEntries)

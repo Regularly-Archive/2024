@@ -883,9 +883,20 @@ CliConfig (config.json) ←最终配置链路─ AgentFactory 映射 → AgentCo
 
 **设计文档**：`docs/architecture/mcp-oauth-auth-design.md`（2026-12-01，commit 8bbd54f）。为 MCP 服务器接入 OAuth 2.0 认证——当前 MCP 配置仅支持静态 header/环境变量传 key，不含授权流（授权码 + PKCE、token 刷新、多 server 凭据隔离）。实施时以设计文档为准，动手前先复核文档与当时代码的差异。
 
+### 57. Memory P5 收尾：低优先遗留（2026-12-04 pi review 发现）
+
+P5 项目内化主体已合入（87d3f1c + a8fdf76），pi 三路 review 的 4 Major 全部修复闭环；以下为刻意延后的低优先项：
+
+- **迁移脚本加固**（`tools/migrate-drop-legacy-project-column.py`）：preflight 校验 project_id 列存在（防半途失败进入三无状态）；备份前检查 `-wal`/`-shm` 残留（注释已承诺未实现）。
+- **EnsureSchema 顺序**（`SqliteMemoryProvider.cs`）：CREATE INDEX 目前在 EnsureColumnAsync 之前执行，若库处于「索引已删、列未加」的半迁移状态会砖死初始化；加列应挪到索引 DDL 前。
+- **Layer-4 团队记忆计数恒 0**（`Agent.cs:667` 附近）：GetMemoryIndexAsync 未传 projectId，注入的项目索引恒显示 0 team memories。
+- **模型残留 project 参数处理**：save_memory 残留 `project` 键当前硬报错（ToolArgumentReader 未声明键校验），可改为宽容吞并（模型缓存工具定义的过渡期摩擦）。
+- **Markdown 序列化丢 ProjectName**（`MemoryMarkdownSerializer.cs`）：front-matter 只写 project_id，ProjectName 丢失。
+- **Migrator 写的 Team 行 user_id='' 召回不可见**：默认召回谓词 `(scope=Team AND user_id=$userId)` 召不回空 user_id 的 Team 行（~91 条存量）；候选修复 = 召回谓词放行空 user_id 的 Team 行（Team 全员可见语义）或迁移回填。
+
 ## 当前优先级
 
-已完成（近期）：stop 判定 Step 1 + AgentFactory 通道无关化合入并完成自主实弹验证（2026-11-27，T1 轻推全链路 / T2 full_access / T3 resume 权限持久化 / T5c 对照组全部 PASS，报告 `D:\test\verify-20261127\REPORT.md`）；#49 chat ask_user 卡住闭环（串行 clamp + 实弹验收）；#38 sessions delete 文件锁（b2808d2）。更早完成项（#17/#12/#35/#36/#37/#41/#34 S1-P2、run Step 3、subagent 投影与单例化、审批透传 v1、实时状态通道）——清单见 git log 与 archives/TODO-archive.md。可观测性后续保留 Agent Dashboard Turn 指标、低基数指标评估和 Jaeger Drilldown（见 observability-design.md §8）。
+已完成（近期）：**Memory P5 项目内化（2026-12-03/04，一天半）**——save_memory 去 project 参数、宿主经 AgentCreationOptions→ToolExecutionContext 注入 ProjectId/ProjectName、绑定决策在 SaveMemoryAsync 分类后做、get_user_profile 纯 user 维度、tags 中文原样落库、legacy project 列下线（手动脚本 tools/migrate-drop-legacy-project-column.py）；pi 三路 review 4 Major 全修（ApplyProfile 继承、绑定时序、孤儿行清理、get_user_profile 去参），实弹三链路（写入/召回/更新）验收过；详见 memory-system-design.md §16 与提交 87d3f1c/a8fdf76。更早：stop 判定 Step 1 + AgentFactory 通道无关化合入并完成自主实弹验证（2026-11-27）；#49 chat ask_user 卡住闭环；#38 sessions delete 文件锁（b280d2）；#51 run 进程健壮性（2026-12-01，三轮 review）。
 
 1. Subagent 权限补齐（#34 S2）：per-agent deny patterns + 拒绝原因枚举化 + `insighta subagents` 命令面查漏；审批透传 run 侧 + chat 侧均已落地（#41），剩余为 #34 S2 本体与 run 级集成测试。
 2. Subagent 审批透传后续（#41）：chat 侧 Passthrough 已完成（2026-12-02，2465fb4，见 #41 明细）；剩 run 级自动化集成测试（RunProtocolTests 锁实弹路径，可将 2026-11-27 验证 driver `D:\test\verify-20261127\driver.py` 沉淀为测试资产）；config 命令面（元培手动）。desktop source 身份展示已完成（见 #41 明细）。
@@ -895,7 +906,7 @@ CliConfig (config.json) ←最终配置链路─ AgentFactory 映射 → AgentCo
 6. CLI 命令面与健壮性：#40 根 --help（2026-11-18 已修，当时清单未同步）、#29 chat 管道 stdin crash（2026-11-30 已修）、#53 StopDecision 换行符统一（2026-11-30 已修）均闭环；剩 #54 空会话目录惰性创建时机排查（低优先，chat crash 残留来源已实证）。#35 遗留 BOM 读取加固已于 #48 ReadAllBytesSafe 落地（2026-11-27 核实闭环）。
 7. 运行时用量：区分流式模型未返回 token usage 与真实的 0，并继续推进 #16 的用户、会话与模型用量审计设计。
 8. 可观测性：补充 Agent Dashboard 的 Turn 指标与 Jaeger Trace Drilldown；context compaction、每 Turn 工具链长度、AskUser 频率仅在确认语义后新增低基数指标。
-9. Memory 自动注入校准：基于已记录的候选与入选/淘汰原因，根据真实会话调整门槛与身份查询兜底策略。
+9. Memory 自动注入校准：基于已记录的候选与入选/淘汰原因，根据真实会话调整门槛与身份查询兜底策略；#57 P5 收尾低优先项（迁移脚本加固、EnsureSchema 顺序、Layer-4 计数、Migrator user_id 空串召回）。
 10. Hook：明确取消/中止场景的 Agent 事件契约。
 
 Agent 服务生命周期已完成当前阶段决策：私有 Provider 支持 Singleton/Transient，不支持 Scoped；见 `architecture/agent-service-lifetime.md`。

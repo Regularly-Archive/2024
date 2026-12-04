@@ -80,8 +80,13 @@ public class MemoryEntry
     [JsonPropertyName("source")]
     public string Source { get; set; } = "user_input"; // user_input, agent_inference, file_import
 
-    [JsonPropertyName("project")]
-    public string? Project { get; set; }
+    /// <summary>P5 宿主注入的项目 uuid（type ∈ project/reference 时由宿主填充；null=个人/全局记忆）。</summary>
+    [JsonPropertyName("project_id")]
+    public string? ProjectId { get; set; }
+
+    /// <summary>P5 冗余展示名，与 ProjectId 同源。</summary>
+    [JsonPropertyName("project_name")]
+    public string? ProjectName { get; set; }
 
     [JsonPropertyName("created_at")]
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;

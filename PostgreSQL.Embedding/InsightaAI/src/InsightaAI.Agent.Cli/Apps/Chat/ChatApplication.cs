@@ -1,4 +1,4 @@
-using InsightaAI.Agent;
+﻿using InsightaAI.Agent;
 using InsightaAI.Agent.Abstractions;
 using InsightaAI.Agent.Cli.Hooks;
 using InsightaAI.Agent.Cli.Commands;
@@ -41,9 +41,6 @@ namespace InsightaAI.Agent.Cli.Apps.Chat;
 /// </summary>
 public sealed class ChatApplication : IChatApplication
 {
-    // 项目注册表（~/.insighta/projects.json）：新建会话时按归一化 workdir upsert 并记录 ProjectId
-    private static readonly JsonProjectStore ProjectStore = new();
-
     private const string CommandExit = "/exit";
     private const string CommandQuit = "/quit";
     private const string CommandClear = "/clear";
@@ -57,7 +54,8 @@ public sealed class ChatApplication : IChatApplication
         new(CommandQuit, CliStrings.ChatSlashCommandQuitDescription)
     ];
 
-    private readonly IMessageStorage _storage;
+    private readonly ISessionManager _sessionManager;
+    private readonly IProjectStore _projectStore;
     private readonly IAgentFactory _agentFactory;
     private readonly InsightaAI.LLM.LlmClientFactory _llmClientFactory;
     private readonly CliConfig _config;
@@ -66,7 +64,8 @@ public sealed class ChatApplication : IChatApplication
     private readonly ChatRenderer _renderer = new();
 
     public ChatApplication(
-        IMessageStorage storage,
+        ISessionManager sessionManager,
+        IProjectStore projectStore,
         IAgentFactory agentFactory,
         InsightaAI.LLM.LlmClientFactory llmClientFactory,
         CliConfig config,
@@ -74,12 +73,13 @@ public sealed class ChatApplication : IChatApplication
         CliAgentRuntime? runtime = null,
         ILoggerFactory? loggerFactory = null)
     {
-        _storage = storage;
+        _sessionManager = sessionManager;
+        _projectStore = projectStore;
         _agentFactory = agentFactory;
         _llmClientFactory = llmClientFactory;
         _config = config;
         _bootstrap = bootstrap;
-        _runtime = runtime ?? new CliAgentRuntime(config, storage, agentFactory, llmClientFactory, loggerFactory: loggerFactory);
+        _runtime = runtime ?? new CliAgentRuntime(config, sessionManager, agentFactory, llmClientFactory, loggerFactory: loggerFactory);
     }
 
     /// <summary>
@@ -165,6 +165,10 @@ public sealed class ChatApplication : IChatApplication
         var summaryService = _runtime.CreateSummaryService(auth);
         var userId = AgentFactory.GetOrCreateUserId();
 
+        // P5 记忆项目内化：宿主权威解析项目身份（resume 按会话归属回查，新会话按 workDir upsert）
+        var project = await ResolveProjectAsync(session);
+        if (project != null) await _projectStore.TouchAsync(project.Id);
+
         // 创建 Agent（传入 sessionId 以注册会话记忆钩子）
         var agentOptions = new AgentCreationOptions
         {
@@ -178,6 +182,8 @@ public sealed class ChatApplication : IChatApplication
             McpRegistry = mcpRegistry,
             SessionId = session.SessionId,
             UserId = userId,
+            ProjectId = project?.Id,
+            ProjectName = project?.Name,
             ThinkingPreference = primaryThinking,
             PermissionPolicy = permissionPolicy
         };
@@ -344,7 +350,7 @@ public sealed class ChatApplication : IChatApplication
                 History = await session.GetLlmHistoryAsync()
             };
 
-            // 执行 Agent（消息持久化由 Agent 通过 IMessageStorage 自动处理）
+            // 执行 Agent（消息持久化由 Agent 经 ISessionManager 自动处理）
             await ExecuteAgentAsync(currentAgent, userInput, context);
         }
     }
@@ -483,6 +489,7 @@ public sealed class ChatApplication : IChatApplication
 
         // 用新模型重建 Agent（thinking 与启动/resume 同链：会话 override → 全局 model_defaults；
         // 非 default 档位必须随切换覆盖，否则新模型应用不到当前推理强度）
+        var project = await ResolveProjectAsync(session);
         var agentOptions = new AgentCreationOptions
         {
             Config = config,
@@ -495,6 +502,8 @@ public sealed class ChatApplication : IChatApplication
             McpRegistry = mcpRegistry,
             SessionId = session.SessionId,
             UserId = userId,
+            ProjectId = project?.Id,
+            ProjectName = project?.Name,
             ThinkingPreference = thinkingPreference,
             PermissionPolicy = permissionPolicy
         };
@@ -589,7 +598,7 @@ public sealed class ChatApplication : IChatApplication
 
         try
         {
-            // 消息持久化由 Agent 自动处理（通过 IMessageStorage）
+            // 消息持久化由 Agent 自动处理（经 ISessionManager）
             // 这里只负责渲染和展示
             await foreach (var agentEvent in agent.RunStreamAsync(userInput, context, cts.Token))
             {
@@ -674,7 +683,7 @@ public sealed class ChatApplication : IChatApplication
     {
         if (!string.IsNullOrEmpty(sessionId))
         {
-            var session = await ChatSession.LoadAsync(_storage, sessionId);
+            var session = await ChatSession.LoadAsync(_sessionManager, sessionId);
             if (session == null)
             {
                 _renderer.ShowError(CliStrings.Format("ChatSessionNotFoundFormat", sessionId));
@@ -687,13 +696,13 @@ public sealed class ChatApplication : IChatApplication
         if (continueLast)
         {
             var workDir = Directory.GetCurrentDirectory();
-            var record = await _storage.GetLastSessionForWorkDirAsync(workDir);
+            var record = await _sessionManager.GetLastSessionForWorkDirAsync(workDir);
             if (record == null)
             {
                 _renderer.ShowError(CliStrings.Format("ChatNoHistoryForWorkDirFormat", workDir));
                 return null;
             }
-            var session = await ChatSession.LoadAsync(_storage, record.Id);
+            var session = await ChatSession.LoadAsync(_sessionManager, record.Id);
             if (session == null)
             {
                 _renderer.ShowError(CliStrings.Format("ChatSessionCorruptedFormat", record.Id));
@@ -705,14 +714,27 @@ public sealed class ChatApplication : IChatApplication
         }
 
         var workDir2 = Directory.GetCurrentDirectory();
-        var project = await ProjectStore.UpsertAsync(workDir2);
+        var project = await _projectStore.UpsertAsync(workDir2);
         return await ChatSession.CreateAsync(
-            _storage,
+            _sessionManager,
             config.PrimaryModel,
             providerName,
             workDir2,
             project.Id,
             modelOverrides: null); // overrides 只存偏离全局的状态：新会话不快照全局默认（设计 §6.2 v2）
+    }
+
+    /// <summary>
+    /// P5 记忆项目内化：宿主权威解析当前项目身份。resume 会话按 ProjectId 精确回查
+    /// （项目被删则降级为 null，不误绑新项目）；新会话按 workDir Upsert（命中复用/未命中注册）。
+    /// </summary>
+    private async Task<ProjectRecord?> ResolveProjectAsync(ChatSession session)
+    {
+        if (session.ProjectId is { } pid)
+            return await _projectStore.ResolveAsync(pid);
+
+        var workDir = session.WorkDir ?? Directory.GetCurrentDirectory();
+        return await _projectStore.UpsertAsync(workDir);
     }
 
     private void RestoreWorkDir(string? workDir)

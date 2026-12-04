@@ -27,7 +27,7 @@ public sealed class CliInsightaSubagentAdapterTests : IDisposable
     public async Task InvokeAsync_NewChildSession_PersistsInvocationAndExcludesDelegate()
     {
         var parentTools = new ToolRegistry().Register(new NamedTool("delegate"));
-        var storage = new JsonlMessageStorage(_storagePath);
+        var storage = TestSessionStorage.CreateManager(_storagePath);
         var factory = new RecordingAgentFactory();
         var adapter = new CliInsightaSubagentAdapter(factory, storage, CreateLlmFactory());
 
@@ -50,7 +50,7 @@ public sealed class CliInsightaSubagentAdapterTests : IDisposable
     public async Task InvokeAsync_PassthroughWithChannel_RoutesAskUserThroughParentChannel()
     {
         var factory = new RecordingAgentFactory();
-        var adapter = new CliInsightaSubagentAdapter(factory, new JsonlMessageStorage(_storagePath), CreateLlmFactory());
+        var adapter = new CliInsightaSubagentAdapter(factory, TestSessionStorage.CreateManager(_storagePath), CreateLlmFactory());
         var template = CreateTemplate(new ToolRegistry());
         template.Config.Subagent.Approval = SubagentApprovalPolicy.Passthrough;
         var channel = new RecordingChannel();
@@ -82,7 +82,7 @@ public sealed class CliInsightaSubagentAdapterTests : IDisposable
     public async Task InvokeAsync_PassthroughWithoutChannel_DegradesToSilentNoOpAsk()
     {
         var factory = new RecordingAgentFactory();
-        var adapter = new CliInsightaSubagentAdapter(factory, new JsonlMessageStorage(_storagePath), CreateLlmFactory());
+        var adapter = new CliInsightaSubagentAdapter(factory, TestSessionStorage.CreateManager(_storagePath), CreateLlmFactory());
         var template = CreateTemplate(new ToolRegistry());
         template.Config.Subagent.Approval = SubagentApprovalPolicy.Passthrough;
 
@@ -131,7 +131,7 @@ public sealed class CliInsightaSubagentAdapterTests : IDisposable
     [Fact]
     public async Task InvokeAsync_ParentSessionCannotBeReusedAsChildSession()
     {
-        var storage = new JsonlMessageStorage(_storagePath);
+        var storage = TestSessionStorage.CreateManager(_storagePath);
         var parent = await storage.CreateSessionAsync("test-model", "test-provider", userId: "host-user");
         var adapter = new CliInsightaSubagentAdapter(new RecordingAgentFactory(), storage, CreateLlmFactory());
         var request = CreateRequest(new InsightaSubagentDefinition { Id = "reviewer", Name = "Reviewer" }) with
@@ -155,7 +155,7 @@ public sealed class CliInsightaSubagentAdapterTests : IDisposable
     [Fact]
     public async Task ChatSessionLoadAsync_HidesChildSession()
     {
-        var storage = new JsonlMessageStorage(_storagePath);
+        var storage = TestSessionStorage.CreateManager(_storagePath);
         var parent = await storage.CreateSessionAsync("test-model", "test-provider");
         var child = await storage.CreateSessionAsync(
             "test-model", "test-provider", parentSessionId: parent.Id);
@@ -174,7 +174,7 @@ public sealed class CliInsightaSubagentAdapterTests : IDisposable
             .Register(new NamedTool("read_file"))
             .Register(new NamedTool("grep"));
         var factory = new RecordingAgentFactory();
-        var adapter = new CliInsightaSubagentAdapter(factory, new JsonlMessageStorage(_storagePath), CreateLlmFactory());
+        var adapter = new CliInsightaSubagentAdapter(factory, TestSessionStorage.CreateManager(_storagePath), CreateLlmFactory());
         var request = CreateRequest(new InsightaSubagentDefinition
         {
             Id = "explorer",
@@ -193,7 +193,7 @@ public sealed class CliInsightaSubagentAdapterTests : IDisposable
     [Fact]
     public async Task InvokeAsync_Rejects_Requested_Tool_Outside_Definition()
     {
-        var storage = new JsonlMessageStorage(_storagePath);
+        var storage = TestSessionStorage.CreateManager(_storagePath);
         var adapter = new CliInsightaSubagentAdapter(
             new RecordingAgentFactory(), storage,
             CreateLlmFactory());
@@ -219,7 +219,7 @@ public sealed class CliInsightaSubagentAdapterTests : IDisposable
             .Register(new NamedTool("activate_skill"))
             .Register(new NamedTool("list_skills"));
         var factory = new RecordingAgentFactory();
-        var adapter = new CliInsightaSubagentAdapter(factory, new JsonlMessageStorage(_storagePath), CreateLlmFactory());
+        var adapter = new CliInsightaSubagentAdapter(factory, TestSessionStorage.CreateManager(_storagePath), CreateLlmFactory());
         var definition = new InsightaSubagentDefinition
         {
             Id = "reviewer",
@@ -244,7 +244,7 @@ public sealed class CliInsightaSubagentAdapterTests : IDisposable
         //锛堣 Rejects_Requested_Tool_Outside_Definition锛屽厛浜庡缓瀛愪細璇濆け璐ョ殑涓嶅彉寮忕敱鍏朵繚鐣欙級銆?
         var factory = new RecordingAgentFactory();
         var adapter = new CliInsightaSubagentAdapter(
-            factory, new JsonlMessageStorage(_storagePath), CreateLlmFactory());
+            factory, TestSessionStorage.CreateManager(_storagePath), CreateLlmFactory());
         var definition = new InsightaSubagentDefinition
         {
             Id = "reviewer",
@@ -266,7 +266,7 @@ public sealed class CliInsightaSubagentAdapterTests : IDisposable
         using var cancellation = new CancellationTokenSource();
         cancellation.Cancel();
         var adapter = new CliInsightaSubagentAdapter(
-            new RecordingAgentFactory(), new JsonlMessageStorage(_storagePath), CreateLlmFactory());
+            new RecordingAgentFactory(), TestSessionStorage.CreateManager(_storagePath), CreateLlmFactory());
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => adapter.InvokeAsync(
             CreateRequest(new InsightaSubagentDefinition { Id = "reviewer", Name = "Reviewer" }), cancellation.Token));
@@ -278,7 +278,7 @@ public sealed class CliInsightaSubagentAdapterTests : IDisposable
         // adapter 鍗曚緥鍖栵紙鍩哄骇璁捐 搂3.0锛夛細per-assembly 妯℃澘蹇呴』闅忚姹備紶閫掞紱
         // 缂哄け鏃跺惎鍔ㄥ嵆鎶ラ敊锛屼笌 InvocationId/UserId 鏍￠獙鍚屾 fail-fast銆?
         var adapter = new CliInsightaSubagentAdapter(
-            new RecordingAgentFactory(), new JsonlMessageStorage(_storagePath), CreateLlmFactory());
+            new RecordingAgentFactory(), TestSessionStorage.CreateManager(_storagePath), CreateLlmFactory());
 
         var request = CreateRequest(new InsightaSubagentDefinition { Id = "reviewer", Name = "Reviewer" }) with
         {
@@ -300,7 +300,7 @@ public sealed class CliInsightaSubagentAdapterTests : IDisposable
     {
         var progress = new RecordingProgressReporter();
         var adapter = new CliInsightaSubagentAdapter(
-            new RecordingAgentFactory(), new JsonlMessageStorage(_storagePath), CreateLlmFactory());
+            new RecordingAgentFactory(), TestSessionStorage.CreateManager(_storagePath), CreateLlmFactory());
 
         var result = await adapter.InvokeAsync(CreateRequest(
             new InsightaSubagentDefinition { Id = "reviewer", Name = "Reviewer" }) with
@@ -332,7 +332,7 @@ public sealed class CliInsightaSubagentAdapterTests : IDisposable
         var template = CreateTemplate(new ToolRegistry().Register(new ProgressReportingTool()));
         var adapter = new CliInsightaSubagentAdapter(
             factory,
-            new JsonlMessageStorage(_storagePath),
+            TestSessionStorage.CreateManager(_storagePath),
             CreateLlmFactory());
 
         await adapter.InvokeAsync(CreateRequest(new InsightaSubagentDefinition
@@ -354,7 +354,7 @@ public sealed class CliInsightaSubagentAdapterTests : IDisposable
     {
         var factory = new RecordingAgentFactory();
         var adapter = new CliInsightaSubagentAdapter(
-            factory, new JsonlMessageStorage(_storagePath), CreateLlmFactory());
+            factory, TestSessionStorage.CreateManager(_storagePath), CreateLlmFactory());
 
         await adapter.InvokeAsync(CreateRequest(new InsightaSubagentDefinition
         {
@@ -378,7 +378,7 @@ public sealed class CliInsightaSubagentAdapterTests : IDisposable
             LlmClient = new MockLlmClient(response: "parent switched model")
         };
         var factory = new RecordingAgentFactory();
-        var adapter = new CliInsightaSubagentAdapter(factory, new JsonlMessageStorage(_storagePath), CreateLlmFactory());
+        var adapter = new CliInsightaSubagentAdapter(factory, TestSessionStorage.CreateManager(_storagePath), CreateLlmFactory());
 
         await adapter.InvokeAsync(CreateRequest(new InsightaSubagentDefinition { Id = "reviewer", Name = "Reviewer" }, template));
 
@@ -393,7 +393,7 @@ public sealed class CliInsightaSubagentAdapterTests : IDisposable
         var config = CreateConfig();
         config.Models["test/reviewer"] = new ModelEntry { ModelId = "reviewer-model", MaxTokens = 64, ContextWindow = 2048 };
         var factory = new RecordingAgentFactory();
-        var storage = new JsonlMessageStorage(_storagePath);
+        var storage = TestSessionStorage.CreateManager(_storagePath);
         var adapter = new CliInsightaSubagentAdapter(factory, storage, CreateLlmFactory());
 
         var result = await adapter.InvokeAsync(CreateRequest(new InsightaSubagentDefinition

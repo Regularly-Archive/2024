@@ -1,17 +1,23 @@
 using InsightaAI.Agent.Storage;
 using InsightaAI.LLM.Models;
+using InsightaAI.Tests.Shared;
 
 namespace InsightaAI.Agent.Tests.Storage;
 
+/// <summary>
+/// JsonlMessageStore 序列化格式特有测试（正文族）。
+/// 门面语义契约测试（计数同步/分页/parent 过滤/WorkDir 匹配/删除顺序）已参数化迁至
+/// SessionManagerContractTests（索引族双实现 spec，P2）。
+/// </summary>
 public sealed class JsonlMessageStorageTests : IDisposable
 {
     private readonly string _tempDir;
-    private readonly JsonlMessageStorage _storage;
+    private readonly ISessionManager _storage;
 
     public JsonlMessageStorageTests()
     {
         _tempDir = Path.Combine(Path.GetTempPath(), $"insighta-storage-test-{Guid.NewGuid():N}");
-        _storage = new JsonlMessageStorage(_tempDir);
+        _storage = TestSessionStorage.CreateManager(_tempDir);
     }
 
     public void Dispose()
@@ -21,107 +27,6 @@ public sealed class JsonlMessageStorageTests : IDisposable
             try { Directory.Delete(_tempDir, recursive: true); }
             catch { /* Test cleanup must not hide assertion failures. */ }
         }
-    }
-
-    [Fact]
-    public async Task GetSessionsAsync_Should_ApplyOffsetAndLimit()
-    {
-        var sessions = new List<SessionRecord>();
-        for (var index = 0; index < 5; index++)
-        {
-            var session = await _storage.CreateSessionAsync("model", "provider");
-            session.UpdatedAt = DateTime.UtcNow.AddMinutes(index);
-            await _storage.UpdateSessionAsync(session);
-            sessions.Add(session);
-        }
-
-        var page = await _storage.GetSessionsAsync(offset: 1, limit: 2);
-
-        Assert.Equal(2, page.Count);
-        Assert.Equal(sessions[3].Id, page[0].Id);
-        Assert.Equal(sessions[2].Id, page[1].Id);
-    }
-
-    [Fact]
-    public async Task GetSessionsAsync_Should_ReturnEmpty_WhenOffsetExceedsCount()
-    {
-        await _storage.CreateSessionAsync("model", "provider");
-
-        var page = await _storage.GetSessionsAsync(offset: 1, limit: 10);
-
-        Assert.Empty(page);
-    }
-
-    [Fact]
-    public async Task CreateSessionAsync_ShouldPersistParentInvocationMetadata()
-    {
-        var session = await _storage.CreateSessionAsync(
-            "model", "provider", parentSessionId: "parent-session", parentInvocationId: "parent-invocation", invocationId: "child-invocation");
-
-        var loaded = await _storage.GetSessionAsync(session.Id);
-
-        Assert.NotNull(loaded);
-        Assert.Equal("parent-session", loaded!.ParentSessionId);
-        Assert.Equal("parent-invocation", loaded.ParentInvocationId);
-        Assert.Equal("child-invocation", loaded.InvocationId);
-    }
-
-    [Fact]
-    public async Task CreateSessionAsync_ShouldPersistProjectId_AndSurviveUpdates()
-    {
-        var session = await _storage.CreateSessionAsync("model", "provider", workDir: @"C:\demo", projectId: "abc123def456");
-        Assert.Equal("abc123def456", session.ProjectId);
-
-        // 读回（模拟宿主检索）
-        var reloaded = await _storage.GetSessionAsync(session.Id);
-        Assert.NotNull(reloaded);
-        Assert.Equal("abc123def456", reloaded!.ProjectId);
-
-        // 消息追加触发 SessionRecord 更新后 ProjectId 不应丢失
-        await _storage.AddMessageAsync(session.Id, new MessageRecord
-        {
-            Role = "user",
-            Content = [new TextContent { Text = "hi" }]
-        });
-        var afterMessage = await _storage.GetSessionAsync(session.Id);
-        Assert.NotNull(afterMessage);
-        Assert.Equal("abc123def456", afterMessage!.ProjectId);
-    }
-
-    [Fact]
-    public async Task UserVisibleSessionQueries_ShouldExcludeSubagentSessions()
-    {
-        var main = await _storage.CreateSessionAsync("model", "provider", workDir: "project");
-        main.UpdatedAt = DateTime.UtcNow.AddMinutes(-1);
-        await _storage.UpdateSessionAsync(main);
-
-        var child = await _storage.CreateSessionAsync(
-            "model", "provider", workDir: "project", parentSessionId: main.Id);
-
-        var sessions = await _storage.GetSessionsAsync();
-        var last = await _storage.GetLastSessionForWorkDirAsync("project");
-
-        Assert.Single(sessions);
-        Assert.Equal(main.Id, sessions[0].Id);
-        Assert.Equal(main.Id, last!.Id);
-        Assert.Null(await _storage.GetMainSessionAsync(child.Id));
-        Assert.NotNull(await _storage.GetSessionAsync(child.Id));
-    }
-
-    [Fact]
-    public async Task DeleteSessionAsync_Should_RemoveSessionAndMessageDirectory()
-    {
-        var session = await _storage.CreateSessionAsync("model", "provider");
-        await _storage.AddMessageAsync(session.Id, new MessageRecord
-        {
-            Role = "user",
-            Content = [new TextContent { Text = "test" }]
-        });
-
-        await _storage.DeleteSessionAsync(session.Id);
-
-        Assert.Null(await _storage.GetSessionAsync(session.Id));
-        Assert.False(Directory.Exists(Path.Combine(_tempDir, session.Id)));
     }
 
     [Fact]
@@ -180,38 +85,5 @@ public sealed class JsonlMessageStorageTests : IDisposable
         Assert.True(artifact.TryGetProperty("byteSize", out _));
         Assert.False(state.TryGetProperty("RetentionLevel", out _));
         Assert.False(artifact.TryGetProperty("ByteSize", out _));
-    }
-
-    [Fact]
-    public async Task GetLastSessionForWorkDirAsync_ShouldIgnoreTrailingSeparator()
-    {
-        var workDir = Path.Combine(_tempDir, "proj");
-        var session = await _storage.CreateSessionAsync("model", "provider");
-        session.WorkDir = workDir + Path.DirectorySeparatorChar;
-        await _storage.UpdateSessionAsync(session);
-
-        var found = await _storage.GetLastSessionForWorkDirAsync(workDir);
-
-        Assert.NotNull(found);
-        Assert.Equal(session.Id, found!.Id);
-    }
-
-    [Fact]
-    public async Task GetLastSessionForWorkDirAsync_ShouldIgnoreCase_OnWindows()
-    {
-        if (!OperatingSystem.IsWindows())
-        {
-            return;
-        }
-
-        var workDir = Path.Combine(_tempDir, "Proj");
-        var session = await _storage.CreateSessionAsync("model", "provider");
-        session.WorkDir = workDir.ToLowerInvariant();
-        await _storage.UpdateSessionAsync(session);
-
-        var found = await _storage.GetLastSessionForWorkDirAsync(workDir);
-
-        Assert.NotNull(found);
-        Assert.Equal(session.Id, found!.Id);
     }
 }

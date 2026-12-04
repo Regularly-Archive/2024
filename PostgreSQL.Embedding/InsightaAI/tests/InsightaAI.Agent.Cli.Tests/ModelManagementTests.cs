@@ -1,4 +1,4 @@
-﻿using InsightaAI.Agent.Cli.Commands;
+using InsightaAI.Agent.Cli.Commands;
 using InsightaAI.Agent.Cli.Models;
 using InsightaAI.Agent.Cli.Apps.Run;
 using InsightaAI.Agent.Cli.Services;
@@ -283,7 +283,7 @@ public class ModelManagementTests : IDisposable
     private RunHarness CreateRunHarness()
     {
         var root = Path.Combine(Path.GetTempPath(), "insighta-run-thinking-tests", Guid.NewGuid().ToString("N"));
-        var storage = new JsonlMessageStorage(root);
+        var storage = TestSessionStorage.CreateManager(root);
         // loggerFactory / llm 不 dispose：随 xUnit 测试进程回收，与 RunProtocolTests 的局部 using 生命周期等效
         var loggerFactory = LoggerFactory.Create(_ => { });
         var llm = new MockLlmClient(response: "run completed", shortCircuitTitleRequests: true);
@@ -304,6 +304,7 @@ public class ModelManagementTests : IDisposable
 
         var application = new RunApplication(
             storage,
+            new InsightaAI.Agent.Storage.JsonProjectStore(Path.Combine(root, "projects.json")),
             agentFactory,
             new InsightaAI.LLM.LlmClientFactory(),
             config,
@@ -316,7 +317,7 @@ public class ModelManagementTests : IDisposable
     {
         public RunHarness(
             RunApplication application,
-            JsonlMessageStorage storage,
+            ISessionManager storage,
             StringWriter output,
             string root)
         {
@@ -327,7 +328,7 @@ public class ModelManagementTests : IDisposable
         }
 
         public RunApplication Application { get; }
-        public JsonlMessageStorage Storage { get; }
+        public ISessionManager Storage { get; }
         public StringWriter Output { get; }
         private readonly string _root;
 

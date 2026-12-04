@@ -56,7 +56,7 @@ public sealed class AgentTodoRoundTripTests
                 ],
                 secondResponse: "List written."));
             services.AddSingleton(toolRegistry);
-            services.AddSingleton<IMessageStorage>(new JsonlMessageStorage(storageDir));
+            services.AddSingleton(TestSessionStorage.CreateManager(storageDir));
             services.AddSingleton<ITodoStore>(new SessionTodoStore(sessionsRoot));
             using var serviceProvider = services.BuildServiceProvider();
 
@@ -71,7 +71,7 @@ public sealed class AgentTodoRoundTripTests
                 TodoInjection = new InsightaAI.Agent.Context.SystemPrompt.TodoContextInjectionOptions()
             };
             var agent = new Agent(config, serviceProvider);
-            var storage = serviceProvider.GetRequiredService<IMessageStorage>();
+            var storage = serviceProvider.GetRequiredService<ISessionManager>();
             var session = await storage.CreateSessionAsync("test-model", "mock", workDir: storageDir);
 
             // Act：Turn 1——模型发起 write_todo，真实 Agent 执行并落盘
@@ -123,7 +123,7 @@ public sealed class AgentTodoRoundTripTests
                 registry.Register(new TodoTool());
                 return registry;
             });
-            resumeServices.AddSingleton<IMessageStorage>(new JsonlMessageStorage(storageDir));
+            resumeServices.AddSingleton(TestSessionStorage.CreateManager(storageDir));
             resumeServices.AddSingleton<ITodoStore>(new SessionTodoStore(sessionsRoot));
             using var resumeProvider = resumeServices.BuildServiceProvider();
             var resumedAgent = new Agent(config, resumeProvider);
@@ -175,7 +175,7 @@ public sealed class AgentTodoRoundTripTests
             var mockClient = new MockLlmClient(response: "Nothing to track yet.");
             services.AddSingleton<ILlmClient>(mockClient);
             services.AddSingleton(toolRegistry);
-            services.AddSingleton<IMessageStorage>(new JsonlMessageStorage(storageDir));
+            services.AddSingleton(TestSessionStorage.CreateManager(storageDir));
             services.AddSingleton<ITodoStore>(new SessionTodoStore(sessionsRoot));
             using var serviceProvider = services.BuildServiceProvider();
 
@@ -189,7 +189,7 @@ public sealed class AgentTodoRoundTripTests
                 TodoInjection = new InsightaAI.Agent.Context.SystemPrompt.TodoContextInjectionOptions()
             };
             var agent = new Agent(config, serviceProvider);
-            var storage = serviceProvider.GetRequiredService<IMessageStorage>();
+            var storage = serviceProvider.GetRequiredService<ISessionManager>();
             var session = await storage.CreateSessionAsync("test-model", "mock", workDir: storageDir);
 
             await foreach (var _ in agent.RunStreamAsync(
@@ -247,12 +247,12 @@ public sealed class AgentTodoRoundTripTests
             var mockClient = new MockLlmClient(response: "Acknowledged.");
             services.AddSingleton<ILlmClient>(mockClient);
             services.AddSingleton(toolRegistry);
-            services.AddSingleton<IMessageStorage>(new JsonlMessageStorage(storageDir));
+            services.AddSingleton(TestSessionStorage.CreateManager(storageDir));
             services.AddSingleton<ITodoStore>(store);
             using var serviceProvider = services.BuildServiceProvider();
 
             var agent = new Agent(config, serviceProvider);
-            var storage = serviceProvider.GetRequiredService<IMessageStorage>();
+            var storage = serviceProvider.GetRequiredService<ISessionManager>();
             var session = await storage.CreateSessionAsync("test-model", "mock", workDir: storageDir);
 
             // 外部写入（等价 desktop 直写 todos.json）：无任何工具调用、无消息历史痕迹

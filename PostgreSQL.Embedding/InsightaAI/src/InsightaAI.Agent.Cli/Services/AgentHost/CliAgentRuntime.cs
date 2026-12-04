@@ -30,7 +30,7 @@ namespace InsightaAI.Agent.Cli.Services.AgentHost;
 public sealed class CliAgentRuntime
 {
     private readonly CliConfig _config;
-    private readonly IMessageStorage _storage;
+    private readonly ISessionManager _sessionManager;
     private readonly IAgentFactory _agentFactory;
     private readonly InsightaAI.LLM.LlmClientFactory _llmClientFactory;
     private readonly Func<AuthConfig, string?, ILlmClient>? _clientFactory;
@@ -38,18 +38,18 @@ public sealed class CliAgentRuntime
 
     public CliAgentRuntime(
         CliConfig config,
-        IMessageStorage storage,
+        ISessionManager sessionManager,
         IAgentFactory agentFactory,
         InsightaAI.LLM.LlmClientFactory llmClientFactory,
         Func<AuthConfig, string?, ILlmClient>? clientFactory = null,
         Microsoft.Extensions.Logging.ILoggerFactory? loggerFactory = null)
     {
         ArgumentNullException.ThrowIfNull(config);
-        ArgumentNullException.ThrowIfNull(storage);
+        ArgumentNullException.ThrowIfNull(sessionManager);
         ArgumentNullException.ThrowIfNull(agentFactory);
         ArgumentNullException.ThrowIfNull(llmClientFactory);
         _config = config;
-        _storage = storage;
+        _sessionManager = sessionManager;
         _agentFactory = agentFactory;
         _llmClientFactory = llmClientFactory;
         _clientFactory = clientFactory;
@@ -151,10 +151,10 @@ public sealed class CliAgentRuntime
             UserId = template.UserId ?? AgentFactory.GetOrCreateUserId()
         };
 
-        _insightaAdapter ??= new CliInsightaSubagentAdapter(_agentFactory, _storage, _llmClientFactory);
+        _insightaAdapter ??= new CliInsightaSubagentAdapter(_agentFactory, _sessionManager, _llmClientFactory);
         // pi adapter 同样无应用级以外的状态（options + storage），一并 runtime 级缓存
         _piAdapter ??= new CliPiSubagentAdapter(
-            storage: _storage,
+            sessionManager: _sessionManager,
             logger: _loggerFactory?.CreateLogger<CliPiSubagentAdapter>());
         var dispatcher = new SubagentDispatcher([_insightaAdapter, _piAdapter]);
         var catalog = new LocalSubagentDefinitionStore();

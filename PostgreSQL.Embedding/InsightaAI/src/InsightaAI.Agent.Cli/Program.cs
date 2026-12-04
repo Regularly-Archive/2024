@@ -45,7 +45,34 @@ public class Program
         hostBuilder.Logging.AddSerilog(Log.Logger, dispose: false);
         hostBuilder.Services.AddSingleton(cliConfig);
         hostBuilder.Services.AddSingleton(bootstrap);
-        hostBuilder.Services.AddSingleton<IMessageStorage, JsonlMessageStorage>();
+        // 会话存储（session-storage-sqlite-design §6.3 切换策略）：索引族已切 SQLite
+        // （insighta.db，WAL），正文族保持 JSONL（messages.jsonl 直读协议冻结，desktop 依赖），
+        // 会话目录族不变（~/.insighta/sessions/{id}/）。
+        // m2：ISessionStore/IMessageStore/ISessionDirectoryProvider 不进公共容器——
+        // ISessionManager 是唯一公共面，防越级消费；实现经工厂显式组装（与 TestSessionStorage 同构）。
+        hostBuilder.Services.AddSingleton<ISessionManager>(sp =>
+        {
+            var insightaRoot = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".insighta");
+            var sessionsRoot = Path.Combine(insightaRoot, "sessions");
+            return new SessionManager(
+                new SqliteSessionStore(
+                    Path.Combine(insightaRoot, "insighta.db"),
+                    sp.GetRequiredService<ILogger<SqliteSessionStore>>()),
+                new JsonlMessageStore(sessionsRoot),
+                new DefaultSessionDirectoryProvider(sessionsRoot));
+        });
+        // 项目注册表：与 sessions 同库（insighta.db projects 表，P3 已迁移存量）。
+        // 应用层（Chat/Run）经构造注入 IProjectStore——不感知 jsonl/SQLite 存储细节；
+        // 旧的 JsonProjectStore 静态实例已移除（projects.json 已被 P3 归档为 .migrated）。
+        hostBuilder.Services.AddSingleton<IProjectStore>(sp =>
+        {
+            var insightaRoot = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".insighta");
+            return new SqliteProjectStore(
+                Path.Combine(insightaRoot, "insighta.db"),
+                sp.GetRequiredService<ILogger<SqliteProjectStore>>());
+        });
         hostBuilder.Services.AddScoped<IAgentFactory, AgentFactory>();
         hostBuilder.Services.AddScoped<IChatApplication, ChatApplication>();
         hostBuilder.Services.AddScoped<RunApplication>();

@@ -383,6 +383,17 @@ Default IPC run 派生的任何子进程都不得继承宿主 stdin：spawn 必�
 - 一次性基线修复（dotnet format 默认 severity）：67 文件机械格式归一 + 6 个 xUnit 警告；其中 xUnit1031（`.Result` 阻塞）无 code fix，AgentTests.cs 两处 + SessionsCommandTests.cs 一处手动改 `async Task` + `await`。
 - 工作流约定：改完代码 → 全量单测 + `.\lint-insighta.ps1` 双绿即收工。
 
+### Memory 项目内化 P5（2026-12-03/04，87d3f1c + a8fdf76）
+
+- **save_memory 去 project 参数**：模型零感知，宿主经 `AgentCreationOptions.ProjectId/ProjectName` → `ToolExecutionContext` 注入（type ∈ project/reference 时绑定）；search_memory 显式 project 过滤匹配 `project_id OR project_name`，省缺 = 全量召回。
+- **绑定决策在 `SaveMemoryAsync` 分类之后**（M2 教训）：工具层无条件下传宿主身份，Manager 对 user/feedback 强制不绑——绑定先于自动分类会对含「文档/链接」的无 type 内容抛 ArgumentNullException。
+- **ApplyProfile 必须携带 ProjectId/ProjectName**（M1 教训）：`with` 白名单漏属性 = 子代理/ad-hoc/run --profile 项目身份全 null，测试全绿也发现不了（缺的是属性传递不是行为）；回归测试 `CreateAsync_ProfileOverride_InheritsHostInjectedProjectIdentity` 锁定。
+- **get_user_profile 纯 user 维度**：用户画像与项目无关，project 参数整体删除（元培拍板），索引聚合不做项目过滤。
+- **tags 中文原样落库**：序列化用 `UnsafeRelaxedJsonEscaping`，告别 `\uXXXX`；存量转义行无功能影响、未刷。
+- **legacy `project` 列下线**：`MemoryEntry.Project` 删除，仅 ProjectId/ProjectName；运行时 EnsureSchema 只加列不删列，下线走手动脚本 `tools/migrate-drop-legacy-project-column.py`——**SQLite DROP COLUMN 遇索引引用直接报错**，必须先 DROP INDEX（idx_memory_team）→ DROP COLUMN → 按 `(project_id, scope, updated_at DESC)` 重建索引。
+- **运行时 FTS 一致性**：Save/Update/Delete 全部「同事务 + 先删后插」，主表与 FTS 无双写窗口；直写 SQL 绕过管道需手动同步 FTS（运维坑）。
+- pi 三路并行 review（memory 存储 / 注入链 / 测试文档）4 Major 全修；实弹写入/召回/更新三链路独立进程验证通过。低优先遗留记 TODO #57。设计见 memory-system-design.md §16。
+
 ### CLI 项目目录与命名空间重构（refactor/cli-services-organization，2026-12-02/03，9 提交 e914c01 … 31b2862）
 
 - **规则**：目录 = 命名空间；**通道私有的实现归通道目录**（`Apps/{Chat,Run}`）；`Hooks/` 只放通道无关 hook；`Services/` 只放通道无关接线；`UI/` 是可复用的呈现原语。设计文档 `docs/architecture/cli-services-organization-design.md`（§3 目标树、§3.1 归属规则、§3.2 撞名、§5 阶段与核对纪律、§6 明确不做）。
@@ -425,7 +436,7 @@ Default IPC run 派生的任何子进程都不得继承宿主 stdin：spawn 必�
 2. **审批透传后续（#41）** — run 级自动化集成测试（RunProtocolTests 锁实弹路径）；chat 侧 Passthrough 已完成（2026-12-02，2465fb4，见「Subagent 审批透传」节）；config 命令面（元培手动）。desktop source 身份展示已完成。
 3. **desktop §5 接线（另库）——已完成**（元培 2026-11-19 确认基于 details 消费）；start 占位判名点已随 delegate 合并改为数组优先（见「工具面收束」节）。剩余：回放旧会话的 delegate_batch 帧已有兜底，无需额外工作。
 4. **CLI 命令面与健壮性** — #40 根 --help（2026-11-18 已修，当时清单未同步）、#29 chat 管道 stdin crash（2026-11-30 已修）、#53 StopDecision 注入文本换行符（2026-11-30 已修）、#38 sessions delete 文件锁提示（b2808d2）、#35 BOM 加固（#48 ReadAllBytesSafe 已闭环）；剩余 #54 空会话目录惰性创建时机排查（低优先）。
-5. **Memory 自动注入校准** — 用本地候选筛选日志和真实会话调整初始覆盖门槛。
+5. **Memory 自动注入校准** — 用本地候选筛选日志和真实会话调整初始覆盖门槛；#57 P5 收尾低优先项（迁移脚本 preflight、EnsureSchema 顺序、Layer-4 团队计数、Migrator Team 行 user_id 空串召回不可见）。
 6. **Hook 事件契约** — 细化取消/中止场景（`DoneReason.Aborted`、`OperationCanceledException`）。
 7. **Telemetry** — Agent Dashboard 补 Turn 指标、Jaeger Trace Drilldown；低基数行为指标（工具链长度、AskUser 频率、compaction）确认语义后新增。
 8. **运行时用量** — 区分流式模型未返回 token usage 与真实的 0。
@@ -436,6 +447,8 @@ Default IPC run 派生的任何子进程都不得继承宿主 stdin：spawn 必�
 Agent 服务生命周期已明确：当前 Agent 私有 Provider 只支持 Singleton 和 Transient，不支持 Scoped；约定见 `docs/architecture/agent-service-lifetime.md`。
 
 ## 最近验证
+
+- 2026-12-04：Memory P5 项目内化收口——构建 0 错误 / 全量 636 全绿（Agent.Tests，含 M1/M2 回归 4 项）/ lint EXIT=0。pi 三路并行 review（memory 存储 / 注入链 / 测试文档）4 Major 全修：ApplyProfile 继承 ProjectId、绑定决策挪进 SaveMemoryAsync（分类后）、get_user_profile 去参、孤儿 Team 行清理（1 删 2 转 User）。实弹三链路独立进程验证：save 中文 tags 原样落库 / 新会话 search_memory 命中（score 0.89）/ update_memory 按 id 原地更新无重复。存量库手动迁移（DROP COLUMN + idx_memory_team 重建）完成。**教训记录**：①「测试全绿 ≠ 设计正确」——M1 属性传递缺失在绿测试下藏了一天；②SQLite DROP COLUMN 遇索引引用直接报错（我先判断反了，被元培实跑纠正）；③`git add -A` 在父仓多嵌入仓库环境会误 stage gitlink。
 
 - 2026-12-03：CLI 目录与命名空间重构 7 阶段收口——每阶段构建 0 错误 / 全量 1195 全绿（Agent 607 / Cli 290 / Subagents 96 / LLM 151 / Orch 51）/ lint 过，并对照设计文档 §3 零漂移（29 rename 全 R）。非交互冒烟：管理命令 exit=0；`run` 实弹 PONG（run.completed reason=natural，落盘 id 与事件 messageId 一致）。附带确认 `workbuddy/auto` 不支持 `--thinking off` 直接 failed（预期行为）与 `config get` 无参 exit=1 为分支前既有行为（旧产物 A/B 对照）。chat 交互冒烟通过（元培 2026-12-03 人工验收，覆盖 TerminalPermissionHook / TerminalSubagentChannel 新位置）。
 

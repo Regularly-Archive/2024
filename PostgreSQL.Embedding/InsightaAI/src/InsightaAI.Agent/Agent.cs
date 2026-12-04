@@ -1,4 +1,4 @@
-using InsightaAI.Agent.Abstractions;
+﻿using InsightaAI.Agent.Abstractions;
 using InsightaAI.Agent.Context;
 using InsightaAI.Agent.Context.Compaction;
 using InsightaAI.Agent.Hooks;
@@ -32,7 +32,7 @@ public class Agent : IDisposable
     private readonly McpRegistry? _mcpRegistry;
     private readonly IContextManager? _contextManager;
     private readonly IMemoryManager? _memoryManager;
-    private readonly IMessageStorage? _messageStorage;
+    private readonly ISessionManager? _sessionManager;
     private readonly List<IToolHook> _toolHooks = [];
     private readonly List<IAgentEventHook> _agentHooks = [];
     private readonly List<IUserPromptEventHook> _userPromptHooks = [];
@@ -68,7 +68,7 @@ public class Agent : IDisposable
         McpRegistry? mcpRegistry = null,
         IContextManager? contextManager = null,
         IMemoryManager? memoryManager = null,
-        IMessageStorage? messageStorage = null)
+        ISessionManager? sessionManager = null)
     {
         ArgumentNullException.ThrowIfNull(config);
         ArgumentNullException.ThrowIfNull(llmClient);
@@ -82,7 +82,7 @@ public class Agent : IDisposable
         _mcpRegistry = mcpRegistry;
         _contextManager = contextManager;
         _memoryManager = memoryManager;
-        _messageStorage = messageStorage;
+        _sessionManager = sessionManager;
 
         // 构建内部 ServiceProvider，让 Hook / Tool 可按需解析服务
         var services = new ServiceCollection();
@@ -93,6 +93,7 @@ public class Agent : IDisposable
         if (_mcpRegistry != null) services.AddSingleton(_mcpRegistry);
         if (_contextManager != null) services.AddSingleton(_contextManager);
         if (_memoryManager != null) services.AddSingleton(_memoryManager);
+        if (_sessionManager != null) services.AddSingleton(_sessionManager);
         _serviceProvider = services.BuildServiceProvider();
         _logger = NullLogger<Agent>.Instance;
 
@@ -132,7 +133,7 @@ public class Agent : IDisposable
         _mcpRegistry = serviceProvider.GetService<McpRegistry>();
         _contextManager = serviceProvider.GetService<IContextManager>();
         _memoryManager = serviceProvider.GetService<IMemoryManager>();
-        _messageStorage = serviceProvider.GetService<IMessageStorage>();
+        _sessionManager = serviceProvider.GetService<ISessionManager>();
         _logger = serviceProvider.GetService<ILogger<Agent>>() ?? NullLogger<Agent>.Instance;
 
         // 注册 activate_skill 工具
@@ -711,14 +712,14 @@ public class Agent : IDisposable
 
         // 设置消息持久化回调（在 history 之后、user message 之前）
         // 这样只有新增的消息会被持久化，历史消息不会重复存储
-        if (_messageStorage != null)
+        if (_sessionManager != null)
         {
             loopContext.OnMessageAddedAsync = async msg =>
             {
                 // 系统消息不持久化（运行时构建的 prompt）
                 if (msg.Role == MessageRole.System) return;
                 var record = msg.ToMessageRecord(sessionId);
-                await _messageStorage.AddMessageAsync(sessionId, record);
+                await _sessionManager.AddMessageAsync(sessionId, record);
             };
         }
 
@@ -758,15 +759,14 @@ public class Agent : IDisposable
                     break;
 
                 case AgentContextCompactedEvent compactedEvt:
-                    if (_messageStorage != null && compactedEvt.CompactedMessages is { Length: > 0 } compacted)
+                    if (_sessionManager != null && compactedEvt.CompactedMessages is { Length: > 0 } compacted)
                     {
-                        await _messageStorage.ClearMessagesAsync(sessionId);
-                        foreach (var msg in compacted)
-                        {
-                            if (msg.Role == MessageRole.System) continue;
-                            var record = msg.ToMessageRecord(sessionId);
-                            await _messageStorage.AddMessageAsync(sessionId, record);
-                        }
+                        // 批量替换（一次清空 + 一次计数校正），计数同步由 SessionManager 编排
+                        var records = compacted
+                            .Where(m => m.Role != MessageRole.System)
+                            .Select(m => m.ToMessageRecord(sessionId))
+                            .ToList();
+                        await _sessionManager.ReplaceMessagesAsync(sessionId, records);
                     }
                     break;
 
@@ -844,6 +844,8 @@ public class Agent : IDisposable
             AgentId = _config.Id,
             ToolCallId = toolCall.Id,
             SessionId = sessionId,
+            ProjectId = _config.ProjectId,
+            ProjectName = _config.ProjectName,
             CancellationToken = cancellationToken,
             Progress = progress,
             Events = events,

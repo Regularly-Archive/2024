@@ -3,6 +3,7 @@ using System.Reflection;
 using System.Text.Json;
 using InsightaAI.Agent.Abstractions;
 using InsightaAI.Agent.Cli.Hooks;
+using InsightaAI.Tests.Shared;
 using InsightaAI.Agent.Cli.Models;
 using InsightaAI.Agent.Cli.Services;
 using InsightaAI.Agent.Cli.Apps.Chat;
@@ -59,7 +60,7 @@ public sealed class AgentFactoryTests
         };
         ActivitySource.AddActivityListener(activityListener);
 
-        var storage = new JsonlMessageStorage(Path.Combine(Path.GetTempPath(), "insighta-agent-factory-tests", Guid.NewGuid().ToString("N")));
+        var storage = TestSessionStorage.CreateManager(Path.Combine(Path.GetTempPath(), "insighta-agent-factory-tests", Guid.NewGuid().ToString("N")));
         // 模拟真实 CLI 流程：先创建会话（生成会话目录），再创建 Agent，确保 Agent 写消息时目录已存在
         var session = await storage.CreateSessionAsync("test-model", "test-provider");
         var servicesResolved = false;
@@ -72,7 +73,7 @@ public sealed class AgentFactoryTests
             {
                 servicesResolved =
                     context.Services?.GetService<AgentConfig>() is not null &&
-                    ReferenceEquals(context.Services.GetService<IMessageStorage>(), storage) &&
+                    ReferenceEquals(context.Services.GetService<ISessionManager>(), storage) &&
                     context.Services.GetService<IMemoryManager>() is not null &&
                     context.Services.GetService<IEnvironmentVariableReader>()?.Get("TEST_AGENT_ENV") == "configured";
                 return Task.FromResult(ToolResult.FromText("inspected"));
@@ -134,7 +135,7 @@ public sealed class AgentFactoryTests
     [Fact]
     public async Task CreateAsync_ShouldUseValidatedProfileIdentityButKeepCliSecurity()
     {
-        var storage = new JsonlMessageStorage(Path.Combine(Path.GetTempPath(), "insighta-agent-profile-tests", Guid.NewGuid().ToString("N")));
+        var storage = TestSessionStorage.CreateManager(Path.Combine(Path.GetTempPath(), "insighta-agent-profile-tests", Guid.NewGuid().ToString("N")));
         using var loggerFactory = LoggerFactory.Create(_ => { });
         using var llmClient = new MockLlmClient();
         var factory = new AgentFactory(storage, loggerFactory, new InsightaAI.LLM.LlmClientFactory());
@@ -169,11 +170,47 @@ public sealed class AgentFactoryTests
     }
 
     [Fact]
+    public async Task CreateAsync_ProfileOverride_InheritsHostInjectedProjectIdentity()
+    {
+        // M1 回归（pi review）：ApplyProfile 的 with 白名单漏 ProjectId/ProjectName，
+        // 导致子代理 / ad-hoc / run --profile 项目身份为 null —— save_memory type=project
+        // 静默错绑 Private、type=reference 直接抛异常。宿主注入的身份必须穿透 profile 覆盖。
+        var storage = TestSessionStorage.CreateManager(Path.Combine(Path.GetTempPath(), "insighta-agent-profile-tests", Guid.NewGuid().ToString("N")));
+        using var loggerFactory = LoggerFactory.Create(_ => { });
+        using var llmClient = new MockLlmClient();
+        var factory = new AgentFactory(storage, loggerFactory, new InsightaAI.LLM.LlmClientFactory());
+        var profile = new AgentConfig
+        {
+            Id = "explorer",
+            Name = "Explorer",
+            Model = "test-model",
+            MaxToolRounds = 1
+        };
+
+        using var agent = await factory.CreateAsync(new AgentCreationOptions
+        {
+            Config = new CliConfig { PrimaryModel = "test/model", MaxToolRounds = 4 },
+            Auth = new AuthConfig(),
+            LlmClient = llmClient,
+            Model = new ModelEntry { ModelId = "test-model", MaxTokens = 128, ContextWindow = 4096 },
+            ToolRegistry = new ToolRegistry(),
+            SkillRegistry = new SkillRegistry(),
+            SummaryService = new SummaryService(new SummaryOptions { Model = "test/model", ClientFactory = _ => new MockLlmClient() }),
+            AgentConfigOverride = profile,
+            ProjectId = "e673e7a157ef",
+            ProjectName = "InsightaAI"
+        });
+
+        Assert.Equal("e673e7a157ef", agent.Config.ProjectId);
+        Assert.Equal("InsightaAI", agent.Config.ProjectName);
+    }
+
+    [Fact]
     public async Task CreateAsync_FactoryIsChannelAgnostic_NeverAttachesApprovalHook()
     {
         // 审批 hook 归通道所有者（chat 挂 TerminalPermissionHook / run 挂 IpcPermissionHook）——
         // factory 无论交互与否都不挂任何审批 hook；SecurityPolicyHook 是唯一无条件底线。
-        var storage = new JsonlMessageStorage(Path.Combine(Path.GetTempPath(), "insighta-agent-permission-tests", Guid.NewGuid().ToString("N")));
+        var storage = TestSessionStorage.CreateManager(Path.Combine(Path.GetTempPath(), "insighta-agent-permission-tests", Guid.NewGuid().ToString("N")));
         using var loggerFactory = LoggerFactory.Create(_ => { });
         using var llmClient = new MockLlmClient();
         var factory = new AgentFactory(storage, loggerFactory, new InsightaAI.LLM.LlmClientFactory());
@@ -201,7 +238,7 @@ public sealed class AgentFactoryTests
     {
         // 对称断言：交互会话的审批 hook 由 ChatApplication.CreateAgentAsync 在应用层挂载，
         // factory 不因 IsInteractiveSession=true 回归挂载行为（通道无关性锁双向）。
-        var storage = new JsonlMessageStorage(Path.Combine(Path.GetTempPath(), "insighta-agent-permission-interactive-tests", Guid.NewGuid().ToString("N")));
+        var storage = TestSessionStorage.CreateManager(Path.Combine(Path.GetTempPath(), "insighta-agent-permission-interactive-tests", Guid.NewGuid().ToString("N")));
         using var loggerFactory = LoggerFactory.Create(_ => { });
         using var llmClient = new MockLlmClient();
         var factory = new AgentFactory(storage, loggerFactory, new InsightaAI.LLM.LlmClientFactory());
@@ -228,7 +265,7 @@ public sealed class AgentFactoryTests
     [Fact]
     public async Task CreateAsync_Subagent_ShouldForceParallelToolExecution()
     {
-        var storage = new JsonlMessageStorage(Path.Combine(Path.GetTempPath(), "insighta-agent-parallel-tests", Guid.NewGuid().ToString("N")));
+        var storage = TestSessionStorage.CreateManager(Path.Combine(Path.GetTempPath(), "insighta-agent-parallel-tests", Guid.NewGuid().ToString("N")));
         using var loggerFactory = LoggerFactory.Create(_ => { });
         using var llmClient = new MockLlmClient();
         var factory = new AgentFactory(storage, loggerFactory, new InsightaAI.LLM.LlmClientFactory());
@@ -251,7 +288,7 @@ public sealed class AgentFactoryTests
     [Fact]
     public async Task CreateAsync_SubagentWithProfile_ShouldForceParallelToolExecution()
     {
-        var storage = new JsonlMessageStorage(Path.Combine(Path.GetTempPath(), "insighta-agent-parallel-profile-tests", Guid.NewGuid().ToString("N")));
+        var storage = TestSessionStorage.CreateManager(Path.Combine(Path.GetTempPath(), "insighta-agent-parallel-profile-tests", Guid.NewGuid().ToString("N")));
         using var loggerFactory = LoggerFactory.Create(_ => { });
         using var llmClient = new MockLlmClient();
         var factory = new AgentFactory(storage, loggerFactory, new InsightaAI.LLM.LlmClientFactory());
@@ -281,7 +318,7 @@ public sealed class AgentFactoryTests
     [Fact]
     public async Task CreateAsync_ParentAgent_ShouldRespectConfigParallelToolExecution()
     {
-        var storage = new JsonlMessageStorage(Path.Combine(Path.GetTempPath(), "insighta-agent-parent-parallel-tests", Guid.NewGuid().ToString("N")));
+        var storage = TestSessionStorage.CreateManager(Path.Combine(Path.GetTempPath(), "insighta-agent-parent-parallel-tests", Guid.NewGuid().ToString("N")));
         using var loggerFactory = LoggerFactory.Create(_ => { });
         using var llmClient = new MockLlmClient();
         var factory = new AgentFactory(storage, loggerFactory, new InsightaAI.LLM.LlmClientFactory());
@@ -303,7 +340,7 @@ public sealed class AgentFactoryTests
     [Fact]
     public async Task CreateAsync_ExcludedToolGroups_ShouldKeepServicesButHideTools()
     {
-        var storage = new JsonlMessageStorage(Path.Combine(Path.GetTempPath(), "insighta-agent-capability-tests", Guid.NewGuid().ToString("N")));
+        var storage = TestSessionStorage.CreateManager(Path.Combine(Path.GetTempPath(), "insighta-agent-capability-tests", Guid.NewGuid().ToString("N")));
         using var loggerFactory = LoggerFactory.Create(_ => { });
         using var llmClient = new MockLlmClient();
         var factory = new AgentFactory(storage, loggerFactory, new InsightaAI.LLM.LlmClientFactory());

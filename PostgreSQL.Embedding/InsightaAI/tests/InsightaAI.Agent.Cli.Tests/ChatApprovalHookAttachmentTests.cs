@@ -1,4 +1,4 @@
-﻿using InsightaAI.Agent;
+using InsightaAI.Agent;
 using InsightaAI.Agent.Abstractions;
 using InsightaAI.Agent.Cli.Hooks;
 using InsightaAI.Agent.Cli.Models;
@@ -28,12 +28,13 @@ public sealed class ChatApprovalHookAttachmentTests
 {
     private static readonly InsightaAI.LLM.LlmClientFactory LlmClientFactory = new();
 
-    private static ChatApplication CreateApp(JsonlMessageStorage storage)
+    private static ChatApplication CreateApp(ISessionManager sessionManager)
     {
         var config = new CliConfig { PrimaryModel = "test/model" };
-        var factory = new AgentFactory(storage, LoggerFactory.Create(_ => { }), LlmClientFactory);
+        var factory = new AgentFactory(sessionManager, LoggerFactory.Create(_ => { }), LlmClientFactory);
         return new ChatApplication(
-            storage,
+            sessionManager,
+            new InsightaAI.Agent.Storage.JsonProjectStore(Path.Combine(Path.GetTempPath(), "insighta-cli-tests", "projects.json")),
             factory,
             LlmClientFactory,
             config,
@@ -56,8 +57,8 @@ public sealed class ChatApprovalHookAttachmentTests
         PermissionPolicy = policy
     };
 
-    private static JsonlMessageStorage NewStorage() =>
-        new(Path.Combine(Path.GetTempPath(), "insighta-chat-helper-tests", Guid.NewGuid().ToString("N")));
+    private static ISessionManager NewStorage() =>
+        TestSessionStorage.CreateManager(Path.Combine(Path.GetTempPath(), "insighta-chat-helper-tests", Guid.NewGuid().ToString("N")));
 
     private static List<IToolHook> ToolHooks(Agent agent)
     {
@@ -70,8 +71,7 @@ public sealed class ChatApprovalHookAttachmentTests
     [Fact]
     public async Task Helper_DefaultPolicy_AttachesTerminalApprovalHook()
     {
-        var storage = NewStorage();
-        var app = CreateApp(storage);
+        var app = CreateApp(NewStorage());
         using var agent = await app.CreateAgentAsync(Options(PermissionPolicy.Default), PermissionPolicy.Default);
 
         var hooks = ToolHooks(agent);
@@ -82,8 +82,7 @@ public sealed class ChatApprovalHookAttachmentTests
     [Fact]
     public async Task Helper_FullAccessPolicy_DoesNotAttachApprovalHook()
     {
-        var storage = NewStorage();
-        var app = CreateApp(storage);
+        var app = CreateApp(NewStorage());
         using var agent = await app.CreateAgentAsync(Options(PermissionPolicy.FullAccess), PermissionPolicy.FullAccess);
 
         var hooks = ToolHooks(agent);

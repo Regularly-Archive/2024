@@ -1,9 +1,10 @@
-using InsightaAI.Agent.Abstractions;
+﻿using InsightaAI.Agent.Abstractions;
 using InsightaAI.Agent.Cli.Hooks;
 using InsightaAI.Agent.Cli.Models;
 using InsightaAI.Agent.Cli.Services;
 using InsightaAI.Agent.Cli.Services.Subagents;
 using InsightaAI.Agent.Cli.Services.AgentHost;
+using InsightaAI.Agent.Storage;
 using InsightaAI.Agent.Cli.Services.Sessions;
 using InsightaAI.Agent.Context;
 using InsightaAI.Agent.Context.Summary;
@@ -14,7 +15,8 @@ using InsightaAI.Agent.Mcp;
 using InsightaAI.Agent.Mcp.Local;
 using InsightaAI.Agent.Models;
 using InsightaAI.Agent.Skills;
-using InsightaAI.Agent.Storage;
+
+
 using InsightaAI.Agent.Tools;
 using InsightaAI.Agents.Subagents.Definitions;
 using InsightaAI.Agents.Subagents.Invocation;
@@ -35,10 +37,8 @@ public sealed class RunApplication
     // skills/mcp/memory 分组名单已迁移：AgentCapabilityOptions.ToExcludedToolNames（能力开关转译）。
     // run 工具集恒为全量 host 池（通道/策略收束设计 D3）：收窄由 profile / capability 表达，无裁剪名单。
 
-    // 项目注册表（~/.insighta/projects.json）：新建会话时按归一化 workdir upsert 并记录 ProjectId
-    private static readonly InsightaAI.Agent.Cli.Services.Sessions.JsonProjectStore ProjectStore = new();
-
-    private readonly IMessageStorage _storage;
+    private readonly ISessionManager _sessionManager;
+    private readonly IProjectStore _projectStore;
     private readonly IAgentFactory _agentFactory;
     private readonly InsightaAI.LLM.LlmClientFactory _llmClientFactory;
     private readonly CliConfig _config;
@@ -48,7 +48,8 @@ public sealed class RunApplication
     private readonly CliAgentRuntime _runtime;
 
     public RunApplication(
-        IMessageStorage storage,
+        ISessionManager sessionManager,
+        IProjectStore projectStore,
         IAgentFactory agentFactory,
         InsightaAI.LLM.LlmClientFactory llmClientFactory,
         CliConfig config,
@@ -57,11 +58,13 @@ public sealed class RunApplication
         Func<string, CancellationToken, ValueTask<SubagentDefinition?>>? profileResolver = null,
         Microsoft.Extensions.Logging.ILoggerFactory? loggerFactory = null)
     {
-        ArgumentNullException.ThrowIfNull(storage);
+        ArgumentNullException.ThrowIfNull(sessionManager);
+        ArgumentNullException.ThrowIfNull(projectStore);
         ArgumentNullException.ThrowIfNull(agentFactory);
         ArgumentNullException.ThrowIfNull(llmClientFactory);
         ArgumentNullException.ThrowIfNull(config);
-        _storage = storage;
+        _sessionManager = sessionManager;
+        _projectStore = projectStore;
         _agentFactory = agentFactory;
         _llmClientFactory = llmClientFactory;
         _config = config;
@@ -72,7 +75,7 @@ public sealed class RunApplication
         _profileResolver = profileResolver ?? ((profileId, cancellationToken) =>
             new LocalSubagentDefinitionStore().FindAsync(profileId, cancellationToken));
         // 装配底座（chat/run 共用，设计 §3）：clientFactory 覆盖透传，保留测试 fake 客户端装配面
-        _runtime = new CliAgentRuntime(_config, _storage, _agentFactory, llmClientFactory, clientFactory, loggerFactory);
+        _runtime = new CliAgentRuntime(_config, _sessionManager, _agentFactory, llmClientFactory, clientFactory, loggerFactory);
     }
 
     public async Task<RunExecutionResult> ExecuteAsync(
@@ -224,6 +227,9 @@ public sealed class RunApplication
                 // 客户端与模型名必须同源：按解析出的 primary 建 LLM 客户端，
                 // 避免会话 overrides / --model 指向其他 provider 时仍用全局主模型的客户端（智谱 1211 错配）
                 client = _clientFactory(_auth, primaryKey);
+                // P5 记忆项目内化：宿主权威解析项目身份（会话归属优先，缺失按 workDir upsert）
+                var project = await ResolveProjectAsync(session).ConfigureAwait(false);
+                if (project != null) await _projectStore.TouchAsync(project.Id).ConfigureAwait(false);
                 options = new AgentCreationOptions
                 {
                     Config = _config,
@@ -238,6 +244,8 @@ public sealed class RunApplication
                     ThinkingPreference = primaryThinking,
                     VisionModelOverride = visionRef,
                     SessionId = session.SessionId,
+                    ProjectId = project?.Id,
+                    ProjectName = project?.Name,
                     PermissionPolicy = resolvedPolicy
                 };
 
@@ -517,6 +525,9 @@ public sealed class RunApplication
             toolRegistry.Register(_runtime.CreateNoOpAskUser());
 
         var capabilities = AgentCapabilityOptions.FromSubagentRequest(insightaDefinition.Capabilities, hostTools);
+        // P5 记忆项目内化：profile 子代理继承宿主项目身份（§16.2，经 ToolExecutionContext 透出）
+        var workDir = Directory.GetCurrentDirectory();
+        var project = await _projectStore.UpsertAsync(workDir).ConfigureAwait(false);
         var options = new AgentCreationOptions
         {
             Config = _config,
@@ -531,10 +542,28 @@ public sealed class RunApplication
             // profile 隐含 FullAccess（静态预授权，设计 §2 矩阵）；显式 Default 已在 ValidateRequest 拒绝。
             PermissionPolicy = PermissionPolicy.FullAccess,
             CapabilityOptions = capabilities,
+            ProjectId = project.Id,
+            ProjectName = project.Name,
             AgentConfigOverride = CreateProfile(insightaDefinition, model, capabilities)
         };
 
         return new ResolvedProfile(client, options);
+    }
+
+    /// <summary>
+    /// P5 记忆项目内化：宿主权威解析当前项目身份。resume 会话按 ProjectId 精确回查
+    /// （项目被删则降级按 workDir upsert）；新会话按 workDir Upsert（命中复用/未命中注册）。
+    /// </summary>
+    private async Task<ProjectRecord?> ResolveProjectAsync(ChatSession session)
+    {
+        if (session.ProjectId is { } pid)
+        {
+            var resolved = await _projectStore.ResolveAsync(pid).ConfigureAwait(false);
+            if (resolved != null) return resolved;
+        }
+
+        var workDir = session.WorkDir ?? Directory.GetCurrentDirectory();
+        return await _projectStore.UpsertAsync(workDir).ConfigureAwait(false);
     }
 
     private async Task<ChatSession> GetSessionAsync(
@@ -547,7 +576,7 @@ public sealed class RunApplication
         cancellationToken.ThrowIfCancellationRequested();
         if (!string.IsNullOrWhiteSpace(sessionId))
         {
-            var existing = await ChatSession.LoadAsync(_storage, sessionId).ConfigureAwait(false)
+            var existing = await ChatSession.LoadAsync(_sessionManager, sessionId).ConfigureAwait(false)
                 ?? throw new InvalidOperationException($"Session '{sessionId}' was not found.");
             // 仅 profile 分支校验模型一致性（profile 锁模型）；普通 run 的单次覆盖是合法场景（§5.2）。
             if (validateModel && !string.Equals(existing.Model, model.ModelId, StringComparison.Ordinal))
@@ -564,15 +593,15 @@ public sealed class RunApplication
         var provider = CliConfig.ParseModelReference(
             GetModelReference(model.ModelId)).ProviderName;
         var workDir = Directory.GetCurrentDirectory();
-        var project = await ProjectStore.UpsertAsync(workDir).ConfigureAwait(false);
-        var record = await _storage.CreateSessionAsync(
+        var project = await _projectStore.UpsertAsync(workDir).ConfigureAwait(false);
+        var record = await _sessionManager.CreateSessionAsync(
             model.ModelId,
             provider,
             userId: AgentFactory.GetOrCreateUserId(),
             workDir: workDir,
             projectId: project.Id,
             modelOverrides: createOverrides).ConfigureAwait(false);
-        return new ChatSession(_storage, record);
+        return new ChatSession(_sessionManager, record);
     }
 
     /// <summary>

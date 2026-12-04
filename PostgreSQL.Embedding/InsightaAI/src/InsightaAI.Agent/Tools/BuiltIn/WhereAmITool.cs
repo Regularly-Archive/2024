@@ -21,7 +21,7 @@ public class WhereAmITool : ITool
         Definition = new ToolDefinition
         {
             Name = Name,
-            Description = "Get current environment information, including time, OS, working directory, session ID, model info, etc. Use when you need to understand the current context.",
+            Description = "Get current environment information, including time, OS, working directory, session ID, project identity, model info, etc. Use when you need to understand the current context.",
             Schema = JsonSerializer.SerializeToElement(new
             {
                 type = "object",
@@ -57,7 +57,12 @@ public class WhereAmITool : ITool
             ["session"] = context.SessionId ?? string.Empty,
             ["agent"] = context.AgentId,
             ["runtime"] = RuntimeInformation.FrameworkDescription,
-            ["modelId"] = agentConfig!.Model
+            ["modelId"] = agentConfig!.Model,
+            ["project"] = new
+            {
+                id = context.ProjectId ?? string.Empty,
+                name = context.ProjectName ?? string.Empty
+            }
         };
 
         return Task.FromResult(ToolResult.From(info));

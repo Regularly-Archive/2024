@@ -22,7 +22,7 @@ public sealed class CliInsightaSubagentAdapter : ISubagentAdapter
     private static readonly string[] TodoToolNames = InsightaAI.Agent.Tools.BuiltIn.TodoToolNames.All.ToArray();
 
     private readonly IAgentFactory _agentFactory;
-    private readonly IMessageStorage _storage;
+    private readonly ISessionManager _sessionManager;
     private readonly InsightaAI.LLM.LlmClientFactory _llmClientFactory;
 
     /// <summary>
@@ -34,14 +34,14 @@ public sealed class CliInsightaSubagentAdapter : ISubagentAdapter
     /// </summary>
     public CliInsightaSubagentAdapter(
         IAgentFactory agentFactory,
-        IMessageStorage storage,
+        ISessionManager sessionManager,
         InsightaAI.LLM.LlmClientFactory llmClientFactory)
     {
         ArgumentNullException.ThrowIfNull(agentFactory);
-        ArgumentNullException.ThrowIfNull(storage);
+        ArgumentNullException.ThrowIfNull(sessionManager);
         ArgumentNullException.ThrowIfNull(llmClientFactory);
         _agentFactory = agentFactory;
-        _storage = storage;
+        _sessionManager = sessionManager;
         _llmClientFactory = llmClientFactory;
     }
 
@@ -80,7 +80,7 @@ public sealed class CliInsightaSubagentAdapter : ISubagentAdapter
         var tools = CreateRestrictedToolRegistry(definition, template, request.AllowedToolNames,
             passthroughActive ? approvalChannel : null, request.Context.InvocationId);
         var session = await GetOrCreateSessionAsync(request, model, cancellationToken);
-        var history = (await _storage.GetMessagesAsync(session.Id))
+        var history = (await _sessionManager.GetMessagesAsync(session.Id))
             .Select(record => record.ToLlmMessage())
             .ToList();
         var options = template with
@@ -237,7 +237,7 @@ public sealed class CliInsightaSubagentAdapter : ISubagentAdapter
     /// </summary>
     private string? BuildArtifactsDirectory(string childSessionId)
     {
-        var sessionDirectory = _storage.GetSessionDirectory(childSessionId);
+        var sessionDirectory = _sessionManager.GetSessionDirectory(childSessionId);
         return sessionDirectory is null ? null : Path.Combine(sessionDirectory, "tool_results");
     }
 
@@ -249,7 +249,7 @@ public sealed class CliInsightaSubagentAdapter : ISubagentAdapter
     /// </summary>
     private string? BuildSessionFilePath(string childSessionId)
     {
-        var sessionDirectory = _storage.GetSessionDirectory(childSessionId);
+        var sessionDirectory = _sessionManager.GetSessionDirectory(childSessionId);
         return sessionDirectory is null ? null : Path.Combine(sessionDirectory, "messages.jsonl");
     }
 
@@ -302,7 +302,7 @@ public sealed class CliInsightaSubagentAdapter : ISubagentAdapter
             if (string.Equals(request.Context.SessionId, request.Context.ParentSessionId, StringComparison.Ordinal))
                 throw new InvalidOperationException("A parent session cannot be reused as a child subagent session.");
 
-            var existing = await _storage.GetSessionAsync(request.Context.SessionId);
+            var existing = await _sessionManager.GetSessionAsync(request.Context.SessionId);
             if (existing == null)
                 throw new InvalidOperationException($"Child session '{request.Context.SessionId}' was not found.");
             if (!string.Equals(existing.UserId, request.Context.UserId, StringComparison.Ordinal))
@@ -323,7 +323,7 @@ public sealed class CliInsightaSubagentAdapter : ISubagentAdapter
         }
 
         var provider = Cli.Models.CliConfig.ParseModelReference(model.Reference).ProviderName;
-        return await _storage.CreateSessionAsync(
+        return await _sessionManager.CreateSessionAsync(
             model.Entry.ModelId,
             provider,
             userId: request.Context.UserId,
