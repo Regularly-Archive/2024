@@ -221,9 +221,9 @@ CREATE UNIQUE INDEX idx_projects_path_key ON projects(path_key);
 | 阶段 | 内容 | 验收 |
 |------|------|------|
 | P1 | 接口三分（ISessionStore / IMessageStore / ISessionDirectoryProvider）+ SessionManager 窄门面（v3 改向）+ core/CLI 全量切换 + IMessageStorage/PostgresMessageStorage 退役 | **已完成（c017b50 + cb9966d + 0df9143，2026-12-03）**：构建/测试/lint 三绿（Agent 611 / Cli 290 / Subagents 96 / LLM 151 / Orch 51）；pi review 2M/3m/3n 全消化；实弹三场景 PASS（run PONG messageId=落盘 id、list 对账 2=2、resume 计数 4=4 零漂移，会话 d12968814b87）。遗留：m2 DI 收窄归 P4 |
-| P2 | SqliteSessionStore + SqliteProjectStore + insighta.db | ProjectStoreTests 参数化后双实现通过；门面一致性 4 测试参数化为可执行 spec；多实例并发冒烟；WAL/busy_timeout 参数验证 |
-| P3 | `insighta migrate-storage` 迁移工具 | 593 会话 + projects 全量迁移；幂等重跑零变化；list 对账 |
-| P4 | CLI 装配切换（含 2 处 static new 改 DI），jsonl 退役归档 | chat/resume/run 全链路实弹；desktop sessions list/rename/delete 回归；thinkingLevel/messageCount 投影忠实 |
+| P2 | SqliteSessionStore + SqliteProjectStore + insighta.db | **已完成（c0bc56c + ee5d830 + df500a4，2026-12-03/04）**：手写 Microsoft.Data.Sqlite（SqlSugar probe 四组变体均失败后元培拍板维持手写、移除包与死注解）；pi review approve 0M/5m/4n 全消化（Update 不覆盖 created_at spec 化、Upsert 竞态修复、path_key 分平台折叠、4 契约测试补齐）；门面契约 12 测试×双实现 + 并发冒烟；Agent 632 / Cli 300 全绿 |
+| P3 | `insighta migrate-storage` 迁移工具 | **已完成（独立项目 InsightaAI.Storage.Migrator，2026-12-04）**：形态参考 Memory.Migrator（dry-run 默认 + --apply + --inspect，元培拍板不进 CLI 命令面）；实弹：596 会话（主 336 + 子 260）+ 28 projects 全量入库零损坏，源归档 .migrated，幂等重跑零变化，resume 旧会话 d12968814b87 迁移前 fail-fast → 迁移后 MIGRATED-OK 续跑 |
+| P4 | CLI 装配切换（含 2 处 static new 改 DI），jsonl 退役归档 | **已完成（2026-12-04）**：Program.cs 三接口撤出公共容器（m2）+ ISessionManager 工厂组装 SqliteSessionStore(insighta.db) + JsonlMessageStore + DefaultSessionDirectoryProvider（正文/目录族协议冻结）；实弹：run PONG 索引落 SQLite、sessions list 对账 count=2、resume 旧会话迁移前 fail-fast（设计预期）；Cli 300 / Agent 632 零回归。遗留：desktop sessions list/rename/delete 回归（desktop 侧另行验证） |
 | P5 | Project 内化 + save_memory project 权威填充 | 记忆写入 project 字段一致；不一致覆盖提示；search_memory 行为零变化 |
 
 P1-P4 串行；P5 依赖 P4，可与 P3/P4 并行设计。

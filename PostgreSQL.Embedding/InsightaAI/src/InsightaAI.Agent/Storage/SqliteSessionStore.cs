@@ -37,6 +37,34 @@ public class SqliteSessionStore : ISessionStore
         EnsureSchema();
     }
 
+    /// <summary>
+    /// 迁移原语：按给定记录整行写入（INSERT OR REPLACE），保留源 id 与全部时间戳。
+    /// 仅供 <c>insighta migrate-storage</c> 使用——不经 ISessionStore 契约暴露，
+    /// 运行路径的 id/时间戳仍由 CreateSessionAsync 生成。
+    /// </summary>
+    public async Task ImportAsync(SessionRecord session)
+    {
+        await using var connection = await OpenAsync();
+        var command = connection.CreateCommand();
+        command.CommandText = """
+            INSERT INTO sessions (id, title, model, provider, user_id, work_dir, project_id,
+                parent_session_id, parent_invocation_id, invocation_id, message_count,
+                model_overrides, created_at, updated_at)
+            VALUES ($id, $title, $model, $provider, $userId, $workDir, $projectId,
+                $parentSessionId, $parentInvocationId, $invocationId, $messageCount,
+                $modelOverrides, $createdAt, $updatedAt)
+            ON CONFLICT(id) DO UPDATE SET
+                title = excluded.title, model = excluded.model, provider = excluded.provider,
+                user_id = excluded.user_id, work_dir = excluded.work_dir, project_id = excluded.project_id,
+                parent_session_id = excluded.parent_session_id, parent_invocation_id = excluded.parent_invocation_id,
+                invocation_id = excluded.invocation_id, message_count = excluded.message_count,
+                model_overrides = excluded.model_overrides,
+                created_at = excluded.created_at, updated_at = excluded.updated_at;
+            """;
+        BindSession(command.Parameters, session);
+        await command.ExecuteNonQueryAsync();
+    }
+
     public async Task<SessionRecord> CreateSessionAsync(string model, string provider, string? title = null, string? userId = null, string? workDir = null, string? parentSessionId = null, string? parentInvocationId = null, string? invocationId = null, string? projectId = null, ModelSelectionSet? modelOverrides = null)
     {
         var session = new SessionRecord

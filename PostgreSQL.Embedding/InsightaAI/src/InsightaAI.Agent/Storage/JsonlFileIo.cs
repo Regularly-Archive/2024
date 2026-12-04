@@ -5,19 +5,29 @@ using System.Text.Json.Serialization;
 namespace InsightaAI.Agent.Storage;
 
 /// <summary>
-/// JSONL 文件读写共享原语（JsonlSessionStore / JsonlMessageStore 共用）。
-/// 读取以 FileShare.ReadWrite | FileShare.Delete 打开，不阻塞其他实例的追加/原子替换；
-/// 追加使用 FileMode.Append + FileIoRetry，兜住外部进程的短暂文件占用。
+/// 会话存储序列化的唯一口径（camelCase + 宽松转义 + 枚举 camelCase 字符串）。
+/// 公共网关：Storage.Migrator 等独立工具与 core 内部共用同一 options 实例，
+/// 防止口径复制漂移（同一 jsonl 的读写必须逐字节兼容）。
 /// </summary>
-internal static class JsonlFileIo
+public static class StorageJson
 {
-    internal static readonly JsonSerializerOptions JsonOptions = new()
+    public static readonly JsonSerializerOptions Options = new()
     {
         WriteIndented = false,
         PropertyNameCaseInsensitive = true,
         Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
         Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) }
     };
+}
+
+/// <summary>
+/// JSONL 文件读写共享原语（JsonlSessionStore / JsonlMessageStore 共用）。
+/// 读取以 FileShare.ReadWrite | FileShare.Delete 打开，不阻塞其他实例的追加/原子替换；
+/// 追加使用 FileMode.Append + FileIoRetry，兜住外部进程的短暂文件占用。
+/// </summary>
+internal static class JsonlFileIo
+{
+    internal static readonly JsonSerializerOptions JsonOptions = StorageJson.Options;
 
     internal static List<T> ReadJsonl<T>(string path)
     {

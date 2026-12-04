@@ -34,6 +34,31 @@ public class SqliteProjectStore : IProjectStore
         EnsureSchema();
     }
 
+    /// <summary>
+    /// 迁移原语：按给定记录整行写入（保留源 id 与时间戳）。仅供 <c>insighta migrate-storage</c> 使用；
+    /// 运行路径仍走 UpsertAsync（按 path 定位、自动生成 id）。path_key 撞其他行的约束失败不在此处理，
+    /// 由调用方转译（跳过并计数）。
+    /// </summary>
+    public async Task ImportAsync(ProjectRecord record, CancellationToken ct = default)
+    {
+        await using var connection = await OpenAsync();
+        var command = connection.CreateCommand();
+        command.CommandText = """
+            INSERT INTO projects (id, name, path, path_key, created_at, updated_at)
+            VALUES ($id, $name, $path, $pathKey, $createdAt, $updatedAt)
+            ON CONFLICT(id) DO UPDATE SET
+                name = excluded.name, path = excluded.path, path_key = excluded.path_key,
+                created_at = excluded.created_at, updated_at = excluded.updated_at;
+            """;
+        command.Parameters.AddWithValue("$id", record.Id);
+        command.Parameters.AddWithValue("$name", (object?)record.Name ?? DBNull.Value);
+        command.Parameters.AddWithValue("$path", record.Path);
+        command.Parameters.AddWithValue("$pathKey", ToPathKey(record.Path));
+        command.Parameters.AddWithValue("$createdAt", ToStorage(record.CreatedAt));
+        command.Parameters.AddWithValue("$updatedAt", ToStorage(record.UpdatedAt));
+        await command.ExecuteNonQueryAsync(ct);
+    }
+
     public async Task<IReadOnlyList<ProjectRecord>> ListAsync(CancellationToken ct = default)
     {
         var rows = await QueryAsync("SELECT * FROM projects ORDER BY updated_at DESC, id", ct);
