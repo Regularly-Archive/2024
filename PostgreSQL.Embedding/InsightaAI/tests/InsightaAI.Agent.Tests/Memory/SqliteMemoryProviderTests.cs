@@ -293,13 +293,13 @@ public sealed class SqliteMemoryProviderTests : IAsyncLifetime
         await _provider.SaveMemoryAsync(memory);
         var manager = new MemoryManager(_provider);
         var registry = new ToolRegistry();
-        MemoryTools.RegisterAll(registry, manager, "yuanpei");
+        MemoryTools.RegisterAll(registry, manager);
         var tool = registry.GetExecutor("search_memory");
 
         Assert.NotNull(tool);
         var result = await tool.ExecuteAsync(
             new Dictionary<string, object> { ["query"] = "search tool memory" },
-            new ToolExecutionContext { AgentId = "test", ToolCallId = "call-1" });
+            new ToolExecutionContext { AgentId = "test", ToolCallId = "call-1", UserId = "yuanpei" });
 
         Assert.False(result.IsError);
         var stored = await _provider.GetMemoryAsync(memory.Id);

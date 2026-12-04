@@ -26,6 +26,14 @@ public sealed record ToolExecutionContext
     /// <summary>Display name paired with <see cref="ProjectId"/>.</summary>
     public string? ProjectName { get; init; }
 
+    /// <summary>
+    /// Host-injected current user identity. Tools that attribute data to a user
+    /// (memory tools) read it at execution time instead of receiving it via
+    /// constructor injection. Availability is the host identity layer's
+    /// responsibility — tools do not guard against null.
+    /// </summary>
+    public string? UserId { get; init; }
+
     /// <summary>取消令牌</summary>
     public CancellationToken CancellationToken { get; init; }
 

@@ -157,7 +157,7 @@ parent 过滤（m4 + pi 二轮 Nit-2 处置）：**写侧归一——空串统�
 
 **主导原则（pi 采纳）**：**项目归属是宿主事实，查询范围是模型意图**。写侧宿主权威，读侧显式传参优先——两条规则是同一原则的推论。
 
-- 传递路径：SessionRecord.ProjectId → `AgentCreationOptions.ProjectId`（新增可选字段，与 SessionId 同级，`AgentCreationOptions.cs:22`）→ Agent 运行时。projectId 会话内静态，经 `MemoryTools.RegisterAll` 扩参注入，无需 ToolExecutionContext 动态传递。
+- 传递路径：SessionRecord.ProjectId → `AgentCreationOptions.ProjectId`（新增可选字段，与 SessionId 同级，`AgentCreationOptions.cs:22`）→ Agent 运行时。projectId 会话内静态，经 `ToolExecutionContext.ProjectId` 注入（与 UserId 同模式），工具执行时读取。
 - **`save_memory`（写侧）**：上下文有 projectId 时宿主权威填充/覆盖，LLM 传入值不一致以宿主为准并在 tool result 附注提示（提示进回显，不进注入快照）；无 projectId 时保持 LLM 自填。
 - **`search_memory`（读侧）**：**本期不做默认注入，行为与现状完全一致**（M5 处置）。理由：现状不传 project → scopeFilter 查 Private；若 P5 默认注入 12-hex projectId 做精确匹配，存量 team 记忆的 project 列是 LLM 生成的名字，永远匹配不上——**读侧收窄在 P5 当天就生效**，会静默出局。读侧引入 projectId 维度与存量数据清洗一起作为 §9 演进项，动召回前需专门校准。
 - CLI `project` 命令族输出契约不变。

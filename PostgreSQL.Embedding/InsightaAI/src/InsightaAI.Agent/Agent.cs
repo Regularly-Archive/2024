@@ -110,13 +110,17 @@ public class Agent : IDisposable
             McpTools.RegisterAll(_toolRegistry, _mcpRegistry);
         }
 
-        // 注册记忆工具
-        if (_memoryManager != null && !string.IsNullOrEmpty(_config.UserId))
+        // 注册记忆工具（userId 走 ToolExecutionContext，身份可用性由宿主身份层保证）
+        if (_memoryManager != null)
         {
-            MemoryTools.RegisterAll(_toolRegistry, _memoryManager, _config.UserId);
+            if (string.IsNullOrEmpty(_config.UserId))
+            {
+                _logger.LogWarning("Memory tools registered but AgentConfig.UserId is not configured; memory tool calls will fail at execution time.");
+            }
+
+            MemoryTools.RegisterAll(_toolRegistry, _memoryManager);
         }
     }
-
     /// <summary>
     /// 创建 Agent 实例（通过 ServiceProvider 解析依赖）
     /// </summary>
@@ -149,13 +153,17 @@ public class Agent : IDisposable
             McpTools.RegisterAll(_toolRegistry, _mcpRegistry);
         }
 
-        // 注册记忆工具
-        if (_memoryManager != null && !string.IsNullOrEmpty(_config.UserId))
+        // 注册记忆工具（userId 走 ToolExecutionContext，身份可用性由宿主身份层保证）
+        if (_memoryManager != null)
         {
-            MemoryTools.RegisterAll(_toolRegistry, _memoryManager, _config.UserId);
+            if (string.IsNullOrEmpty(_config.UserId))
+            {
+                _logger.LogWarning("Memory tools registered but AgentConfig.UserId is not configured; memory tool calls will fail at execution time.");
+            }
+
+            MemoryTools.RegisterAll(_toolRegistry, _memoryManager);
         }
     }
-
     /// <summary>
     /// Agent 配置
     /// </summary>
@@ -847,6 +855,7 @@ public class Agent : IDisposable
             SessionId = sessionId,
             ProjectId = _config.ProjectId,
             ProjectName = _config.ProjectName,
+            UserId = _config.UserId,
             CancellationToken = cancellationToken,
             Progress = progress,
             Events = events,

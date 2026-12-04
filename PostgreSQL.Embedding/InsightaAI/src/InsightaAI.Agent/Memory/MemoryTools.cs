@@ -14,13 +14,13 @@ public static class MemoryTools
     /// <summary>
     /// 注册所有记忆工具到工具注册表
     /// </summary>
-    public static void RegisterAll(ToolRegistry registry, IMemoryManager memoryManager, string userId)
+    public static void RegisterAll(ToolRegistry registry, IMemoryManager memoryManager)
     {
-        registry.Register(new SaveMemoryTool(memoryManager, userId));
-        registry.Register(new UpdateMemoryTool(memoryManager, userId));
-        registry.Register(new DeleteMemoryTool(memoryManager, userId));
-        registry.Register(new SearchMemoryTool(memoryManager, userId));
-        registry.Register(new GetUserProfileTool(memoryManager, userId));
+        registry.Register(new SaveMemoryTool(memoryManager));
+        registry.Register(new UpdateMemoryTool(memoryManager));
+        registry.Register(new DeleteMemoryTool(memoryManager));
+        registry.Register(new SearchMemoryTool(memoryManager));
+        registry.Register(new GetUserProfileTool(memoryManager));
     }
 }
 
@@ -30,16 +30,14 @@ public static class MemoryTools
 internal class SaveMemoryTool : ITool
 {
     private readonly IMemoryManager _memoryManager;
-    private readonly string _userId;
 
     public string Name => "save_memory";
 
     public ToolDefinition Definition { get; }
 
-    public SaveMemoryTool(IMemoryManager memoryManager, string userId)
+    public SaveMemoryTool(IMemoryManager memoryManager)
     {
         _memoryManager = memoryManager;
-        _userId = userId;
 
         Definition = new ToolDefinition
         {
@@ -118,7 +116,7 @@ internal class SaveMemoryTool : ITool
         // 决定是否绑定（仅 type ∈ project/reference 且宿主身份非空；user/feedback 保持
         // null）。绑定决策不能在工具层做——模型省略 type 时此处类型未知（M2）。
         var entry = await _memoryManager.SaveMemoryAsync(
-            _userId, content, type, tags, "user_input", activation,
+            context.UserId!, content, type, tags, "user_input", activation,
             context.ProjectId, context.ProjectName, context.CancellationToken);
 
         // 检查是否被过滤
@@ -137,16 +135,14 @@ internal class SaveMemoryTool : ITool
 internal class UpdateMemoryTool : ITool
 {
     private readonly IMemoryManager _memoryManager;
-    private readonly string _userId;
 
     public string Name => "update_memory";
 
     public ToolDefinition Definition { get; }
 
-    public UpdateMemoryTool(IMemoryManager memoryManager, string userId)
+    public UpdateMemoryTool(IMemoryManager memoryManager)
     {
         _memoryManager = memoryManager;
-        _userId = userId;
 
         Definition = new ToolDefinition
         {
@@ -232,7 +228,7 @@ You can update the memory's content, type, or tags. At least one update field is
         }
 
         var success = await _memoryManager.UpdateMemoryAsync(
-            _userId, memoryId, content, type, tags, activation, context.CancellationToken);
+            context.UserId!, memoryId, content, type, tags, activation, context.CancellationToken);
 
         if (!success)
         {
@@ -249,16 +245,14 @@ You can update the memory's content, type, or tags. At least one update field is
 internal class DeleteMemoryTool : ITool
 {
     private readonly IMemoryManager _memoryManager;
-    private readonly string _userId;
 
     public string Name => "delete_memory";
 
     public ToolDefinition Definition { get; }
 
-    public DeleteMemoryTool(IMemoryManager memoryManager, string userId)
+    public DeleteMemoryTool(IMemoryManager memoryManager)
     {
         _memoryManager = memoryManager;
-        _userId = userId;
 
         Definition = new ToolDefinition
         {
@@ -290,7 +284,7 @@ internal class DeleteMemoryTool : ITool
         }
 
         var success = await _memoryManager.DeleteMemoryAsync(
-            _userId, memoryId, context.CancellationToken);
+            context.UserId!, memoryId, context.CancellationToken);
 
         if (!success)
         {
@@ -307,16 +301,14 @@ internal class DeleteMemoryTool : ITool
 internal class SearchMemoryTool : ITool
 {
     private readonly IMemoryManager _memoryManager;
-    private readonly string _userId;
 
     public string Name => AgentOwnToolNames.SearchMemory;
 
     public ToolDefinition Definition { get; }
 
-    public SearchMemoryTool(IMemoryManager memoryManager, string userId)
+    public SearchMemoryTool(IMemoryManager memoryManager)
     {
         _memoryManager = memoryManager;
-        _userId = userId;
 
         Definition = new ToolDefinition
         {
@@ -375,7 +367,7 @@ internal class SearchMemoryTool : ITool
         arguments.TryGetString("project", out var project);
 
         var memories = await _memoryManager.SearchRelevantMemoriesAsync(
-            _userId, query, maxResults, type, project, context.CancellationToken);
+            context.UserId!, query, maxResults, type, project, context.CancellationToken);
 
         if (memories.Count == 0)
         {
@@ -410,16 +402,14 @@ internal class SearchMemoryTool : ITool
 internal class GetUserProfileTool : ITool
 {
     private readonly IMemoryManager _memoryManager;
-    private readonly string _userId;
 
     public string Name => "get_user_profile";
 
     public ToolDefinition Definition { get; }
 
-    public GetUserProfileTool(IMemoryManager memoryManager, string userId)
+    public GetUserProfileTool(IMemoryManager memoryManager)
     {
         _memoryManager = memoryManager;
-        _userId = userId;
 
         Definition = new ToolDefinition
         {
@@ -436,7 +426,7 @@ internal class GetUserProfileTool : ITool
 
     public async Task<ToolResult> ExecuteAsync(IDictionary<string, object> args, ToolExecutionContext context)
     {
-        var userContext = await _memoryManager.GetUserContextAsync(_userId, context.CancellationToken);
+        var userContext = await _memoryManager.GetUserContextAsync(context.UserId!, context.CancellationToken);
 
         if (string.IsNullOrWhiteSpace(userContext))
         {
