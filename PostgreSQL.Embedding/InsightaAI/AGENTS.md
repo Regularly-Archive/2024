@@ -440,7 +440,7 @@ Default IPC run 派生的任何子进程都不得继承宿主 stdin：spawn 必�
 ### 当前待办
 
 1. **AgentFactory 通道无关化——已完成并合入主线**（2026-11-30 元培指令 merge `f1d20de` 进 research/desktop-ui，--no-ff 无冲突；工作分支 refactor/agentfactory-kernel 保留）。`IsInteractiveSession` 长期移除方向记 TODO.md #50。
-2. **Subagent 权限补齐（#34 S2）** — per-agent deny patterns、拒绝原因枚举化、`insighta subagents` 命令面查漏。审批透传 run 侧 + chat 侧均已落地（#41）。
+2. **Subagent 权限补齐（#34 S2）** — per-agent deny patterns 已否决（2026-12-07 元培拍板：宿主 deny_list 经 ApplyProfile 自动继承，现状即终态；白名单 + capabilities 投影才是收紧主通道，详见 #34）；剩拒绝原因枚举化（超时/断连/宿主崩溃可区分）+ `insighta subagents` 命令面查漏（update 命令缺失）。审批透传 run 侧 + chat 侧均已落地（#41）。
 2. **审批透传后续（#41）** — run 级自动化集成测试（RunProtocolTests 锁实弹路径）；chat 侧 Passthrough 已完成（2026-12-02，2465fb4，见「Subagent 审批透传」节）；config 命令面（元培手动）。desktop source 身份展示已完成。
 3. **desktop §5 接线（另库）——已完成**（元培 2026-11-19 确认基于 details 消费）；start 占位判名点已随 delegate 合并改为数组优先（见「工具面收束」节）。剩余：回放旧会话的 delegate_batch 帧已有兜底，无需额外工作。
 4. **CLI 命令面与健壮性** — #40 根 --help（2026-11-18 已修，当时清单未同步）、#29 chat 管道 stdin crash（2026-11-30 已修）、#53 StopDecision 注入文本换行符（2026-11-30 已修）、#38 sessions delete 文件锁提示（b2808d2）、#35 BOM 加固（#48 ReadAllBytesSafe 已闭环）；剩余 #54 空会话目录惰性创建时机排查（低优先）。

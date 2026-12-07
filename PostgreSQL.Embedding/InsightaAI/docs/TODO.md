@@ -644,11 +644,11 @@ CliConfig (config.json) ←最终配置链路─ AgentFactory 映射 → AgentCo
 - [x] 实弹验收：delegate_batch 双路成功 + 失败路覆盖；progress 快照定序全量（queued→running→session 回填→done/failed）；end details 含 status/usage/childSessionId；messages.jsonl 顶层 details；其它工具 hasDetails=False；`smoke-review.jsonl` 保留供 desktop 对照
 - [x] desktop（§5，另库另 PR）：event-mapper 补 details 透传 + agentToolProgress 映射；shared 契约吸收五态+index；reducer 认 delegate/delegate_batch + 全快照逐槽替换；回放消费落盘 details；extractor artifactsDir/usage 形状对齐。已落地（desktop 335ceb4 实时通道 + c16848b 数组优先，mapper 20/20 + subagent-details 23/23 + smoke-review.jsonl 371 帧回归；元培 2026-11-19 确认）
 
-**S2 定义与权限补齐（约 2-3 天）：**
+**S2 定义与权限补齐（约 1-1.5 天，2026-12-07 缩减）：**
 
-- [ ] per-agent deny patterns：`SubagentDefinition` 增加声明字段 → 映射子 Agent `DenyRules`（对齐 DSH"显式声明信任边界"哲学；Definition 只能收紧的既有原则不变）
-- [ ] 权限拒绝原因枚举化：超时 / 断连 / 宿主崩溃三种 fail-closed 原因可区分（Telemetry 归因顺带受益）
-- [ ] `insighta subagents` 命令面查漏补全（`ISubagentDefinitionStore` CRUD 契约已有）
+- [~] per-agent deny patterns：**不做（2026-12-07 元培拍板）**——宿主 deny_list 已由 ApplyProfile 整体继承（`DenyRules = cliDefaults.DenyRules`），现状即终态零改动；子代理权限收紧的主通道是 ToolNames 白名单 + capabilities 投影（白名单外工具根本不在 registry），per-agent 参数级 deny 的增量场景（对白名单内工具做参数级收紧）罕见且配置成本高（每个 definition 写一遍 glob 太麻烦）。若未来真实场景出现再评估，勿反复重提。
+- [ ] 权限拒绝原因枚举化——**提案已落档 `docs/architecture/permission-deny-reason-design.md`（2026-12-07，pi-coder 交叉 review 后收口，含方案选择记录 / M1 fail-open 修正 / 消费载体 / 测试计划 / resume 投影验收）。核心事实**：fail-closed 拒绝（超时/断连/宿主崩溃）被 Agent.cs:877 翻译成 "denied by user"——模型收到的拒绝理由本身是错的；方案 = 扩 ToolHookResult 加 DenyByTimeout / DenyByHostLost（不加 DenyByCancelled，可分类性理由见设计文档 §5.1）。**实施前待拍板两点（设计文档 §7）**：① 方案 A 二分 vs 方案 B 合并 DenyByUnanswered（Insighta 推荐 A：分类确定性 + 宿主慢/死两类 bug 的归因价值，成本仅一个 IsCanceled 判断）；② M1 fail-open 归正（default: continue → fail-closed，本次零行为差异，拆未来静默放行的雷）。
+- [ ] `insighta subagents` 命令面查漏补全（`ISubagentDefinitionStore` CRUD 契约已有）。明确查漏点：update 命令缺失（Store 有 UpdateAsync 无命令入口）；create/validate 若涉 deny 类字段校验需与 AgentFactory.CreateDenyRules 抽共享 helper 防两处漂移（deny patterns 已否决，此条仅作未来参考）。
 
 **不做（明确边界，勿反复评估）：**
 
