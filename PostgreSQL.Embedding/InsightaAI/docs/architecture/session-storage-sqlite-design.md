@@ -1,6 +1,6 @@
 ﻿# 会话索引 SQLite 化与 Project 内化设计
 
-> 状态：定稿（2026-12-03，pi 二轮复审后落字；一轮 5M/9m/3N + 二轮 3m/2N 全部处置；D1-a 拍板）；二轮结论：P1 可动工
+> 状态：**P1-P5 全部完成**（2026-12-03/04 实施，2026-12-07 与元培确认收口）。定稿（2026-12-03，pi 二轮复审后落字；一轮 5M/9m/3N + 二轮 3m/2N 全部处置；D1-a 拍板）
 > Review：pi-coder 2026-12-03 一轮（5 Major / 9 Minor / 3 Nit，`pi_sessions/d2376a946b294e69bf2b05f37829368d/`）+ 二轮复审（0 Major / 3 Minor / 2 Nit，`pi_sessions/b4463c4011804e2387917a2740423738/`），全部处置
 > 关联：`agent-invocation-design.md`、`agent-security-design.md`、AGENTS.md「Memory 索引与活跃快照」
 
@@ -223,8 +223,8 @@ CREATE UNIQUE INDEX idx_projects_path_key ON projects(path_key);
 | P1 | 接口三分（ISessionStore / IMessageStore / ISessionDirectoryProvider）+ SessionManager 窄门面（v3 改向）+ core/CLI 全量切换 + IMessageStorage/PostgresMessageStorage 退役 | **已完成（c017b50 + cb9966d + 0df9143，2026-12-03）**：构建/测试/lint 三绿（Agent 611 / Cli 290 / Subagents 96 / LLM 151 / Orch 51）；pi review 2M/3m/3n 全消化；实弹三场景 PASS（run PONG messageId=落盘 id、list 对账 2=2、resume 计数 4=4 零漂移，会话 d12968814b87）。遗留：m2 DI 收窄归 P4 |
 | P2 | SqliteSessionStore + SqliteProjectStore + insighta.db | **已完成（c0bc56c + ee5d830 + df500a4，2026-12-03/04）**：手写 Microsoft.Data.Sqlite（SqlSugar probe 四组变体均失败后元培拍板维持手写、移除包与死注解）；pi review approve 0M/5m/4n 全消化（Update 不覆盖 created_at spec 化、Upsert 竞态修复、path_key 分平台折叠、4 契约测试补齐）；门面契约 12 测试×双实现 + 并发冒烟；Agent 632 / Cli 300 全绿 |
 | P3 | `insighta migrate-storage` 迁移工具 | **已完成（独立项目 InsightaAI.Storage.Migrator，2026-12-04）**：形态参考 Memory.Migrator（dry-run 默认 + --apply + --inspect，元培拍板不进 CLI 命令面）；实弹：596 会话（主 336 + 子 260）+ 28 projects 全量入库零损坏，源归档 .migrated，幂等重跑零变化，resume 旧会话 d12968814b87 迁移前 fail-fast → 迁移后 MIGRATED-OK 续跑 |
-| P4 | CLI 装配切换（含 2 处 static new 改 DI），jsonl 退役归档 | **已完成（2026-12-04）**：Program.cs 三接口撤出公共容器（m2）+ ISessionManager 工厂组装 SqliteSessionStore(insighta.db) + JsonlMessageStore + DefaultSessionDirectoryProvider（正文/目录族协议冻结）；实弹：run PONG 索引落 SQLite、sessions list 对账 count=2、resume 旧会话迁移前 fail-fast（设计预期）；Cli 300 / Agent 632 零回归。遗留：desktop sessions list/rename/delete 回归（desktop 侧另行验证） |
-| P5 | Project 内化 + save_memory project 权威填充 | 记忆写入 project 字段一致；不一致覆盖提示；search_memory 行为零变化 |
+| P4 | CLI 装配切换（含 2 处 static new 改 DI），jsonl 退役归档 | **已完成（2026-12-04）**：Program.cs 三接口撤出公共容器（m2）+ ISessionManager 工厂组装 SqliteSessionStore(insighta.db) + JsonlMessageStore + DefaultSessionDirectoryProvider（正文/目录族协议冻结）；实弹：run PONG 索引落 SQLite、sessions list 对账 count=2、resume 旧会话迁移前 fail-fast（设计预期）；Cli 300 / Agent 632 零回归。desktop sessions list/rename/delete 回归已由元培人工验证通过（2026-12-07 确认，验证类工作无提交痕迹）。P4 后续收尾提交：8dac2ed storage 命名空间重组 + session stores 收入 core、3c5c19e UserId 经 ToolExecutionContext 注入、a6cc76e pi 会话目录改名 pi_sessions |
+| P5 | Project 内化 + save_memory project 权威填充 | **已完成（87d3f1c + a8fdf76，即 Memory 项目内化 P5，2026-12-03/04）**：实现强于验收标准——save_memory 去 project 参数、模型零感知 + 宿主经 AgentCreationOptions→ToolExecutionContext 注入，不一致来源被结构性消除（原验收项「不一致覆盖提示」不再需要）；「记忆写入 project 字段一致」由 ApplyProfile 继承修复（M1）+ 回归测试锁定；「search_memory 行为零变化」由实弹三链路验证覆盖（新会话命中 score 0.89）。详见 AGENTS.md「Memory 项目内化 P5」节与 memory-system-design.md §16 |
 
 P1-P4 串行；P5 依赖 P4，可与 P3/P4 并行设计。
 

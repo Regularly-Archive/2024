@@ -403,6 +403,14 @@ Default IPC run 派生的任何子进程都不得继承宿主 stdin：spawn 必�
 - **方法**：每阶段 `git mv` + 编译器驱动多轮补 using（先修 src 再轮到测试项目），三绿后对照设计文档 §3 核对（文件集 / namespace / R 识别 / 不动目录零触碰）再 commit；29 个 rename 全部被 git 识别为 R。经验：`Services.LlmClientFactory.Create(...)` 这类**部分限定名是 grep 盲区**，只有编译器能抓；测试与 lint 不能串在一个命令里跑（合计超 120s）。
 - **PowerShell 坑**：内联命令里的正则反斜杠会被 bash 工具传输层吃掉（`\b` 变退格符）——用字面量 `.Replace()` / `-SimpleMatch` 或脚本文件；`-notmatch '^ m'` 默认不区分大小写，会把 ` M`（未暂存修改）一起过滤掉，过滤子模块行必须用 `-cnotmatch`；改写文件必须逐文件保留 BOM（仓库 BOM 混合，.editorconfig 刻意不设 charset）。
 
+### 会话索引 SQLite 化与统一 insighta.db（session-storage-sqlite-design，2026-12-03/04，P1-P5 全部完成）
+
+- **存储职责三分**：`ISessionStore`（索引）/ `IMessageStore`（正文，jsonl 冻结）/ `ISessionDirectoryProvider`（目录族），SessionManager 窄门面（v3 改向）收敛消费面；IMessageStorage/PostgresMessageStorage 退役。Q1 处置教训：v2 拍板双注入，实施时发现 CLI 注入矩阵耦合，改向窄门面 ISessionManager（core 单依赖，计数/删除编排内化）。
+- **insighta.db 统一库**（D1-a 拍板：只承载 sessions + projects，memories.db 不迁）：SqliteSessionStore + SqliteProjectStore 手写 Microsoft.Data.Sqlite（**SqlSugar probe 四组变体均失败，元培拍板移除包维持手写**）；WAL + busy_timeout，不用 Cache=Shared（Q2）。
+- **Migrator 独立项目**（InsightaAI.Storage.Migrator，c8e24fb）：形态参考 Memory.Migrator（dry-run 默认 + --apply + --inspect，元培拍板不进 CLI 命令面）；实弹 596 会话（主 336 + 子 260）+ 28 projects 全量入库零损坏，源归档 .migrated，幂等重跑零变化，resume 旧会话迁移前 fail-fast → 迁移后续跑。
+- **P5 = Memory 项目内化**（87d3f1c + a8fdf76，见上文专节）：实现强于验收标准——「模型零感知 + 宿主注入」结构性消除不一致来源，原验收项「不一致覆盖提示」不再需要；2026-12-07 与元培确认收口。desktop sessions list/rename/delete 回归由元培人工验证通过（2026-12-07 确认，验证类工作无提交痕迹）。
+- pi review 密度：一轮 5M/9m/3N + 二轮 3m/2N（设计）；P2 approve 0M/5m/4n（Upsert 竞态、Update 不覆盖 created_at spec 化、path_key 分平台折叠、4 契约测试）。设计见 `docs/architecture/session-storage-sqlite-design.md`，storage 命名空间重组见 `storage-namespace-design.md`。
+
 ## 当前问题与改进方向
 
 ### run 通道 × 策略收束（Step 3，f034d1f，2026-11-13）
@@ -442,7 +450,7 @@ Default IPC run 派生的任何子进程都不得继承宿主 stdin：spawn 必�
 8. **运行时用量** — 区分流式模型未返回 token usage 与真实的 0。
 9. **L3 Orchestrator** — 继续开发编排能力。
 10. **WasTruncated 消费者** — `AgentResult.WasTruncated` 已生产未消费（`docs/TODO.md` #24）：候选 EventRenderer 截断提示、telemetry 指标。
-11. **CLI 目录重构收尾**（refactor/cli-services-organization，9 提交）——chat 交互冒烟已通过（2026-12-03），待合入 research/desktop-ui；AGENTS.md 历史条目中的 `ToolPermissionHook` / `StdioSubagentChannel` 为旧名，映射见「CLI 项目目录与命名空间重构」。
+11. **CLI 目录重构收尾——已合入**（47b7f68 merge refactor/cli-services-organization 进 research/desktop-ui，2026-12-03/04 期间完成）；AGENTS.md 历史条目中的 `ToolPermissionHook` / `StdioSubagentChannel` 为旧名，映射见「CLI 项目目录与命名空间重构」。会话索引 SQLite 化（P1-P5）亦已全部完成，见「会话索引 SQLite 化与统一 insighta.db」节。
 
 Agent 服务生命周期已明确：当前 Agent 私有 Provider 只支持 Singleton 和 Transient，不支持 Scoped；约定见 `docs/architecture/agent-service-lifetime.md`。
 
