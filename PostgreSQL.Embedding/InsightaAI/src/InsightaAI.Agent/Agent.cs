@@ -735,7 +735,7 @@ public class Agent : IDisposable
         var userMessage = Message.FromUser(input);
         await loopContext.AddMessageAsync(userMessage);
 
-        var userPromptEvent = new AgentUserPromptEvent() { AgentId = sessionId, Input = input, MessageId = userMessage.Id };
+        var userPromptEvent = new AgentUserPromptEvent() { AgentId = _config.Id, Input = input, MessageId = userMessage.Id };
         LogEvent(userPromptEvent, sessionId);
 
         TriggerUserPromptHooks(

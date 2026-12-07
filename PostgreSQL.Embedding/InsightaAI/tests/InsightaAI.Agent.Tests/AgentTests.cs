@@ -306,6 +306,9 @@ public class AgentTests
         // 新契约：用户消息权威事件（agentUserPrompt）先于 turn 状态事件，且带 MessageId 供跨源判重
         var userPrompt = Assert.IsType<AgentUserPromptEvent>(events[0]);
         Assert.False(string.IsNullOrEmpty(userPrompt.MessageId));
+        // AgentId 契约：事件携带 AgentConfig.Id（与 AgentLoop 其余事件同源），而非会话 id。
+        // 历史回归：8d923e8 曾误填 sessionId，2026-12-07 元培 review 发现后修正，此断言锁定契约。
+        Assert.Equal(config.Id, userPrompt.AgentId);
         Assert.IsType<AgentTurnStartEvent>(events[1]);
         Assert.IsType<AgentTurnEndEvent>(events.Last());
 
