@@ -193,30 +193,36 @@ public class McpCommand
         var loginNameArgument = new Argument<string>("name", CliStrings.McpNameArgumentDescription);
         var loginScopeOption = new Option<string?>("--scope", CliStrings.ScopeOptionDescriptionWithDefault);
         var loginTimeoutOption = new Option<int>("--timeout", () => 180, CliStrings.McpLoginTimeoutOptionDescription);
+        var loginJsonOption = new Option<bool>("--json", CliStrings.CommonJsonOptionDescription);
         loginCommand.AddArgument(loginNameArgument);
         loginCommand.AddOption(loginScopeOption);
         loginCommand.AddOption(loginTimeoutOption);
+        loginCommand.AddOption(loginJsonOption);
         loginCommand.SetHandler(async ctx =>
         {
             var parse = ctx.ParseResult;
             await LoginAsync(
                 parse.GetValueForArgument(loginNameArgument),
                 parse.GetValueForOption(loginScopeOption),
-                parse.GetValueForOption(loginTimeoutOption));
+                parse.GetValueForOption(loginTimeoutOption),
+                parse.GetValueForOption(loginJsonOption));
             if (Environment.ExitCode != 0) ctx.ExitCode = Environment.ExitCode;
         });
 
         var logoutCommand = new Command("logout", CliStrings.McpLogoutDescription);
         var logoutNameArgument = new Argument<string>("name", CliStrings.McpNameArgumentDescription);
         var logoutScopeOption = new Option<string?>("--scope", CliStrings.ScopeOptionDescriptionWithDefault);
+        var logoutJsonOption = new Option<bool>("--json", CliStrings.CommonJsonOptionDescription);
         logoutCommand.AddArgument(logoutNameArgument);
         logoutCommand.AddOption(logoutScopeOption);
+        logoutCommand.AddOption(logoutJsonOption);
         logoutCommand.SetHandler(async ctx =>
         {
             var parse = ctx.ParseResult;
             await LogoutAsync(
                 parse.GetValueForArgument(logoutNameArgument),
-                parse.GetValueForOption(logoutScopeOption));
+                parse.GetValueForOption(logoutScopeOption),
+                parse.GetValueForOption(logoutJsonOption));
             if (Environment.ExitCode != 0) ctx.ExitCode = Environment.ExitCode;
         });
 
@@ -614,7 +620,7 @@ public class McpCommand
     /// <summary>
     /// OAuth 授权：找到配置 → 校验 auth=oauth → 建连触发授权码流程 → 列出工具验证连通。
     /// </summary>
-    private async Task LoginAsync(string name, string? scope, int timeoutSeconds)
+    private async Task LoginAsync(string name, string? scope, int timeoutSeconds, bool json)
     {
         var providers = GetProviders(scope);
         McpServerConfig? config = null;
@@ -637,7 +643,10 @@ public class McpCommand
             return;
         }
 
-        AnsiConsole.MarkupLine(CliStrings.Format("McpLoginStartingFormat", Markup.Escape(name)));
+        if (!json)
+        {
+            AnsiConsole.MarkupLine(CliStrings.Format("McpLoginStartingFormat", Markup.Escape(name)));
+        }
         var oauthStore = new InsightaOAuthStore();
         await using var pool = new SimpleMcpConnectionPool(oauthStore, oauthStore);
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(Math.Max(1, timeoutSeconds)));
@@ -646,8 +655,15 @@ public class McpCommand
         {
             var connection = await pool.GetConnectionAsync(config, cts.Token);
             var tools = await connection.ListToolsAsync(cancellationToken: cts.Token);
-            AnsiConsole.MarkupLine($"[green]✓[/] " + CliStrings.Format(
-                "McpLoginSuccessFormat", Markup.Escape(name), tools.Count));
+            if (json)
+            {
+                WriteSimpleJsonResult(true, name);
+            }
+            else
+            {
+                AnsiConsole.MarkupLine($"[green]✓[/] " + CliStrings.Format(
+                    "McpLoginSuccessFormat", Markup.Escape(name), tools.Count));
+            }
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -660,7 +676,7 @@ public class McpCommand
     }
 
     /// <summary>清理本地 token；保留 oauth-meta（client_id 复用），不做服务端 revoke。</summary>
-    private async Task LogoutAsync(string name, string? scope)
+    private async Task LogoutAsync(string name, string? scope, bool json)
     {
         var providers = GetProviders(scope);
         foreach (var (_, provider) in providers)
@@ -678,12 +694,26 @@ public class McpCommand
             var cleared = await oauthStore.ClearTokensAsync(name);
             if (cleared)
             {
-                AnsiConsole.MarkupLine($"[green]✓[/] " +
-                    CliStrings.Format("McpLogoutSuccessFormat", Markup.Escape(name)));
+                if (json)
+                {
+                    WriteSimpleJsonResult(true, name);
+                }
+                else
+                {
+                    AnsiConsole.MarkupLine($"[green]✓[/] " +
+                        CliStrings.Format("McpLogoutSuccessFormat", Markup.Escape(name)));
+                }
             }
             else
             {
-                AnsiConsole.MarkupLine($"[yellow]{CliStrings.Format("McpLogoutNoTokenFormat", Markup.Escape(name))}[/]");
+                if (json)
+                {
+                    WriteSimpleJsonResult(true, name);
+                }
+                else
+                {
+                    AnsiConsole.MarkupLine($"[yellow]{CliStrings.Format("McpLogoutNoTokenFormat", Markup.Escape(name))}[/]");
+                }
             }
             return;
         }
@@ -868,6 +898,11 @@ public class McpCommand
         server.Enabled ?? true,
         server.Auth,
         server.OauthScopes);
+
+    private static void WriteSimpleJsonResult(bool ok, string name)
+    {
+        Console.WriteLine(JsonSerializer.Serialize(new { ok, server = name }));
+    }
 }
 
 /// <summary>

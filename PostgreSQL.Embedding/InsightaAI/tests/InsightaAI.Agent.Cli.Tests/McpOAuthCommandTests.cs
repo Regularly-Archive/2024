@@ -47,7 +47,9 @@ public class McpOAuthCommandTests : IDisposable
         Assert.Contains(update.Options, o => HasAlias(o, "--oauth-scopes"));
         Assert.Contains(update.Options, o => HasAlias(o, "--clear-auth"));
         Assert.Contains(login!.Options, o => HasAlias(o, "--timeout"));
+        Assert.Contains(login.Options, o => HasAlias(o, "--json"));
         Assert.Contains(logout!.Options, o => HasAlias(o, "--scope"));
+        Assert.Contains(logout.Options, o => HasAlias(o, "--json"));
     }
 
     [Fact]
