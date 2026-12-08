@@ -94,6 +94,17 @@ public class SqliteMcpOAuthCredentialStoreTests : IDisposable
         Assert.Equal("https://mcp.datadoghq.com/v1/mcp|datadog|global", _store.GetIdentityKey(Identity));
     }
 
+    [Fact]
+    public void CorruptedDatabase_FailsClosed()
+    {
+        // 损坏 db 必须显式失败（宁可抛错重授权，不静默返回"无 token"制造假成功）。
+        // 测试项目不直接引用 Microsoft.Data.Sqlite，故断言基类异常。
+        var corruptDb = Path.Combine(_tempDir, "corrupt.db");
+        File.WriteAllText(corruptDb, "this is definitely not a sqlite database");
+
+        Assert.ThrowsAny<Exception>(() => new SqliteMcpOAuthCredentialStore(corruptDb));
+    }
+
     public void Dispose()
     {
         SqliteMcpOAuthCredentialStore.ClearPools();

@@ -113,12 +113,18 @@ try {
 finally {
     Write-Step 'Cleanup (restore user config, delete test-server rows)'
     if ($mockProc -and -not $mockProc.HasExited) {
-        Stop-Process -Id $mockProc.Id -Force -ErrorAction SilentlyContinue
+        # Tree-kill: the mock RS child binds a fixed port; killing only the `dotnet run`
+        # parent would orphan it and break the next run.
+        taskkill /PID $mockProc.Id /T /F 2>$null | Out-Null
     }
     $mcpConfig = Join-Path ([Environment]::GetFolderPath('UserProfile')) '.agents/mcp.json'
-    if ((Test-Path $mcpConfig) -and ($config -ne $null)) { Remove-Item $mcpConfig -Force }
     if (Test-Path (Join-Path $backup 'mcp.json')) {
+        # Backup exists: -Force overwrite restores the original; no delete-first window.
         Copy-Item (Join-Path $backup 'mcp.json') $mcpConfig -Force
+    }
+    elseif (Test-Path $mcpConfig) {
+        # No backup means the config did not exist before this run; remove the test artifact.
+        Remove-Item $mcpConfig -Force
     }
     try { Remove-TestServerRows } catch { Write-Host "WARN: cleanup rows failed: $_" -ForegroundColor Yellow }
     Write-Pass "user config restored; logs at $backup"

@@ -13,20 +13,16 @@ namespace InsightaAI.Agent.Cli.Tests;
 /// MCP OAuth 命令面契约：
 /// - 子命令/选项、auth/oauthScopes 投影
 /// - transport × auth 矩阵校验（纯函数）
-/// - 工厂产出的 SQLite 存储走统一 IMcpOAuthCredentialStore 契约（token 不落明文文件）
-/// 存储实现的完整行为（隔离/清理/损坏 fail-closed）由 Agent.Tests 的 SqliteMcpOAuthCredentialStoreTests 覆盖。
+/// 存储行为（往返/隔离/清理/损坏 fail-closed）由 Agent.Tests 的 SqliteMcpOAuthCredentialStoreTests 覆盖。
 /// </summary>
 public class McpOAuthCommandTests : IDisposable
 {
     private readonly string _tempDir;
-    private readonly IMcpOAuthCredentialStore _store;
-    private static readonly McpOAuthCredentialIdentity Identity = new("server-a", "https://mcp.example.com/v1/mcp", "global");
 
     public McpOAuthCommandTests()
     {
         _tempDir = Path.Combine(Path.GetTempPath(), $"mcpoauth_{Guid.NewGuid():N}");
         Directory.CreateDirectory(_tempDir);
-        _store = McpOAuthStoreFactory.Create(Path.Combine(_tempDir, "insighta.db"));
     }
 
     [Fact]
@@ -107,42 +103,6 @@ public class McpOAuthCommandTests : IDisposable
         Assert.Null(item.Auth);
         Assert.Null(item.OauthScopes);
         Assert.True(item.Enabled);
-    }
-
-    [Fact]
-    public async Task FactoryStore_RoundTripTokensAndState()
-    {
-        await _store.CreateTokenCache(Identity).StoreTokensAsync(new TokenContainer
-        {
-            TokenType = "Bearer", AccessToken = "access-secret", RefreshToken = "refresh-secret",
-            ExpiresIn = 3600, Scope = "mcp_all", ObtainedAt = DateTimeOffset.UtcNow,
-        }, CancellationToken.None);
-        _store.SaveState(Identity, new McpOAuthServerState
-        {
-            RedirectPort = 53123, ClientId = "client-id", ClientSecret = "client-secret",
-        });
-
-        var loaded = await _store.CreateTokenCache(Identity).GetTokensAsync(CancellationToken.None);
-        Assert.NotNull(loaded);
-        Assert.Equal("access-secret", loaded!.AccessToken);
-        Assert.Equal("refresh-secret", loaded.RefreshToken);
-
-        var status = await _store.GetTokenStatusAsync(Identity);
-        Assert.True(status.HasToken);
-        Assert.NotNull(status.ValidUntil);
-
-        Assert.Equal(53123, _store.LoadState(Identity)?.RedirectPort);
-        Assert.Equal("client-id", _store.LoadState(Identity)?.ClientId);
-    }
-
-    [Fact]
-    public void FactoryStore_KeysAreIsolatedByUrlNameScope()
-    {
-        _store.SaveState(Identity, new McpOAuthServerState { ClientId = "global-id" });
-
-        Assert.Null(_store.LoadState(Identity with { Scope = "project" }));
-        Assert.Null(_store.LoadState(Identity with { EndpointUrl = "https://other.example/mcp" }));
-        Assert.Equal("global-id", _store.LoadState(Identity)?.ClientId);
     }
 
     public void Dispose()

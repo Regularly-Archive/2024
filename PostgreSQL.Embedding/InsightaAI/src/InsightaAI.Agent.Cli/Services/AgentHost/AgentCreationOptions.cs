@@ -1,6 +1,5 @@
 using InsightaAI.Agent.Abstractions;
 using InsightaAI.Agent.Mcp;
-using InsightaAI.Agent.Mcp.OAuth;
 using InsightaAI.Agent.Skills;
 using InsightaAI.Agent.Context.Summary;
 using InsightaAI.Agent.Cli.Models;
@@ -23,11 +22,6 @@ public sealed record AgentCreationOptions
     public required SkillRegistry SkillRegistry { get; init; }
     public required ISummaryService SummaryService { get; init; }
     public McpRegistry? McpRegistry { get; init; }
-    /// <summary>
-    /// Host-provided MCP OAuth credential store. CLI wires the SQLite implementation so tokens
-    /// never sit in plaintext files; tests inject fakes (or a file store) without touching globals.
-    /// </summary>
-    public IMcpOAuthCredentialStore? McpOAuthStore { get; init; }
     public string? SessionId { get; init; }
     /// <summary>
     /// Host-provided thinking level for the main agent. Null keeps the model default behavior;

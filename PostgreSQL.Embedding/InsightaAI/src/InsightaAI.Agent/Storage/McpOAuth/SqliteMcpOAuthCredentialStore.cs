@@ -143,7 +143,8 @@ public sealed class SqliteMcpOAuthCredentialStore : IMcpOAuthCredentialStore
         return new OAuthTokenStatusSnapshot(true, validUntil);
     }
 
-    public string? GetIdentityKey(McpOAuthCredentialIdentity identity) => IdentityKey(identity);
+    /// <summary>暴露存储键格式（url|name|scope）仅供测试断言，公开面无需感知实现细节。</summary>
+    internal string GetIdentityKey(McpOAuthCredentialIdentity identity) => IdentityKey(identity);
 
     private static string IdentityKey(McpOAuthCredentialIdentity identity)
         => $"{identity.EndpointUrl}|{identity.ServerName}|{identity.Scope}";
@@ -226,6 +227,7 @@ public sealed class SqliteMcpOAuthCredentialStore : IMcpOAuthCredentialStore
                 ON CONFLICT(identity_key) DO UPDATE SET
                     token_type = excluded.token_type,
                     access_token = excluded.access_token,
+                    -- RFC 6749 token 响应不带 refresh_token 即沿用旧值；轮换时新值非空直接覆盖。
                     refresh_token = COALESCE(excluded.refresh_token, mcp_oauth_credentials.refresh_token),
                     expires_in = excluded.expires_in,
                     scope_granted = excluded.scope_granted,

@@ -136,19 +136,31 @@ public class SimpleMcpConnectionPool : IMcpConnectionPool
 
     private async Task<McpClient> CreateClientAsync(McpServerConfig config)
     {
-        IClientTransport transport = config.Transport.ToLower() switch
-        {
-            "stdio" => CreateStdioTransport(config),
-            "http" or "sse" => CreateHttpTransport(config),
-            _ => throw new ArgumentException($"Unsupported transport type: {config.Transport}")
-        };
-
         // OAuth 授权码流程的浏览器往返会消耗 SDK 默认 60s initialize 窗口，给握手独立预算。
         var options = new McpClientOptions
         {
             InitializationTimeout = TimeSpan.FromMinutes(5),
         };
-        return await McpClient.CreateAsync(transport, options);
+
+        // Loopback listener 的生命周期必须覆盖全部退出路径：
+        // 缓存 token 有效（委托不被调用）/ 构造中途失败 / 授权完成后，监听器都要释放。
+        var isOAuth = string.Equals(config.Auth, McpOAuthValidation.OAuthAuthValue, StringComparison.OrdinalIgnoreCase);
+        OAuthListenerLease? lease = isOAuth ? AcquireOAuthLease(config) : null;
+        try
+        {
+            IClientTransport transport = config.Transport.ToLower() switch
+            {
+                "stdio" => CreateStdioTransport(config),
+                "http" or "sse" => CreateHttpTransport(config, lease),
+                _ => throw new ArgumentException($"Unsupported transport type: {config.Transport}")
+            };
+
+            return await McpClient.CreateAsync(transport, options);
+        }
+        finally
+        {
+            lease?.DisposeIfNotConsumed();
+        }
     }
 
     private static IClientTransport CreateStdioTransport(McpServerConfig config)
@@ -167,7 +179,7 @@ public class SimpleMcpConnectionPool : IMcpConnectionPool
         });
     }
 
-    private IClientTransport CreateHttpTransport(McpServerConfig config)
+    private IClientTransport CreateHttpTransport(McpServerConfig config, OAuthListenerLease? lease)
     {
         if (string.IsNullOrEmpty(config.Endpoint))
         {
@@ -182,15 +194,19 @@ public class SimpleMcpConnectionPool : IMcpConnectionPool
         };
 
         // 显式配置驱动：auth 缺省/null = 静态 Headers；"oauth" = OAuth 授权码 + PKCE。
-        if (string.Equals(config.Auth, McpOAuthValidation.OAuthAuthValue, StringComparison.OrdinalIgnoreCase))
+        if (lease is not null)
         {
-            options.OAuth = BuildOAuthOptions(config);
+            options.OAuth = lease.Options;
         }
 
         return new HttpClientTransport(options);
     }
 
-    private ClientOAuthOptions BuildOAuthOptions(McpServerConfig config)
+    /// <summary>
+    /// 绑定 loopback 监听器并组装 OAuth 选项。监听器的所有权归 lease：
+    /// 授权委托完成后由委托方释放，否则由 <see cref="CreateClientAsync"/> 的 finally 兜底。
+    /// </summary>
+    private OAuthListenerLease AcquireOAuthLease(McpServerConfig config)
     {
         if (_tokenCacheFactory is null || _oauthStateStore is null)
         {
@@ -242,7 +258,9 @@ public class SimpleMcpConnectionPool : IMcpConnectionPool
             }
         }
 
-        return new ClientOAuthOptions
+        var listener = reservedListener!;
+        var lease = new OAuthListenerLease(listener);
+        var oauthOptions = new ClientOAuthOptions
         {
             RedirectUri = new Uri($"http://localhost:{port}/callback"),
             ClientId = state?.ClientId,
@@ -254,24 +272,26 @@ public class SimpleMcpConnectionPool : IMcpConnectionPool
                 ResponseDelegate = CaptureRegistration,
             },
             AuthorizationRedirectDelegate = (authorizationUri, _, cancellationToken) =>
-                AuthorizeViaBrowserAsync(config.Name, reservedListener, authorizationUri, cancellationToken),
+                AuthorizeViaBrowserAsync(config.Name, lease, authorizationUri, cancellationToken),
         };
+        lease.Options = oauthOptions;
+        return lease;
     }
 
     private static async Task<string?> AuthorizeViaBrowserAsync(
         string serverName,
-        LoopbackAuthListener listener,
+        OAuthListenerLease lease,
         Uri authorizationUri,
         CancellationToken cancellationToken)
     {
-        LoopbackAuthListener.OpenBrowser(authorizationUri);
-
-        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeoutCts.CancelAfter(TimeSpan.FromSeconds(LoopbackAuthListener.DefaultTimeoutSeconds));
-
         try
         {
-            return await listener.WaitForCodeAsync(timeoutCts.Token);
+            LoopbackAuthListener.OpenBrowser(authorizationUri);
+
+            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeoutCts.CancelAfter(TimeSpan.FromSeconds(LoopbackAuthListener.DefaultTimeoutSeconds));
+
+            return await lease.Listener.WaitForCodeAsync(timeoutCts.Token);
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
@@ -279,6 +299,47 @@ public class SimpleMcpConnectionPool : IMcpConnectionPool
                 $"Timed out waiting for OAuth authorization of server '{serverName}' " +
                 $"({LoopbackAuthListener.DefaultTimeoutSeconds}s). Complete the authorization in the browser and retry, " +
                 $"or run 'insighta mcp login {serverName}' to authorize proactively.");
+        }
+        finally
+        {
+            // 监听器使命随授权等待结束（成功/超时/取消）；标记已消费让 CreateClientAsync
+            // 的兜底释放跳过，保证恰好释放一次。
+            lease.MarkConsumed();
+        }
+    }
+
+    /// <summary>
+    /// OAuth loopback 监听器的生命周期租约：<see cref="AcquireOAuthLease"/> 绑定监听器后创建。
+    /// 授权委托完成时 <see cref="OAuthListenerLease.MarkConsumed"/>（内部释放）；
+    /// 委托未被调用（缓存 token 有效 / 构造失败）时由 <see cref="CreateClientAsync"/> 的 finally 兜底。
+    /// 所有路径恰好释放一次。
+    /// </summary>
+    private sealed class OAuthListenerLease : IDisposable
+    {
+        private LoopbackAuthListener? _listener;
+        private bool _disposed;
+
+        public OAuthListenerLease(LoopbackAuthListener listener) => _listener = listener;
+
+        public ClientOAuthOptions Options { get; set; } = null!;
+
+        public LoopbackAuthListener Listener => _listener!;
+
+        public void MarkConsumed() => Dispose();
+
+        public void DisposeIfNotConsumed()
+        {
+            if (!_disposed)
+            {
+                Dispose();
+            }
+        }
+
+        public void Dispose()
+        {
+            _listener?.Dispose();
+            _listener = null;
+            _disposed = true;
         }
     }
 }

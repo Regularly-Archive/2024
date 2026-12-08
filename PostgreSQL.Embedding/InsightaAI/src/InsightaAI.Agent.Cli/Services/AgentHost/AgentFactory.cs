@@ -169,9 +169,9 @@ public sealed class AgentFactory : IAgentFactory
             sessionMemoryHook,
             options.ToolRegistry);
 
-        // OAuth 持久化：core 连接池通过契约消费。宿主注入存储实现（CLI 注入 SQLite，
-        // token 不落明文文件）；未注入时回退默认实现以兼容既有调用点。
-        var oauthStore = options.McpOAuthStore ?? McpOAuthStoreFactory.CreateDefault();
+        // OAuth 持久化：core 连接池通过契约消费。宿主要替换存储时注入自带 pool 的
+        // McpRegistry 即可（options.McpRegistry 优先）；工厂是 SQLite 存储的唯一构造点。
+        var oauthStore = McpOAuthStoreFactory.CreateDefault();
         var mcpRegistry = options.McpRegistry ?? new McpRegistry(new SimpleMcpConnectionPool(oauthStore, oauthStore));
         // Memory storage is an Agent service. Tool exclusions constrain access without
         // removing the service from an isolated subagent's DI container.

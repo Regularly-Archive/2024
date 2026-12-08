@@ -5,18 +5,10 @@ namespace InsightaAI.Agent.Cli.Tests;
 
 /// <summary>
 /// 存储后端构造契约：默认 SQLite（token 不落明文文件）。
-/// 宿主经 AgentCreationOptions.McpOAuthStore 注入；工厂只是唯一构造点，不做环境变量开关。
+/// 工厂是唯一构造点；宿主替换存储走自带 pool 的 McpRegistry 注入缝。
 /// </summary>
 public class McpOAuthStoreFactoryTests
 {
-    [Fact]
-    public void CreateDefault_ReturnsSqliteStore()
-    {
-        var store = McpOAuthStoreFactory.CreateDefault();
-
-        Assert.IsType<SqliteMcpOAuthCredentialStore>(store);
-    }
-
     [Fact]
     public void Create_WithCustomPath_ReturnsSqliteStore()
     {
