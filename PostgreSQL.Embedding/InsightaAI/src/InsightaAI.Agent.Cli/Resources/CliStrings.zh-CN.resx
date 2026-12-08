@@ -965,4 +965,61 @@
   <data name="McpTestTimeoutInvalid" xml:space="preserve">
     <value>--timeout 必须为正整数</value>
   </data>
+  <data name="McpAuthOptionDescription" xml:space="preserve">
+    <value>认证方式：oauth（授权码 + PKCE）。省略表示非认证服务。</value>
+  </data>
+  <data name="McpOauthScopesOptionDescription" xml:space="preserve">
+    <value>OAuth scope（可重复，如 --oauth-scopes mcp_all）。省略则使用服务器声明的 scope。</value>
+  </data>
+  <data name="McpClearAuthOptionDescription" xml:space="preserve">
+    <value>清除认证方式（回退到非认证/静态 Headers）。</value>
+  </data>
+  <data name="McpLoginDescription" xml:space="preserve">
+    <value>通过浏览器授权 OAuth MCP 服务（loopback 回调）。</value>
+  </data>
+  <data name="McpLogoutDescription" xml:space="preserve">
+    <value>清除 MCP 服务本地保存的 OAuth token（不吊销服务端）。</value>
+  </data>
+  <data name="McpLoginTimeoutOptionDescription" xml:space="preserve">
+    <value>授权等待超时秒数（默认 180）。</value>
+  </data>
+  <data name="McpAuthStdioInvalid" xml:space="preserve">
+    <value>OAuth 仅支持 http 传输。</value>
+  </data>
+  <data name="McpAuthInvalid" xml:space="preserve">
+    <value>无效的 --auth 值。支持：oauth。</value>
+  </data>
+  <data name="McpNotOAuth" xml:space="preserve">
+    <value>服务 &apos;{0}&apos; 未配置 auth=oauth。</value>
+  </data>
+  <data name="McpLoginStartingFormat" xml:space="preserve">
+    <value>正在打开浏览器授权 MCP 服务 &apos;{0}&apos;...</value>
+  </data>
+  <data name="McpLoginSuccessFormat" xml:space="preserve">
+    <value>服务 &apos;{0}&apos; 授权成功（可用 {1} 个工具）。</value>
+  </data>
+  <data name="McpLoginFailedFormat" xml:space="preserve">
+    <value>服务 &apos;{0}&apos; 授权失败：{1}</value>
+  </data>
+  <data name="McpLogoutSuccessFormat" xml:space="preserve">
+    <value>已清除 &apos;{0}&apos; 的本地 token。</value>
+  </data>
+  <data name="McpLogoutNoTokenFormat" xml:space="preserve">
+    <value>未找到 &apos;{0}&apos; 的本地 token。</value>
+  </data>
+  <data name="McpListFieldAuth" xml:space="preserve">
+    <value>认证</value>
+  </data>
+  <data name="McpListAuthHeaders" xml:space="preserve">
+    <value>headers</value>
+  </data>
+  <data name="McpListAuthOAuthValidFormat" xml:space="preserve">
+    <value>oauth (有效期至 {0})</value>
+  </data>
+  <data name="McpListAuthOAuthNoToken" xml:space="preserve">
+    <value>oauth (无 token，请运行 mcp login)</value>
+  </data>
+  <data name="McpListAuthNone" xml:space="preserve">
+    <value>-</value>
+  </data>
 </root>

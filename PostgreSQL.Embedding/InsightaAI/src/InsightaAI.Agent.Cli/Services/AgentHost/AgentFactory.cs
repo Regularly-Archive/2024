@@ -169,7 +169,10 @@ public sealed class AgentFactory : IAgentFactory
             sessionMemoryHook,
             options.ToolRegistry);
 
-        var mcpRegistry = options.McpRegistry ?? new McpRegistry(new SimpleMcpConnectionPool());
+        // OAuth 持久化：core 连接池通过契约消费，CLI 持有 ~/.insighta/mcp 布局。
+        // 无状态（读写都落磁盘），多构造点可安全共享同一实例。
+        var oauthStore = new InsightaOAuthStore();
+        var mcpRegistry = options.McpRegistry ?? new McpRegistry(new SimpleMcpConnectionPool(oauthStore, oauthStore));
         // Memory storage is an Agent service. Tool exclusions constrain access without
         // removing the service from an isolated subagent's DI container.
         var memoryManager = CreateMemoryManager();
@@ -180,7 +183,7 @@ public sealed class AgentFactory : IAgentFactory
             : new SkillRegistry();
         var effectiveMcpRegistry = options.CapabilityOptions.UseMcp
             ? mcpRegistry
-            : new McpRegistry(new SimpleMcpConnectionPool());
+            : new McpRegistry(new SimpleMcpConnectionPool(oauthStore, oauthStore));
         var agent = new AgentBuilder(agentConfig)
             .WithLlm(options.LlmClient)
             .WithToolRegistry(options.ToolRegistry)

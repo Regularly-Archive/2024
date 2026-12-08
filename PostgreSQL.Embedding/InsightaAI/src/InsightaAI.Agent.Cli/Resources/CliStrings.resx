@@ -965,4 +965,61 @@
   <data name="McpTestTimeoutInvalid" xml:space="preserve">
     <value>--timeout must be a positive integer</value>
   </data>
+  <data name="McpAuthOptionDescription" xml:space="preserve">
+    <value>Authentication mode: oauth (authorization code + PKCE). Omit for unauthenticated servers.</value>
+  </data>
+  <data name="McpOauthScopesOptionDescription" xml:space="preserve">
+    <value>OAuth scopes (repeatable, e.g. --oauth-scopes mcp_all). Omit to use server-advertised scopes.</value>
+  </data>
+  <data name="McpClearAuthOptionDescription" xml:space="preserve">
+    <value>Clear auth mode (revert to unauthenticated/static headers).</value>
+  </data>
+  <data name="McpLoginDescription" xml:space="preserve">
+    <value>Authorize an OAuth MCP server via browser (loopback callback).</value>
+  </data>
+  <data name="McpLogoutDescription" xml:space="preserve">
+    <value>Clear locally stored OAuth tokens for an MCP server (no server-side revoke).</value>
+  </data>
+  <data name="McpLoginTimeoutOptionDescription" xml:space="preserve">
+    <value>Authorization wait timeout in seconds (default: 180).</value>
+  </data>
+  <data name="McpAuthStdioInvalid" xml:space="preserve">
+    <value>OAuth is only supported for http transport.</value>
+  </data>
+  <data name="McpAuthInvalid" xml:space="preserve">
+    <value>Invalid --auth value. Supported: oauth.</value>
+  </data>
+  <data name="McpNotOAuth" xml:space="preserve">
+    <value>Server &apos;{0}&apos; is not configured with auth=oauth.</value>
+  </data>
+  <data name="McpLoginStartingFormat" xml:space="preserve">
+    <value>Opening browser to authorize MCP server &apos;{0}&apos;...</value>
+  </data>
+  <data name="McpLoginSuccessFormat" xml:space="preserve">
+    <value>Authorization succeeded for &apos;{0}&apos; ({1} tools available).</value>
+  </data>
+  <data name="McpLoginFailedFormat" xml:space="preserve">
+    <value>Authorization failed for &apos;{0}&apos;: {1}</value>
+  </data>
+  <data name="McpLogoutSuccessFormat" xml:space="preserve">
+    <value>Cleared local tokens for &apos;{0}&apos;.</value>
+  </data>
+  <data name="McpLogoutNoTokenFormat" xml:space="preserve">
+    <value>No local tokens found for &apos;{0}&apos;.</value>
+  </data>
+  <data name="McpListFieldAuth" xml:space="preserve">
+    <value>Auth</value>
+  </data>
+  <data name="McpListAuthHeaders" xml:space="preserve">
+    <value>headers</value>
+  </data>
+  <data name="McpListAuthOAuthValidFormat" xml:space="preserve">
+    <value>oauth (valid until {0})</value>
+  </data>
+  <data name="McpListAuthOAuthNoToken" xml:space="preserve">
+    <value>oauth (no token, run mcp login)</value>
+  </data>
+  <data name="McpListAuthNone" xml:space="preserve">
+    <value>-</value>
+  </data>
 </root>
