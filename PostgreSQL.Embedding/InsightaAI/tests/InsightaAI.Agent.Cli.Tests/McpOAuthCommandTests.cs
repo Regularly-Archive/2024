@@ -4,26 +4,29 @@ using InsightaAI.Agent.Cli.Commands;
 using InsightaAI.Agent.Cli.Services.AgentHost;
 using InsightaAI.Agent.Mcp;
 using InsightaAI.Agent.Mcp.OAuth;
+using InsightaAI.Agent.Storage.McpOAuth;
 using ModelContextProtocol.Authentication;
 
 namespace InsightaAI.Agent.Cli.Tests;
 
 /// <summary>
-/// MCP OAuth 命令面与存储契约（review fixes 后）：
+/// MCP OAuth 命令面契约：
 /// - 子命令/选项、auth/oauthScopes 投影
-/// - 身份键 = url|name|scope 复合哈希：同名不同 scope/endpoint 隔离
 /// - transport × auth 矩阵校验（纯函数）
-/// - 存储往返/清理/状态/损坏 fail-closed/BOM/存量迁移
+/// - 工厂产出的 SQLite 存储走统一 IMcpOAuthCredentialStore 契约（token 不落明文文件）
+/// 存储实现的完整行为（隔离/清理/损坏 fail-closed）由 Agent.Tests 的 SqliteMcpOAuthCredentialStoreTests 覆盖。
 /// </summary>
 public class McpOAuthCommandTests : IDisposable
 {
     private readonly string _tempDir;
+    private readonly IMcpOAuthCredentialStore _store;
     private static readonly McpOAuthCredentialIdentity Identity = new("server-a", "https://mcp.example.com/v1/mcp", "global");
 
     public McpOAuthCommandTests()
     {
         _tempDir = Path.Combine(Path.GetTempPath(), $"mcpoauth_{Guid.NewGuid():N}");
         Directory.CreateDirectory(_tempDir);
+        _store = McpOAuthStoreFactory.Create(Path.Combine(_tempDir, "insighta.db"));
     }
 
     [Fact]
@@ -84,11 +87,8 @@ public class McpOAuthCommandTests : IDisposable
     {
         var config = new McpServerConfig
         {
-            Name = "datadog",
-            Transport = "http",
-            Endpoint = "https://mcp.datadoghq.com",
-            Auth = "oauth",
-            OauthScopes = ["mcp_all"],
+            Name = "datadog", Transport = "http", Endpoint = "https://mcp.datadoghq.com",
+            Auth = "oauth", OauthScopes = ["mcp_all"],
         };
         var json = JsonSerializer.Serialize(McpCommand.ToServerJsonItem(config),
             new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase });
@@ -102,9 +102,7 @@ public class McpOAuthCommandTests : IDisposable
     {
         var item = McpCommand.ToServerJsonItem(new McpServerConfig
         {
-            Name = "legacy",
-            Transport = "http",
-            Endpoint = "https://example.com",
+            Name = "legacy", Transport = "http", Endpoint = "https://example.com",
         });
         Assert.Null(item.Auth);
         Assert.Null(item.OauthScopes);
@@ -112,129 +110,44 @@ public class McpOAuthCommandTests : IDisposable
     }
 
     [Fact]
-    public async Task OAuthStore_RoundTripTokensAndState()
+    public async Task FactoryStore_RoundTripTokensAndState()
     {
-        var store = new InsightaOAuthStore(_tempDir);
-        var tokens = new TokenContainer
+        await _store.CreateTokenCache(Identity).StoreTokensAsync(new TokenContainer
         {
-            TokenType = "Bearer",
-            AccessToken = "access-secret",
-            RefreshToken = "refresh-secret",
-            ExpiresIn = 3600,
-            Scope = "mcp_all",
-            ObtainedAt = DateTimeOffset.UtcNow,
-        };
-        await store.CreateTokenCache(Identity).StoreTokensAsync(tokens, CancellationToken.None);
+            TokenType = "Bearer", AccessToken = "access-secret", RefreshToken = "refresh-secret",
+            ExpiresIn = 3600, Scope = "mcp_all", ObtainedAt = DateTimeOffset.UtcNow,
+        }, CancellationToken.None);
+        _store.SaveState(Identity, new McpOAuthServerState
+        {
+            RedirectPort = 53123, ClientId = "client-id", ClientSecret = "client-secret",
+        });
 
-        var loaded = await store.CreateTokenCache(Identity).GetTokensAsync(CancellationToken.None);
+        var loaded = await _store.CreateTokenCache(Identity).GetTokensAsync(CancellationToken.None);
         Assert.NotNull(loaded);
         Assert.Equal("access-secret", loaded!.AccessToken);
         Assert.Equal("refresh-secret", loaded.RefreshToken);
-        Assert.Equal(3600, loaded.ExpiresIn);
 
-        var status = await store.GetTokenStatusAsync(Identity);
+        var status = await _store.GetTokenStatusAsync(Identity);
         Assert.True(status.HasToken);
         Assert.NotNull(status.ValidUntil);
 
-        store.SaveState(Identity, new McpOAuthServerState
-        {
-            RedirectPort = 53123,
-            ClientId = "client-id",
-            ClientSecret = "client-secret",
-        });
-        var state = store.LoadState(Identity);
-        Assert.NotNull(state);
-        Assert.Equal(53123, state!.RedirectPort);
-        Assert.Equal("client-id", state.ClientId);
-        Assert.Equal("client-secret", state.ClientSecret);
+        Assert.Equal(53123, _store.LoadState(Identity)?.RedirectPort);
+        Assert.Equal("client-id", _store.LoadState(Identity)?.ClientId);
     }
 
     [Fact]
-    public void OAuthStore_KeysAreIsolatedByUrlNameScope()
+    public void FactoryStore_KeysAreIsolatedByUrlNameScope()
     {
-        var store = new InsightaOAuthStore(_tempDir);
-        store.SaveState(Identity, new McpOAuthServerState { ClientId = "global-id" });
+        _store.SaveState(Identity, new McpOAuthServerState { ClientId = "global-id" });
 
-        var otherScope = Identity with { Scope = "project" };
-        var otherUrl = Identity with { EndpointUrl = "https://other.example/mcp" };
-        var otherName = Identity with { ServerName = "server-b" };
-
-        Assert.Null(store.LoadState(otherScope));
-        Assert.Null(store.LoadState(otherUrl));
-        Assert.Null(store.LoadState(otherName));
-        Assert.Equal("global-id", store.LoadState(Identity)?.ClientId);
-    }
-
-    [Fact]
-    public async Task OAuthStore_ClearTokensKeepsState()
-    {
-        var store = new InsightaOAuthStore(_tempDir);
-        await store.CreateTokenCache(Identity).StoreTokensAsync(new TokenContainer
-        {
-            TokenType = "Bearer",
-            AccessToken = "access-secret",
-            ObtainedAt = DateTimeOffset.UtcNow,
-        }, CancellationToken.None);
-        store.SaveState(Identity, new McpOAuthServerState { ClientId = "client-id", RedirectPort = 53000 });
-
-        Assert.True(await store.ClearTokensAsync(Identity));
-        Assert.Null(await store.CreateTokenCache(Identity).GetTokensAsync(CancellationToken.None));
-        Assert.Equal("client-id", store.LoadState(Identity)?.ClientId);
-        Assert.False(await store.ClearTokensAsync(Identity));
-    }
-
-    [Fact]
-    public async Task OAuthStore_CorruptedTokenFile_FailsClosed()
-    {
-        var store = new InsightaOAuthStore(_tempDir);
-        var dir = Path.Combine(_tempDir, $"server-a-{Hash16("https://mcp.example.com/v1/mcp|server-a|global")}");
-        Directory.CreateDirectory(dir);
-        await File.WriteAllTextAsync(Path.Combine(dir, "oauth-tokens.json"), "{ not json");
-
-        Assert.Null(await store.CreateTokenCache(Identity).GetTokensAsync(CancellationToken.None));
-        var status = await store.GetTokenStatusAsync(Identity);
-        Assert.False(status.HasToken);
-        Assert.Null(status.ValidUntil);
-    }
-
-    [Fact]
-    public async Task OAuthStore_BomTokenFile_ReadsSuccessfully()
-    {
-        var store = new InsightaOAuthStore(_tempDir);
-        var dir = Path.Combine(_tempDir, $"server-a-{Hash16("https://mcp.example.com/v1/mcp|server-a|global")}");
-        Directory.CreateDirectory(dir);
-        var json = """
-            {"token_type":"Bearer","access_token":"bom-access","obtained_at":"2026-01-01T00:00:00Z"}
-            """;
-        await File.WriteAllTextAsync(Path.Combine(dir, "oauth-tokens.json"), "\uFEFF" + json);
-
-        var loaded = await store.CreateTokenCache(Identity).GetTokensAsync(CancellationToken.None);
-        Assert.NotNull(loaded);
-        Assert.Equal("bom-access", loaded!.AccessToken);
-    }
-
-    [Fact]
-    public async Task OAuthStore_MigratesLegacyDirectory()
-    {
-        var legacy = Path.Combine(_tempDir, "server-a");
-        Directory.CreateDirectory(legacy);
-        File.WriteAllText(Path.Combine(legacy, "oauth-tokens.json"),
-            "{\"token_type\":\"Bearer\",\"access_token\":\"legacy-access\",\"obtained_at\":\"2026-01-01T00:00:00Z\"}");
-
-        var loaded = await new InsightaOAuthStore(_tempDir).CreateTokenCache(Identity).GetTokensAsync(CancellationToken.None);
-
-        Assert.NotNull(loaded);
-        Assert.Equal("legacy-access", loaded!.AccessToken);
-    }
-
-    private static string Hash16(string input)
-    {
-        var bytes = System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(input));
-        return Convert.ToHexString(bytes)[..16].ToLowerInvariant();
+        Assert.Null(_store.LoadState(Identity with { Scope = "project" }));
+        Assert.Null(_store.LoadState(Identity with { EndpointUrl = "https://other.example/mcp" }));
+        Assert.Equal("global-id", _store.LoadState(Identity)?.ClientId);
     }
 
     public void Dispose()
     {
+        SqliteMcpOAuthCredentialStore.ClearPools();
         if (Directory.Exists(_tempDir)) Directory.Delete(_tempDir, recursive: true);
     }
 }

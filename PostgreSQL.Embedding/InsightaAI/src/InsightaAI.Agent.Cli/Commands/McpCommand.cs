@@ -1,4 +1,4 @@
-﻿using System.CommandLine;
+using System.CommandLine;
 using System.Diagnostics;
 using System.Text.Encodings.Web;
 using System.Text.Json;
@@ -14,7 +14,7 @@ using Spectre.Console;
 namespace InsightaAI.Agent.Cli.Commands;
 
 /// <summary>
-/// mcp 命令 - 管理 MCP 服务器配置
+/// mcp ���� - ���� MCP ����������
 /// </summary>
 public class McpCommand
 {
@@ -29,13 +29,13 @@ public class McpCommand
         "mcp.json");
 
     /// <summary>
-    /// 创建命令对象
+    /// �����������
     /// </summary>
     public Command Create()
     {
         var command = new Command("mcp", CliStrings.McpDescription);
 
-        // list 子命令
+        // list ������
         var listCommand = new Command("list", CliStrings.McpListDescription);
         var listScopeOption = new Option<string?>("--scope", CliStrings.ScopeOptionDescription);
         var listJsonOption = new Option<bool>("--json", CliStrings.CommonJsonOptionDescription);
@@ -43,7 +43,7 @@ public class McpCommand
         listCommand.AddOption(listJsonOption);
         listCommand.SetHandler((scope, json) => ListAsync(scope, json), listScopeOption, listJsonOption);
 
-        // add 子命令
+        // add ������
         var addCommand = new Command("add", CliStrings.McpAddDescription);
         var nameArgument = new Argument<string>("name", CliStrings.McpNameArgumentDescription);
         var transportOption = new Option<string>("--transport", () => "stdio", CliStrings.McpTransportOptionDescription);
@@ -94,7 +94,7 @@ public class McpCommand
             if (Environment.ExitCode != 0) ctx.ExitCode = Environment.ExitCode;
         });
 
-        // remove 子命令
+        // remove ������
         var removeCommand = new Command("remove", CliStrings.McpRemoveDescription);
         var removeNameArgument = new Argument<string>("name", CliStrings.McpNameArgumentDescription);
         var removeScopeOption = new Option<string?>("--scope", CliStrings.ScopeOptionDescription);
@@ -109,7 +109,7 @@ public class McpCommand
             if (Environment.ExitCode != 0) ctx.ExitCode = Environment.ExitCode;
         });
 
-        // update 子命令（部分更新：仅覆盖显式传入的字段）
+        // update ��������ָ��£���������ʽ������ֶΣ�
         var updateCommand = new Command("update", CliStrings.McpUpdateDescription);
         var updateNameArgument = new Argument<string>("name", CliStrings.McpNameArgumentDescription);
         var updateTransportOption = new Option<string?>("--transport", CliStrings.McpTransportOptionDescription);
@@ -168,7 +168,7 @@ public class McpCommand
             if (Environment.ExitCode != 0) ctx.ExitCode = Environment.ExitCode;
         });
 
-        // test 子命令（连通性 + 工具清单验证，契约 §8）
+        // test �������ͨ�� + �����嵥��֤����Լ ��8��
         var testCommand = new Command("test", CliStrings.McpTestDescription);
         var testNameArgument = new Argument<string>("name", CliStrings.McpNameArgumentDescription);
         var testScopeOption = new Option<string?>("--scope", CliStrings.ScopeOptionDescription);
@@ -189,7 +189,7 @@ public class McpCommand
             if (Environment.ExitCode != 0) ctx.ExitCode = Environment.ExitCode;
         });
 
-        // login / logout 子命令（OAuth 授权与本地 token 清理）
+        // login / logout �����OAuth ��Ȩ�뱾�� token ������
         var loginCommand = new Command("login", CliStrings.McpLoginDescription);
         var loginNameArgument = new Argument<string>("name", CliStrings.McpNameArgumentDescription);
         var loginScopeOption = new Option<string?>("--scope", CliStrings.ScopeOptionDescriptionWithDefault);
@@ -239,7 +239,7 @@ public class McpCommand
     }
 
     /// <summary>
-    /// 获取提供者实例
+    /// ��ȡ�ṩ��ʵ��
     /// </summary>
     private static List<(string Scope, JsonMcpServerProvider Provider)> GetProviders(string? scope)
     {
@@ -259,7 +259,7 @@ public class McpCommand
     }
 
     /// <summary>
-    /// 列出所有 MCP 服务器
+    /// �г����� MCP ������
     /// </summary>
     private async Task ListAsync(string? scope, bool json = false)
     {
@@ -325,7 +325,7 @@ public class McpCommand
     }
 
     /// <summary>
-    /// 添加 MCP 服务器
+    /// ���� MCP ������
     /// </summary>
     private async Task AddAsync(
         string name,
@@ -376,7 +376,7 @@ public class McpCommand
             return;
         }
 
-        // OAuth 仅适用于 http 传输；值目前只接受 oauth
+        // OAuth �������� http ���䣻ֵĿǰֻ���� oauth
         var authValue = NormalizeAuth(auth);
         if (authValue == "invalid")
         {
@@ -389,7 +389,7 @@ public class McpCommand
             return;
         }
 
-        // 检查是否已存在：--force 直接覆盖；管道/脚本环境（无交互 stdin）报错退出；交互终端询问
+        // ����Ƿ��Ѵ��ڣ�--force ֱ�Ӹ��ǣ��ܵ�/�ű��������޽��� stdin�������˳��������ն�ѯ��
         var existing = await provider.GetServerAsync(name);
         if (existing != null && !force)
         {
@@ -429,11 +429,11 @@ public class McpCommand
             "McpAddedFormat",
             Markup.Escape(name),
             GetScopeDisplayName(targetScope));
-        AnsiConsole.MarkupLine($"[green]✓[/] {added}");
+        AnsiConsole.MarkupLine($"[green]?[/] {added}");
     }
 
     /// <summary>
-    /// 更新 MCP 服务器（部分更新：仅覆盖显式传入的字段）
+    /// ���� MCP �����������ָ��£���������ʽ������ֶΣ�
     /// </summary>
     private async Task UpdateAsync(
         string name,
@@ -474,7 +474,7 @@ public class McpCommand
             }
         }
 
-        // OAuth 配置：--clear-auth 优先；否则 --auth 显式传入才覆盖；stdio 不允许 oauth
+        // OAuth ���ã�--clear-auth ���ȣ����� --auth ��ʽ����Ÿ��ǣ�stdio ������ oauth
         string? authValue;
         string[]? oauthScopesValue;
         if (clearAuth)
@@ -503,7 +503,7 @@ public class McpCommand
             oauthScopesValue = oauthScopes.Length > 0 ? oauthScopes : existing.OauthScopes;
         }
 
-        // 合并后矩阵校验：覆盖「保留旧 auth 但把 transport 改成 stdio」这条路径。
+        // �ϲ������У�飺���ǡ������� auth ���� transport �ĳ� stdio������·����
         var mergedValidation = McpOAuthValidation.Validate(new McpServerConfig
         {
             Name = name,
@@ -570,14 +570,14 @@ public class McpCommand
             "McpUpdatedFormat",
             Markup.Escape(name),
             GetScopeDisplayName(targetScope));
-        AnsiConsole.MarkupLine($"[green]✓[/] {message}");
+        AnsiConsole.MarkupLine($"[green]?[/] {message}");
     }
 
     /// <summary>
-    /// 传输方式归一：sse 是 http 的历史别名；未知值原样返回（由调用方校验报错）
+    /// ���䷽ʽ��һ��sse �� http ����ʷ������δֵ֪ԭ�����أ��ɵ��÷�У�鱨����
     /// </summary>
     /// <summary>
-    /// 输出错误并标记非零退出码（供脚本/桌面侧判断命令成败）
+    /// ������󲢱�Ƿ����˳��루���ű�/������ж�����ɰܣ�
     /// </summary>
     private static void WriteError(string message, bool json = false)
     {
@@ -592,17 +592,17 @@ public class McpCommand
         }
     }
 
-    /// <summary>mcp list 的 OAuth 状态标签：有 token 显示有效期，无 token 提示 login。</summary>
+    /// <summary>mcp list �� OAuth ״̬��ǩ���� token ��ʾ��Ч�ڣ��� token ��ʾ login��</summary>
     private static async Task<string> GetOAuthAuthLabelAsync(McpServerConfig config)
     {
         var identity = McpOAuthValidation.CreateIdentity(config);
-        var status = await new InsightaOAuthStore().GetTokenStatusAsync(identity);
+        var status = await McpOAuthStoreFactory.CreateDefault().GetTokenStatusAsync(identity);
         if (!status.HasToken) return CliStrings.McpListAuthOAuthNoToken;
         if (status.ValidUntil is not { } until) return "oauth";
         return CliStrings.Format("McpListAuthOAuthValidFormat", until.ToLocalTime().ToString("yyyy-MM-dd HH:mm"));
     }
 
-    /// <summary>认证方式归一：null/空 = 非认证；oauth = OAuth；其他 = invalid（由调用方报错）</summary>
+    /// <summary>��֤��ʽ��һ��null/�� = ����֤��oauth = OAuth������ = invalid���ɵ��÷�������</summary>
     private static string? NormalizeAuth(string? auth)
     {
         if (string.IsNullOrWhiteSpace(auth)) return null;
@@ -619,7 +619,7 @@ public class McpCommand
     };
 
     /// <summary>
-    /// 解析 KEY=VALUE 参数列表；空数组返回空字典，格式非法时输出错误并返回 null
+    /// ���� KEY=VALUE �����б��������鷵�ؿ��ֵ䣬��ʽ�Ƿ�ʱ������󲢷��� null
     /// </summary>
     private static Dictionary<string, string>? ParseKeyValuePairs(string[] pairs, string optionName)
     {
@@ -640,7 +640,7 @@ public class McpCommand
     }
 
     /// <summary>
-    /// OAuth 授权：找到配置 → 校验 auth=oauth → 建连触发授权码流程 → 列出工具验证连通。
+    /// OAuth ��Ȩ���ҵ����� �� У�� auth=oauth �� ����������Ȩ������ �� �г�������֤��ͨ��
     /// </summary>
     private async Task LoginAsync(string name, string? scope, int timeoutSeconds, bool json)
     {
@@ -659,7 +659,7 @@ public class McpCommand
             WriteError(CliStrings.Format("McpNotFoundFormat", Markup.Escape(name)), json);
             return;
         }
-        // 严格校验：非 oauth、未知 auth 值、stdio+oauth 一律拒绝，不静默降级、不制造假成功。
+        // �ϸ�У�飺�� oauth��δ֪ auth ֵ��stdio+oauth һ�ɾܾ�������Ĭ������������ٳɹ���
         var validationError = McpOAuthValidation.Validate(config);
         if (validationError is not null)
         {
@@ -671,7 +671,7 @@ public class McpCommand
         {
             AnsiConsole.MarkupLine(CliStrings.Format("McpLoginStartingFormat", Markup.Escape(name)));
         }
-        var oauthStore = new InsightaOAuthStore();
+        var oauthStore = McpOAuthStoreFactory.CreateDefault();
         await using var pool = new SimpleMcpConnectionPool(oauthStore, oauthStore);
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(Math.Max(1, timeoutSeconds)));
 
@@ -684,7 +684,7 @@ public class McpCommand
             }
             else
             {
-                AnsiConsole.MarkupLine($"[green]✓[/] " + CliStrings.Format(
+                AnsiConsole.MarkupLine($"[green]?[/] " + CliStrings.Format(
                     "McpLoginSuccessFormat", Markup.Escape(name), tools.Count));
             }
         }
@@ -698,7 +698,7 @@ public class McpCommand
         }
     }
 
-    /// <summary>清理本地 token；保留 oauth-meta（DCR client/端口复用），不做服务端 revoke。</summary>
+    /// <summary>�������� token������ oauth-meta��DCR client/�˿ڸ��ã������������ revoke��</summary>
     private async Task LogoutAsync(string name, string? scope, bool json)
     {
         var providers = GetProviders(scope);
@@ -714,7 +714,7 @@ public class McpCommand
                 return;
             }
 
-            var oauthStore = new InsightaOAuthStore();
+            var oauthStore = McpOAuthStoreFactory.CreateDefault();
             var cleared = await oauthStore.ClearTokensAsync(McpOAuthValidation.CreateIdentity(config));
             if (json)
             {
@@ -722,7 +722,7 @@ public class McpCommand
             }
             else if (cleared)
             {
-                AnsiConsole.MarkupLine($"[green]✓[/] " +
+                AnsiConsole.MarkupLine($"[green]?[/] " +
                     CliStrings.Format("McpLogoutSuccessFormat", Markup.Escape(name)));
             }
             else
@@ -736,7 +736,7 @@ public class McpCommand
     }
 
     /// <summary>
-    /// 移除 MCP 服务器
+    /// �Ƴ� MCP ������
     /// </summary>
     private async Task RemoveAsync(string name, string? scope)
     {
@@ -753,7 +753,7 @@ public class McpCommand
                 "McpRemovedFormat",
                 GetScopeDisplayName(scopeName),
                 Markup.Escape(name));
-            AnsiConsole.MarkupLine($"[green]✓[/] {message}");
+            AnsiConsole.MarkupLine($"[green]?[/] {message}");
             removed = true;
         }
 
@@ -764,7 +764,7 @@ public class McpCommand
     }
 
     /// <summary>
-    /// 测试 MCP 服务器连通性（initialize 握手 + 能力域，契约 §8；轻量验证，不做 tools/list）
+    /// ���� MCP ��������ͨ�ԣ�initialize ���� + ��������Լ ��8��������֤������ tools/list��
     /// </summary>
     private async Task TestAsync(string name, string? scope, int timeoutSeconds, bool json)
     {
@@ -774,7 +774,7 @@ public class McpCommand
             return;
         }
 
-        // scope 检索：显式单 scope；缺省双 scope 时 project 命中优先（与内核"就近生效"一致）
+        // scope ��������ʽ�� scope��ȱʡ˫ scope ʱ project �������ȣ����ں�"�ͽ���Ч"һ�£�
         var providers = GetProviders(scope);
         if (scope == null)
         {
@@ -803,7 +803,7 @@ public class McpCommand
         var stopwatch = Stopwatch.StartNew();
         try
         {
-            var oauthStore = new InsightaOAuthStore();
+            var oauthStore = McpOAuthStoreFactory.CreateDefault();
             await using var pool = new SimpleMcpConnectionPool(oauthStore, oauthStore);
             using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(timeoutSeconds));
             var connection = await pool.GetConnectionAsync(config, cts.Token);
@@ -829,7 +829,7 @@ public class McpCommand
                 return;
             }
 
-            AnsiConsole.MarkupLine($"[green]✓[/] {CliStrings.Format("McpTestOkFormat", Markup.Escape(name), GetScopeDisplayName(foundScope))}");
+            AnsiConsole.MarkupLine($"[green]?[/] {CliStrings.Format("McpTestOkFormat", Markup.Escape(name), GetScopeDisplayName(foundScope))}");
             AnsiConsole.MarkupLine(CliStrings.Format("McpTestCapabilitiesFormat", capabilities.Count == 0 ? "-" : string.Join(", ", capabilities)));
         }
         catch (OperationCanceledException)
@@ -842,7 +842,7 @@ public class McpCommand
         }
     }
 
-    /// <summary>从握手结果读取服务器能力域（tools/resources/prompts/logging/completions）</summary>
+    /// <summary>�����ֽ����ȡ������������tools/resources/prompts/logging/completions��</summary>
     private static IReadOnlyList<string> ReadCapabilityDomains(McpClient connection)
     {
         var domains = new List<string>();
@@ -873,7 +873,7 @@ public class McpCommand
     }
 
     /// <summary>
-    /// 以 JSON 输出 list 结果（scope sections 数组，供机器消费；本机信任域内敏感值原样输出）
+    /// �� JSON ��� list �����scope sections ���飬���������ѣ�����������������ֵԭ�������
     /// </summary>
     private static async Task WriteJsonAsync(List<(string Scope, JsonMcpServerProvider Provider)> providers)
     {
@@ -898,7 +898,7 @@ public class McpCommand
     }
 
     /// <summary>
-    /// McpServerConfig 到 JSON 投影的映射（Env/Headers 原样：可见性由桌面 UI 控制）
+    /// McpServerConfig �� JSON ͶӰ��ӳ�䣨Env/Headers ԭ�����ɼ��������� UI ���ƣ�
     /// </summary>
     public static McpServerJsonItem ToServerJsonItem(McpServerConfig server) => new(
         server.Name,
@@ -920,12 +920,12 @@ public class McpCommand
 }
 
 /// <summary>
-/// mcp list --json 的单个 scope section
+/// mcp list --json �ĵ��� scope section
 /// </summary>
 public sealed record McpScopeJson(string Scope, string Path, IReadOnlyList<McpServerJsonItem> Servers);
 
 /// <summary>
-/// mcp list --json 的单条输出契约
+/// mcp list --json �ĵ��������Լ
 /// </summary>
 public sealed record McpServerJsonItem(
     string Name,
@@ -941,7 +941,7 @@ public sealed record McpServerJsonItem(
     string[]? OauthScopes = null);
 
 /// <summary>
-/// mcp test --json 的输出契约（initialize 握手成功态；失败走退出码 + stderr，契约 §8.2）
+/// mcp test --json �������Լ��initialize ���ֳɹ�̬��ʧ�����˳��� + stderr����Լ ��8.2��
 /// </summary>
 public sealed record McpTestResultJson(
     string Name,

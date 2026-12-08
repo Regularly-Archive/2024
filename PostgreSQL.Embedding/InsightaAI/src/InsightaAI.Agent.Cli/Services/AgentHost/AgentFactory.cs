@@ -169,9 +169,9 @@ public sealed class AgentFactory : IAgentFactory
             sessionMemoryHook,
             options.ToolRegistry);
 
-        // OAuth 持久化：core 连接池通过契约消费，CLI 持有 ~/.insighta/mcp 布局。
-        // 无状态（读写都落磁盘），多构造点可安全共享同一实例。
-        var oauthStore = new InsightaOAuthStore();
+        // OAuth 持久化：core 连接池通过契约消费。宿主注入存储实现（CLI 注入 SQLite，
+        // token 不落明文文件）；未注入时回退默认实现以兼容既有调用点。
+        var oauthStore = options.McpOAuthStore ?? McpOAuthStoreFactory.CreateDefault();
         var mcpRegistry = options.McpRegistry ?? new McpRegistry(new SimpleMcpConnectionPool(oauthStore, oauthStore));
         // Memory storage is an Agent service. Tool exclusions constrain access without
         // removing the service from an isolated subagent's DI container.

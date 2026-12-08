@@ -194,7 +194,7 @@ public sealed class CliAgentRuntime
         if (!File.Exists(globalConfigPath) && !File.Exists(projectConfigPath))
             return null;
 
-        var oauthStore = new InsightaOAuthStore();
+        var oauthStore = McpOAuthStoreFactory.CreateDefault();
         var registry = new McpRegistry(new SimpleMcpConnectionPool(oauthStore, oauthStore));
         if (File.Exists(globalConfigPath))
             registry.RegisterProvider(new JsonMcpServerProvider(globalConfigPath, "global"));
