@@ -993,7 +993,7 @@
     <value>服务 &apos;{0}&apos; 未配置 auth=oauth。</value>
   </data>
   <data name="McpLoginStartingFormat" xml:space="preserve">
-    <value>正在打开浏览器授权 MCP 服务 &apos;{0}&apos;...</value>
+    <value>正在验证 MCP 服务 &apos;{0}&apos; 的授权（仅在需要时打开浏览器）...</value>
   </data>
   <data name="McpLoginSuccessFormat" xml:space="preserve">
     <value>服务 &apos;{0}&apos; 授权成功（可用 {1} 个工具）。</value>

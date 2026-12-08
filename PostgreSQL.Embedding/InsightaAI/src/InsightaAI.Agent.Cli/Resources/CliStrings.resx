@@ -993,7 +993,7 @@
     <value>Server &apos;{0}&apos; is not configured with auth=oauth.</value>
   </data>
   <data name="McpLoginStartingFormat" xml:space="preserve">
-    <value>Opening browser to authorize MCP server &apos;{0}&apos;...</value>
+    <value>Verifying MCP server &apos;{0}&apos; authorization (browser opens only if required)...</value>
   </data>
   <data name="McpLoginSuccessFormat" xml:space="preserve">
     <value>Authorization succeeded for &apos;{0}&apos; ({1} tools available).</value>
