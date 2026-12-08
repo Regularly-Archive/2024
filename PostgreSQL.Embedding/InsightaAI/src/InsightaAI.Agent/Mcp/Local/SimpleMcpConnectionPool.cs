@@ -107,7 +107,14 @@ public class SimpleMcpConnectionPool : IMcpConnectionPool
             _ => throw new ArgumentException($"Unsupported transport type: {config.Transport}")
         };
 
-        return await McpClient.CreateAsync(transport);
+        // OAuth authorization-code flow can spend minutes in the browser before the MCP
+        // initialize handshake starts. SDK's default 60s initialization timeout counts from
+        // transport creation, so keep a generous budget for this lazy client creation.
+        var options = new McpClientOptions
+        {
+            InitializationTimeout = TimeSpan.FromMinutes(5),
+        };
+        return await McpClient.CreateAsync(transport, options);
     }
 
     private static IClientTransport CreateStdioTransport(McpServerConfig config)
