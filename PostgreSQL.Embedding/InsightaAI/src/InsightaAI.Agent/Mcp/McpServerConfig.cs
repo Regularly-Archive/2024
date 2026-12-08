@@ -47,6 +47,13 @@ public record McpServerConfig
     /// 是否启用（null = 启用；存量配置无此字段，反序列化为 null 视为启用，写入时 null 不落盘）
     /// </summary>
     public bool? Enabled { get; init; }
+
+    /// <summary>
+    /// 配置归属 scope："global"（用户级 mcp.json）或 "project"（项目级 mcp.json）。
+    /// 不落盘——scope 由加载它的 provider 按文件来源注入，仅用于 OAuth 凭据身份派生。
+    /// </summary>
+    [JsonIgnore]
+    public string? Scope { get; init; }
 }
 
 /// <summary>

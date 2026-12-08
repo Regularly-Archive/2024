@@ -7,6 +7,7 @@ using InsightaAI.Agent.Cli.Models;
 using InsightaAI.Agent.Cli.Services.AgentHost;
 using InsightaAI.Agent.Mcp;
 using InsightaAI.Agent.Mcp.Local;
+using InsightaAI.Agent.Mcp.OAuth;
 using ModelContextProtocol.Client;
 using Spectre.Console;
 
@@ -246,12 +247,12 @@ public class McpCommand
 
         if (scope == null || scope == "global")
         {
-            providers.Add(("Global", new JsonMcpServerProvider(GlobalMcpConfigPath)));
+            providers.Add(("Global", new JsonMcpServerProvider(GlobalMcpConfigPath, "global")));
         }
 
         if (scope == null || scope == "project")
         {
-            providers.Add(("Project", new JsonMcpServerProvider(ProjectMcpConfigPath)));
+            providers.Add(("Project", new JsonMcpServerProvider(ProjectMcpConfigPath, "project")));
         }
 
         return providers;
@@ -302,7 +303,7 @@ public class McpCommand
                     : server.Endpoint ?? "";
 
                 var authText = server.Auth == "oauth"
-                    ? await GetOAuthAuthLabelAsync(server.Name)
+                    ? await GetOAuthAuthLabelAsync(server)
                     : server.Headers is { Count: > 0 }
                         ? CliStrings.McpListAuthHeaders
                         : CliStrings.McpListAuthNone;
@@ -502,6 +503,19 @@ public class McpCommand
             oauthScopesValue = oauthScopes.Length > 0 ? oauthScopes : existing.OauthScopes;
         }
 
+        // 合并后矩阵校验：覆盖「保留旧 auth 但把 transport 改成 stdio」这条路径。
+        var mergedValidation = McpOAuthValidation.Validate(new McpServerConfig
+        {
+            Name = name,
+            Transport = transportValue,
+            Auth = authValue,
+        });
+        if (mergedValidation is not null)
+        {
+            WriteError(CliStrings.McpAuthStdioInvalid);
+            return;
+        }
+
         var envValue = existing.Env is null ? null : new Dictionary<string, string>(existing.Env);
         if (clearEnv)
         {
@@ -565,16 +579,24 @@ public class McpCommand
     /// <summary>
     /// 输出错误并标记非零退出码（供脚本/桌面侧判断命令成败）
     /// </summary>
-    private static void WriteError(string message)
+    private static void WriteError(string message, bool json = false)
     {
         Environment.ExitCode = 1;
-        AnsiConsole.MarkupLine($"[red]{CliStrings.ErrorPrefix}: {message}[/]");
+        if (json)
+        {
+            Console.Error.WriteLine(JsonSerializer.Serialize(new { ok = false, error = message }));
+        }
+        else
+        {
+            AnsiConsole.MarkupLine($"[red]{CliStrings.ErrorPrefix}: {message}[/]");
+        }
     }
 
     /// <summary>mcp list 的 OAuth 状态标签：有 token 显示有效期，无 token 提示 login。</summary>
-    private static async Task<string> GetOAuthAuthLabelAsync(string serverName)
+    private static async Task<string> GetOAuthAuthLabelAsync(McpServerConfig config)
     {
-        var status = await new InsightaOAuthStore().GetTokenStatusAsync(serverName);
+        var identity = McpOAuthValidation.CreateIdentity(config);
+        var status = await new InsightaOAuthStore().GetTokenStatusAsync(identity);
         if (!status.HasToken) return CliStrings.McpListAuthOAuthNoToken;
         if (status.ValidUntil is not { } until) return "oauth";
         return CliStrings.Format("McpListAuthOAuthValidFormat", until.ToLocalTime().ToString("yyyy-MM-dd HH:mm"));
@@ -634,12 +656,14 @@ public class McpCommand
 
         if (config is null)
         {
-            WriteError(CliStrings.Format("McpNotFoundFormat", Markup.Escape(name)));
+            WriteError(CliStrings.Format("McpNotFoundFormat", Markup.Escape(name)), json);
             return;
         }
-        if (config.Auth != "oauth")
+        // 严格校验：非 oauth、未知 auth 值、stdio+oauth 一律拒绝，不静默降级、不制造假成功。
+        var validationError = McpOAuthValidation.Validate(config);
+        if (validationError is not null)
         {
-            WriteError(CliStrings.Format("McpNotOAuth", Markup.Escape(name)));
+            WriteError(CliStrings.Format("McpLoginFailedFormat", Markup.Escape(name), Markup.Escape(validationError)), json);
             return;
         }
 
@@ -653,8 +677,7 @@ public class McpCommand
 
         try
         {
-            var connection = await pool.GetConnectionAsync(config, cts.Token);
-            var tools = await connection.ListToolsAsync(cancellationToken: cts.Token);
+            var tools = await pool.ListToolsAsync(config, cts.Token);
             if (json)
             {
                 WriteSimpleJsonResult(true, name);
@@ -667,15 +690,15 @@ public class McpCommand
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            WriteError(CliStrings.Format("McpLoginFailedFormat", Markup.Escape(name), Markup.Escape(ex.Message)));
+            WriteError(CliStrings.Format("McpLoginFailedFormat", Markup.Escape(name), Markup.Escape(ex.Message)), json);
         }
         catch (OperationCanceledException)
         {
-            WriteError(CliStrings.Format("McpLoginFailedFormat", Markup.Escape(name), "timeout"));
+            WriteError(CliStrings.Format("McpLoginFailedFormat", Markup.Escape(name), "timeout"), json);
         }
     }
 
-    /// <summary>清理本地 token；保留 oauth-meta（client_id 复用），不做服务端 revoke。</summary>
+    /// <summary>清理本地 token；保留 oauth-meta（DCR client/端口复用），不做服务端 revoke。</summary>
     private async Task LogoutAsync(string name, string? scope, bool json)
     {
         var providers = GetProviders(scope);
@@ -684,41 +707,32 @@ public class McpCommand
             var config = await provider.GetServerAsync(name);
             if (config is null) continue;
 
-            if (config.Auth != "oauth")
+            var validationError = McpOAuthValidation.Validate(config);
+            if (validationError is not null)
             {
-                WriteError(CliStrings.Format("McpNotOAuth", Markup.Escape(name)));
+                WriteError(CliStrings.Format("McpNotOAuth", Markup.Escape(name)), json);
                 return;
             }
 
             var oauthStore = new InsightaOAuthStore();
-            var cleared = await oauthStore.ClearTokensAsync(name);
-            if (cleared)
+            var cleared = await oauthStore.ClearTokensAsync(McpOAuthValidation.CreateIdentity(config));
+            if (json)
             {
-                if (json)
-                {
-                    WriteSimpleJsonResult(true, name);
-                }
-                else
-                {
-                    AnsiConsole.MarkupLine($"[green]✓[/] " +
-                        CliStrings.Format("McpLogoutSuccessFormat", Markup.Escape(name)));
-                }
+                WriteSimpleJsonResult(true, name);
+            }
+            else if (cleared)
+            {
+                AnsiConsole.MarkupLine($"[green]✓[/] " +
+                    CliStrings.Format("McpLogoutSuccessFormat", Markup.Escape(name)));
             }
             else
             {
-                if (json)
-                {
-                    WriteSimpleJsonResult(true, name);
-                }
-                else
-                {
-                    AnsiConsole.MarkupLine($"[yellow]{CliStrings.Format("McpLogoutNoTokenFormat", Markup.Escape(name))}[/]");
-                }
+                AnsiConsole.MarkupLine($"[yellow]{CliStrings.Format("McpLogoutNoTokenFormat", Markup.Escape(name))}[/]");
             }
             return;
         }
 
-        WriteError(CliStrings.Format("McpNotFoundFormat", Markup.Escape(name)));
+        WriteError(CliStrings.Format("McpNotFoundFormat", Markup.Escape(name)), json);
     }
 
     /// <summary>

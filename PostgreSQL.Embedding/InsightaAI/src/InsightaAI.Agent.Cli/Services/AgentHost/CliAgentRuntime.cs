@@ -197,9 +197,9 @@ public sealed class CliAgentRuntime
         var oauthStore = new InsightaOAuthStore();
         var registry = new McpRegistry(new SimpleMcpConnectionPool(oauthStore, oauthStore));
         if (File.Exists(globalConfigPath))
-            registry.RegisterProvider(new JsonMcpServerProvider(globalConfigPath));
+            registry.RegisterProvider(new JsonMcpServerProvider(globalConfigPath, "global"));
         if (File.Exists(projectConfigPath))
-            registry.RegisterProvider(new JsonMcpServerProvider(projectConfigPath));
+            registry.RegisterProvider(new JsonMcpServerProvider(projectConfigPath, "project"));
         return registry;
     }
 

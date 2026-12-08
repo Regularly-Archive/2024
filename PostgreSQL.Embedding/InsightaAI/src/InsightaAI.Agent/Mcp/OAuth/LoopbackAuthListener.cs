@@ -18,11 +18,32 @@ public sealed class LoopbackAuthListener : IDisposable
     private readonly HttpListener _listener;
     private bool _stopped;
 
+    /// <summary>实际绑定的 loopback 端口（构造成功后可用）。</summary>
+    public int Port { get; }
+
     public LoopbackAuthListener(int port)
     {
         _listener = new HttpListener();
         _listener.Prefixes.Add($"http://localhost:{port}/");
         _listener.Start();
+        Port = port;
+    }
+
+    /// <summary>
+    /// 尝试绑定端口；被占用返回 false（不抛异常），调用方据此走重探测 + 丢弃旧 DCR 注册的兜底。
+    /// </summary>
+    public static bool TryCreate(int port, out LoopbackAuthListener listener)
+    {
+        try
+        {
+            listener = new LoopbackAuthListener(port);
+            return true;
+        }
+        catch (HttpListenerException)
+        {
+            listener = null!;
+            return false;
+        }
     }
 
     /// <summary>探测一个空闲的 loopback 高位端口（TcpListener 绑定 0 端口取分配值）。存在极小竞态窗口，业界标准做法。</summary>
@@ -133,16 +154,14 @@ public sealed class LoopbackAuthListener : IDisposable
                   <!DOCTYPE html>
                   <html><head><meta charset="utf-8"><title>Insighta</title></head>
                   <body style="font-family: sans-serif; text-align: center; padding-top: 4rem;">
-                  <h2>✅ 授权完成 Authorization complete</h2>
-                  <p>授权已成功，请返回终端 / 应用继续。You can close this tab now.</p>
+                  <p>Authentication complete. You may close this window.</p>
                   </body></html>
                   """
                 : """
                   <!DOCTYPE html>
                   <html><head><meta charset="utf-8"><title>Insighta</title></head>
                   <body style="font-family: sans-serif; text-align: center; padding-top: 4rem;">
-                  <h2>❌ 授权被拒绝 Authorization denied</h2>
-                  <p>授权未完成，请返回终端查看详情。You can close this tab now.</p>
+                  <p>Authorization denied. You may close this window.</p>
                   </body></html>
                   """;
             var bytes = System.Text.Encoding.UTF8.GetBytes(html);

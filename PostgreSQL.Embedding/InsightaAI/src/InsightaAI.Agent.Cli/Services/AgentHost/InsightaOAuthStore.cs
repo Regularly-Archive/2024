@@ -3,12 +3,14 @@
 using InsightaAI.Agent.Common;
 using InsightaAI.Agent.Mcp.OAuth;
 using ModelContextProtocol.Authentication;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json.Serialization;
 
 /// <summary>
-/// CLI 层 OAuth 持久化：~/.insighta/mcp/{server}/oauth-tokens.json + oauth-meta.json。
-/// 同时实现 core 的 IMcpTokenCacheFactory（SDK ITokenCache 生产）与 IMcpOAuthStateStore（端口/DCR 状态），
-/// 让 core 连接池不感知 CLI 目录布局。
+/// CLI 层 OAuth 持久化：~/.insighta/mcp/{name}-{hash16}/oauth-tokens.json + oauth-meta.json。
+/// 目录后缀 = sha256(url|name|scope)[..16]：同名不同 scope/endpoint 各自独立，杜绝跨身份 token 串用。
+/// 同时实现 core 的 IMcpTokenCacheFactory 与 IMcpOAuthStateStore，core 连接池不感知 CLI 目录布局。
 /// </summary>
 public sealed class InsightaOAuthStore : IMcpTokenCacheFactory, IMcpOAuthStateStore
 {
@@ -21,10 +23,16 @@ public sealed class InsightaOAuthStore : IMcpTokenCacheFactory, IMcpOAuthStateSt
             ".insighta", "mcp");
     }
 
-    public ITokenCache CreateTokenCache(string serverName) => new FileTokenCache(TokensPath(serverName));
+    public ITokenCache CreateTokenCache(McpOAuthCredentialIdentity identity)
+    {
+        MigrateLegacy(identity);
+        return new FileTokenCache(TokensPath(identity));
+    }
 
-    public McpOAuthServerState? LoadState(string serverName)
-        => JsonStateFile.TryReadAsync<OAuthMetaFile>(MetaPath(serverName)).GetAwaiter().GetResult() is { } meta
+    public McpOAuthServerState? LoadState(McpOAuthCredentialIdentity identity)
+    {
+        MigrateLegacy(identity);
+        return JsonStateFile.TryReadAsync<OAuthMetaFile>(MetaPath(identity)).GetAwaiter().GetResult() is { } meta
             ? new McpOAuthServerState
             {
                 RedirectPort = meta.RedirectPort,
@@ -32,23 +40,27 @@ public sealed class InsightaOAuthStore : IMcpTokenCacheFactory, IMcpOAuthStateSt
                 ClientSecret = meta.ClientSecret,
             }
             : null;
+    }
 
-    public void SaveState(string serverName, McpOAuthServerState state)
+    public void SaveState(McpOAuthCredentialIdentity identity, McpOAuthServerState state)
     {
-        var path = MetaPath(serverName);
+        var path = MetaPath(identity);
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         JsonStateFile.WriteAsync(path, new OAuthMetaFile
         {
+            Server = identity.ServerName,
+            Endpoint = identity.EndpointUrl,
+            Scope = identity.Scope,
             RedirectPort = state.RedirectPort,
             ClientId = state.ClientId,
             ClientSecret = state.ClientSecret,
         }).GetAwaiter().GetResult();
     }
 
-    /// <summary>logout：仅清理客户端 token；保留 meta（client_id 复用，跳过重复 DCR）。</summary>
-    public Task<bool> ClearTokensAsync(string serverName, CancellationToken cancellationToken = default)
+    /// <summary>logout：仅清理 token；保留 meta（端口/DCR 凭据复用）。</summary>
+    public Task<bool> ClearTokensAsync(McpOAuthCredentialIdentity identity, CancellationToken cancellationToken = default)
     {
-        var path = TokensPath(serverName);
+        var path = TokensPath(identity);
         if (!File.Exists(path))
         {
             return Task.FromResult(false);
@@ -58,10 +70,10 @@ public sealed class InsightaOAuthStore : IMcpTokenCacheFactory, IMcpOAuthStateSt
         return Task.FromResult(true);
     }
 
-    /// <summary>供 mcp list 展示认证状态：token 是否存在、有效期。损坏一律视作无 token（fail closed）。</summary>
-    public async Task<OAuthTokenStatus> GetTokenStatusAsync(string serverName, CancellationToken cancellationToken = default)
+    /// <summary>mcp list 的认证状态：token 是否存在、有效期。损坏一律 fail closed。</summary>
+    public async Task<OAuthTokenStatus> GetTokenStatusAsync(McpOAuthCredentialIdentity identity, CancellationToken cancellationToken = default)
     {
-        var tokens = await JsonStateFile.TryReadAsync<TokenFile>(TokensPath(serverName), cancellationToken: cancellationToken);
+        var tokens = await JsonStateFile.TryReadAsync<TokenFile>(TokensPath(identity), cancellationToken: cancellationToken);
         if (tokens?.AccessToken is null or [])
         {
             return new OAuthTokenStatus(false, null);
@@ -76,18 +88,68 @@ public sealed class InsightaOAuthStore : IMcpTokenCacheFactory, IMcpOAuthStateSt
         return new OAuthTokenStatus(true, validUntil);
     }
 
-    private string TokensPath(string serverName)
-        => Path.Combine(_root, SanitizeSegment(serverName), "oauth-tokens.json");
+    private string TokensPath(McpOAuthCredentialIdentity identity)
+        => Path.Combine(_root, DirectorySegment(identity), "oauth-tokens.json");
 
-    private string MetaPath(string serverName)
-        => Path.Combine(_root, SanitizeSegment(serverName), "oauth-meta.json");
+    private string MetaPath(McpOAuthCredentialIdentity identity)
+        => Path.Combine(_root, DirectorySegment(identity), "oauth-meta.json");
 
-    private static string SanitizeSegment(string serverName)
+    /// <summary>可读前缀 + 稳定哈希后缀；哈希保证唯一性，前缀不承担安全职责。</summary>
+    private static string DirectorySegment(McpOAuthCredentialIdentity identity)
     {
-        // server 名来自本地配置，但可能含路径分隔符 / Windows 保留设备名，做白名单式收敛
+        var payload = $"{identity.EndpointUrl}|{identity.ServerName}|{identity.Scope}";
+        var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(payload)))[..16].ToLowerInvariant();
+        var prefix = SanitizePrefix(identity.ServerName);
+        return $"{prefix}-{hash}";
+    }
+
+    private static string SanitizePrefix(string serverName)
+    {
         var invalid = Path.GetInvalidFileNameChars();
+        var reserved = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "CON", "PRN", "AUX", "NUL",
+            "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+            "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+        };
         var safe = new string(serverName.Select(ch => invalid.Contains(ch) || ch is ':' or '/' or '\\' ? '_' : ch).ToArray());
-        return string.IsNullOrEmpty(safe) || safe is "." or ".." ? "_" : safe;
+        if (string.IsNullOrWhiteSpace(safe) || safe is "." or ".." || reserved.Contains(safe) || safe.Length > 48)
+        {
+            safe = "server";
+        }
+        return safe;
+    }
+
+    /// <summary>
+    /// 存量迁移（best-effort）：旧版按裸 server 名建目录。若旧目录存在、新目录尚无 token，
+    /// 整目录搬移；任何异常都吞掉（最坏结果是重新授权，不影响功能）。
+    /// </summary>
+    private void MigrateLegacy(McpOAuthCredentialIdentity identity)
+    {
+        var legacy = Path.Combine(_root, SanitizePrefix(identity.ServerName));
+        if (string.Equals(legacy, Path.Combine(_root, DirectorySegment(identity)), StringComparison.OrdinalIgnoreCase) ||
+            !Directory.Exists(legacy))
+        {
+            return;
+        }
+
+        var target = Path.Combine(_root, DirectorySegment(identity));
+        try
+        {
+            if (!File.Exists(Path.Combine(target, "oauth-tokens.json")) &&
+                File.Exists(Path.Combine(legacy, "oauth-tokens.json")))
+            {
+                Directory.CreateDirectory(target);
+                foreach (var file in Directory.GetFiles(legacy))
+                {
+                    File.Copy(file, Path.Combine(target, Path.GetFileName(file)), overwrite: false);
+                }
+            }
+        }
+        catch (Exception)
+        {
+            // best-effort：损坏/权限问题留给正常的重新授权路径处理。
+        }
     }
 
     private sealed class FileTokenCache(string path) : ITokenCache
@@ -149,6 +211,15 @@ public sealed class InsightaOAuthStore : IMcpTokenCacheFactory, IMcpOAuthStateSt
 
     private sealed class OAuthMetaFile
     {
+        [JsonPropertyName("server")]
+        public string? Server { get; set; }
+
+        [JsonPropertyName("endpoint")]
+        public string? Endpoint { get; set; }
+
+        [JsonPropertyName("scope")]
+        public string? Scope { get; set; }
+
         [JsonPropertyName("redirect_port")]
         public int? RedirectPort { get; set; }
 

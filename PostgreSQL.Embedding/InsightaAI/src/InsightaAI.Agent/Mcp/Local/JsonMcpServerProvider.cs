@@ -8,25 +8,34 @@ namespace InsightaAI.Agent.Mcp.Local;
 public class JsonMcpServerProvider : IMcpServerProvider
 {
     private readonly string _configPath;
+    private readonly string? _scope;
 
     public string ProviderName => "json";
 
-    public JsonMcpServerProvider(string configPath)
+    /// <param name="scope">
+    /// 配置归属 scope（"global"/"project"），加载后注入每条 <see cref="McpServerConfig.Scope"/>，
+    /// 供 OAuth 凭据身份派生使用；null 表示 provider 不感知 scope。
+    /// </param>
+    public JsonMcpServerProvider(string configPath, string? scope = null)
     {
         _configPath = configPath;
+        _scope = scope;
     }
 
     public async Task<IReadOnlyList<McpServerConfig>> GetServersAsync(CancellationToken cancellationToken = default)
     {
         var configFile = await LoadConfigAsync(cancellationToken);
-        return configFile.Servers.Values.ToList();
+        return configFile.Servers.Values.Select(TagScope).ToList();
     }
 
     public async Task<McpServerConfig?> GetServerAsync(string name, CancellationToken cancellationToken = default)
     {
         var configFile = await LoadConfigAsync(cancellationToken);
-        return configFile.Servers.TryGetValue(name, out var config) ? config : null;
+        return configFile.Servers.TryGetValue(name, out var config) ? TagScope(config) : null;
     }
+
+    private McpServerConfig TagScope(McpServerConfig config)
+        => _scope is null ? config : config with { Scope = _scope };
 
     public async Task AddServerAsync(McpServerConfig config, CancellationToken cancellationToken = default)
     {
