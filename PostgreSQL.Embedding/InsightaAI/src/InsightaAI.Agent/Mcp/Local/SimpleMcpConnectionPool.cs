@@ -1,3 +1,5 @@
+﻿using InsightaAI.Agent.Mcp.OAuth;
+using ModelContextProtocol.Authentication;
 using ModelContextProtocol.Client;
 using System.Collections.Concurrent;
 
@@ -11,6 +13,16 @@ public class SimpleMcpConnectionPool : IMcpConnectionPool
 {
     private readonly ConcurrentDictionary<string, Lazy<Task<McpClient>>> _connections = new();
     private readonly ConcurrentDictionary<string, IList<McpClientTool>> _toolCache = new();
+    private readonly IMcpTokenCacheFactory? _tokenCacheFactory;
+    private readonly IMcpOAuthStateStore? _oauthStateStore;
+
+    public SimpleMcpConnectionPool(
+        IMcpTokenCacheFactory? tokenCacheFactory = null,
+        IMcpOAuthStateStore? oauthStateStore = null)
+    {
+        _tokenCacheFactory = tokenCacheFactory;
+        _oauthStateStore = oauthStateStore;
+    }
 
     public async Task<McpClient> GetConnectionAsync(McpServerConfig config, CancellationToken cancellationToken = default)
     {
@@ -86,7 +98,7 @@ public class SimpleMcpConnectionPool : IMcpConnectionPool
         await ClearAsync();
     }
 
-    private static async Task<McpClient> CreateClientAsync(McpServerConfig config)
+    private async Task<McpClient> CreateClientAsync(McpServerConfig config)
     {
         IClientTransport transport = config.Transport.ToLower() switch
         {
@@ -114,18 +126,82 @@ public class SimpleMcpConnectionPool : IMcpConnectionPool
         });
     }
 
-    private static IClientTransport CreateHttpTransport(McpServerConfig config)
+    private IClientTransport CreateHttpTransport(McpServerConfig config)
     {
         if (string.IsNullOrEmpty(config.Endpoint))
         {
             throw new ArgumentException("Endpoint is required for http transport");
         }
 
-        return new HttpClientTransport(new HttpClientTransportOptions
+        var options = new HttpClientTransportOptions
         {
             Name = config.Name,
             Endpoint = new Uri(config.Endpoint),
             AdditionalHeaders = config.Headers
-        });
+        };
+
+        // 显式配置驱动：auth 缺省/null = 非认证场景（静态 Headers）；"oauth" = OAuth 授权码 + PKCE。
+        // 不做自动探测——headers 服务器的 401 多半是 API key 配错，自动切 OAuth 会把排障引向歧途。
+        if (string.Equals(config.Auth, "oauth", StringComparison.OrdinalIgnoreCase))
+        {
+            options.OAuth = BuildOAuthOptions(config);
+        }
+
+        return new HttpClientTransport(options);
+    }
+
+    private ClientOAuthOptions BuildOAuthOptions(McpServerConfig config)
+    {
+        if (_tokenCacheFactory is null || _oauthStateStore is null)
+        {
+            throw new InvalidOperationException(
+                $"Server '{config.Name}' is configured with auth=oauth, but no OAuth support is registered " +
+                "(IMcpTokenCacheFactory / IMcpOAuthStateStore). Register them at the host layer.");
+        }
+
+        // 端口必须跨进程稳定：授权服务器按 client 登记 redirect_uris，换端口导致授权回调失败。
+        // 首次授权选定后立即持久化（授权完成前进程崩溃也能保证端口一致）。
+        var state = _oauthStateStore.LoadState(config.Name);
+        var port = state?.RedirectPort;
+        if (port is null)
+        {
+            port = LoopbackAuthListener.FindAvailablePort();
+            _oauthStateStore.SaveState(config.Name, (state ?? new McpOAuthServerState()) with { RedirectPort = port });
+        }
+
+        return new ClientOAuthOptions
+        {
+            RedirectUri = new Uri($"http://localhost:{port}/callback"),
+            // 有 DCR 回存凭据则复用（跳过重复动态注册）；不填由 SDK 自动走 DCR
+            ClientId = state?.ClientId,
+            ClientSecret = state?.ClientSecret,
+            // 不填 Scopes 时 SDK 使用 protected resource 元数据广告的 scopes
+            Scopes = config.OauthScopes,
+            TokenCache = _tokenCacheFactory.CreateTokenCache(config.Name),
+            AuthorizationRedirectDelegate = (authorizationUri, _, cancellationToken) =>
+                AuthorizeViaBrowserAsync(config.Name, port.Value, authorizationUri, cancellationToken),
+        };
+    }
+
+    private static async Task<string?> AuthorizeViaBrowserAsync(string serverName, int port, Uri authorizationUri, CancellationToken cancellationToken)
+    {
+        LoopbackAuthListener.OpenBrowser(authorizationUri);
+
+        using var listener = new LoopbackAuthListener(port);
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeoutCts.CancelAfter(TimeSpan.FromSeconds(LoopbackAuthListener.DefaultTimeoutSeconds));
+
+        try
+        {
+            return await listener.WaitForCodeAsync(timeoutCts.Token);
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            // 授权等待超时（外部未取消）：转为引导性错误，避免宿主中止语义（OCE）被滥用为业务超时
+            throw new InvalidOperationException(
+                $"Timed out waiting for OAuth authorization of server '{serverName}' " +
+                $"({LoopbackAuthListener.DefaultTimeoutSeconds}s). Complete the authorization in the browser and retry, " +
+                $"or run 'insighta mcp login {serverName}' to authorize proactively.");
+        }
     }
 }

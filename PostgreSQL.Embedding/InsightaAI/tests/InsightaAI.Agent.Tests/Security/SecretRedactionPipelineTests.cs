@@ -140,4 +140,54 @@ public sealed class SecretRedactionPipelineTests
         Assert.Contains("[REDACTED]", result.Content);
         Assert.Contains("\r\n", result.Content);
     }
+
+
+    /// <summary>
+    /// OAuth token/meta 落盘格式必须过脱敏管道：模型/桌面不得看到 access_token、refresh_token、client_secret。
+    /// 覆盖 JSON 与带行号的 read_file 形态。
+    /// </summary>
+    [Theory]
+    [InlineData(SecretContentFormat.Json)]
+    [InlineData(SecretContentFormat.PlainText)]
+    public void Redact_McpOAuthTokenFile_RemovesAllSecretValues(SecretContentFormat format)
+    {
+        const string access = "oauth-access-token-value";
+        const string refresh = "oauth-refresh-token-value";
+        var content = $"{{\"token_type\":\"Bearer\",\"access_token\":\"{access}\",\"refresh_token\":\"{refresh}\",\"expires_in\":3600,\"scope\":\"mcp_all\",\"obtained_at\":\"2026-12-08T02:00:00Z\"}}";
+
+        var result = _redactor.Redact(
+            content,
+            new RedactionContext { ToolName = "read_file", SourcePath = "~/.insighta/mcp/datadog/oauth-tokens.json", Format = format });
+
+        Assert.True(result.WasRedacted);
+        Assert.DoesNotContain(access, result.Content);
+        Assert.DoesNotContain(refresh, result.Content);
+        Assert.Contains("[REDACTED]", result.Content);
+        Assert.Contains("Bearer", result.Content);
+        Assert.Contains("mcp_all", result.Content);
+    }
+
+    [Fact]
+    public void Redact_McpOAuthMetaFile_RemovesClientSecret()
+    {
+        const string clientSecret = "oauth-client-secret-value";
+        var lineNumbered =
+            "File: ~/.insighta/mcp/datadog/oauth-meta.json\r\n" +
+            "Lines: 0-3 of 5\r\n---\r\n" +
+            "     0\t{\r\n" +
+            "     1\t  \"client_id\": \"public-client\",\r\n" +
+            $"     2\t  \"client_secret\": \"{clientSecret}\",\r\n" +
+            "     3\t  \"redirect_port\": 53123\r\n" +
+            "     4\t}\r\n";
+
+        var result = _redactor.Redact(
+            lineNumbered,
+            new RedactionContext { ToolName = "read_file", SourcePath = "~/.insighta/mcp/datadog/oauth-meta.json", Format = SecretContentFormat.Json });
+
+        Assert.DoesNotContain(clientSecret, result.Content);
+        Assert.Contains("[REDACTED]", result.Content);
+        Assert.Contains("public-client", result.Content);
+        Assert.Contains("53123", result.Content);
+    }
+
 }

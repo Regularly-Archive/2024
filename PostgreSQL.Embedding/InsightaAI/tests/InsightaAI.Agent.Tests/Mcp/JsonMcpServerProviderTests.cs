@@ -175,4 +175,54 @@ public class JsonMcpServerProviderTests : IDisposable
         Assert.True(File.Exists(_configPath));
         Assert.False(File.Exists(_configPath + ".tmp")); // 原子写：tmp 已被 Move 消费
     }
+
+    [Fact]
+    public async Task AddServerAsync_Should_Write_OauthScopes_With_Pinned_Key()
+    {
+        var provider = new JsonMcpServerProvider(_configPath);
+        await provider.AddServerAsync(new McpServerConfig
+        {
+            Name = "datadog",
+            Transport = "http",
+            Endpoint = "https://mcp.datadoghq.com/v1/mcp",
+            Auth = "oauth",
+            OauthScopes = ["mcp_all"]
+        });
+
+        var json = await File.ReadAllTextAsync(_configPath);
+
+        // JSON 键钉死 camelCase oauthScopes（JsonPropertyName）；SnakeCaseLower 全局策略会拆成 o_auth_scopes
+        Assert.Contains("\"auth\": \"oauth\"", json);
+        Assert.Contains("\"oauthScopes\"", json);
+        Assert.DoesNotContain("o_auth_scopes", json);
+
+        var server = await provider.GetServerAsync("datadog");
+        Assert.NotNull(server);
+        Assert.Equal("oauth", server.Auth);
+        Assert.NotNull(server.OauthScopes);
+        Assert.Equal(["mcp_all"], server.OauthScopes);
+    }
+
+    [Fact]
+    public async Task GetServerAsync_Should_Read_Legacy_File_Without_Auth()
+    {
+        await File.WriteAllTextAsync(_configPath, """
+            {
+              "servers": {
+                "legacy": {
+                  "name": "legacy",
+                  "transport": "http",
+                  "endpoint": "https://example.com/mcp"
+                }
+              }
+            }
+            """);
+        var provider = new JsonMcpServerProvider(_configPath);
+
+        var server = await provider.GetServerAsync("legacy");
+
+        Assert.NotNull(server);
+        Assert.Null(server.Auth); // 存量配置无 auth 字段 → 非认证场景（静态 Headers）
+        Assert.Null(server.OauthScopes);
+    }
 }
