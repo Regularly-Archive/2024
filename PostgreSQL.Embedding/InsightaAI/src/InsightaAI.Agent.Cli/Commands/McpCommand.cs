@@ -431,7 +431,7 @@ public class McpCommand
             "McpAddedFormat",
             Markup.Escape(name),
             GetScopeDisplayName(targetScope));
-        AnsiConsole.MarkupLine($"[green]?[/] {added}");
+        AnsiConsole.MarkupLine($"[green]✓[/] {added}");
     }
 
     /// <summary>
@@ -572,7 +572,7 @@ public class McpCommand
             "McpUpdatedFormat",
             Markup.Escape(name),
             GetScopeDisplayName(targetScope));
-        AnsiConsole.MarkupLine($"[green]?[/] {message}");
+        AnsiConsole.MarkupLine($"[green]✓[/] {message}");
     }
 
     /// <summary>
@@ -686,7 +686,7 @@ public class McpCommand
             }
             else
             {
-                AnsiConsole.MarkupLine($"[green]?[/] " + CliStrings.Format(
+                AnsiConsole.MarkupLine($"[green]✓[/] " + CliStrings.Format(
                     "McpLoginSuccessFormat", Markup.Escape(name), tools.Count));
             }
         }
@@ -724,7 +724,7 @@ public class McpCommand
             }
             else if (cleared)
             {
-                AnsiConsole.MarkupLine($"[green]?[/] " +
+                AnsiConsole.MarkupLine($"[green]✓[/] " +
                     CliStrings.Format("McpLogoutSuccessFormat", Markup.Escape(name)));
             }
             else
@@ -755,7 +755,7 @@ public class McpCommand
                 "McpRemovedFormat",
                 GetScopeDisplayName(scopeName),
                 Markup.Escape(name));
-            AnsiConsole.MarkupLine($"[green]?[/] {message}");
+            AnsiConsole.MarkupLine($"[green]✓[/] {message}");
             removed = true;
         }
 
@@ -831,7 +831,7 @@ public class McpCommand
                 return;
             }
 
-            AnsiConsole.MarkupLine($"[green]?[/] {CliStrings.Format("McpTestOkFormat", Markup.Escape(name), GetScopeDisplayName(foundScope))}");
+            AnsiConsole.MarkupLine($"[green]✓[/] {CliStrings.Format("McpTestOkFormat", Markup.Escape(name), GetScopeDisplayName(foundScope))}");
             AnsiConsole.MarkupLine(CliStrings.Format("McpTestCapabilitiesFormat", capabilities.Count == 0 ? "-" : string.Join(", ", capabilities)));
         }
         catch (OperationCanceledException)

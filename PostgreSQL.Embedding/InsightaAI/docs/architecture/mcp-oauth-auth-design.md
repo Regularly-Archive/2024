@@ -1,7 +1,7 @@
 ﻿# MCP OAuth 认证支持设计（阶段跟进）
 
-> 状态：设计稿（demo 实弹验证已通过）
-> 日期：2026-12-01
+> 状态：**已实施**（2026-12-08 落地，分支 fix/mcp-oauth-review-findings 合入 research/desktop-ui；落地差异见 §6）
+> 日期：2026-12-01（设计）/ 2026-12-08（实施收尾）
 > 前置调研：`D:\test\mcp-oauth-probe\`（探测脚本 + demo）
 
 ## 1. 背景
@@ -214,3 +214,41 @@ internal class JsonFileTokenCache(string filePath) : ITokenCache
 - 不做 `auth=oauth` 之外的 OAuth 变体（client credentials / JWT bearer——Datadog 支持 id-jag 但那是企业 SSO 场景，后续按需加）
 - 不做 run 协议 `oauth.request` 事件（3.4 已论证）
 - 不做 token 文件加密（与 config.json 明文 API key 同一信任边界；DPAPI 加密可作为后续增强项）
+
+## 6. 落地差异记录（2026-12-08 实施）
+
+设计 → 实施的差异以本节为准；未提到的条目按设计落地。
+
+### 6.1 存储被推翻：文件 → SQLite（元培拍板）
+
+§3.3 的文件方案（`~/.insighta/mcp/{serverName}/oauth-tokens.json`）实施后又被推翻：token/refresh_token/DCR client_secret 属敏感信息，**不允许明文落盘**（2026-12-08 拍板）。终态：
+
+- 存储 = `insighta.db` 表 `mcp_oauth_credentials`（`SqliteMcpOAuthCredentialStore`，复用会话/项目同库）
+- 身份键 = `endpoint_url|server_name|scope` 三元组明文主键（设计稿无 scope 维度——scope 是 provider scope 引入后的新轴；不做 hash：同三元组在 mcp.json 本就明文，hash 主键是伪安全，`server_name/endpoint_url/scope` 三列明文保留供对账）
+- 统一契约 `IMcpOAuthCredentialStore`（token cache + 授权状态 + status/clear），core 连接池与 CLI 命令面共用；`McpOAuthStoreFactory` 是唯一构造点，宿主替换走自带 pool 的 `McpRegistry` 注入缝
+- logout 只清 token 列，保留 DCR client/端口（§3.6 复用语义在 SQLite 里延续）
+- 原文件实现（InsightaOAuthStore）已删除；两代存储间不迁移，换后端后需重新 `mcp login`
+
+### 6.2 新增：严格校验（设计稿没有）
+
+- `McpOAuthValidation.Validate` 纯函数（CLI 与连接池共用）：auth 只认 `oauth`；OAuth 只属 http/sse；stdio+oauth 是配置错误，一律硬失败不降级
+- `mcp login/logout` 对非法组合直接报错；`mcp add/update` 在**合并后配置**上重跑矩阵校验（覆盖「保留旧 auth 但 transport 改 stdio」路径）
+
+### 6.3 新增：授权状态与 scope 字段
+
+- `McpServerConfig` 增加 `OauthScopes`（`--oauth-scopes`，设计稿假定单 scope 由服务器决定；实际 Datadog 等要求显式传 `mcp_all`）
+- `mcp list` 认证列按身份读真实状态（`oauth (token valid until ...)` / `oauth (no token, run mcp login)`）
+- `JsonMcpServerProvider` 携带 scope（global/project），身份键随之三元组化
+
+### 6.4 连接池加固（review 产出，设计稿没有）
+
+- loopback 监听**提前绑定**到 client 构造阶段（授权回调发生在几十秒后，晚绑定有端口被占风险）；端口被占 → 丢弃旧 DCR 状态换端口重注册（mcp-remote 同款策略）
+- 监听器生命周期 lease 化：授权委托消费后自释放，缓存命中/构造失败路径由 finally 兜底——所有路径恰好释放一次
+- 连接 Lazy 故障自清（一次 OAuth 失败不在进程内缓存为毒丸）
+- DCR `ResponseDelegate` 回存 client_id/secret（§3.6 设计保留）
+
+### 6.5 未落地（进 TODO.md）
+
+- **§3.4 表格第 3 行（run IPC / 非交互通道）未实现**：当前 run 下遇到未授权 server 仍会弹浏览器并挂 3 分钟超时；设计目标是不弹浏览器、该 server 工具注册失败并给引导信息（不影响其他 server）。需要 pool 感知通道交互性，是独立后续项
+- chat 中自动授权（§3.4 第 2 行）依赖连接时序，实弹只验证了 `mcp login` 主路径；chat 场景待回归
+- `mcp` 成功输出此前显示为 `?` 并非 U+2713 字形缺失，而是源码误写了 ASCII `?`（`[green]?[/]`）。2026-12-09 已纠正为 `[green]✓[/]`，覆盖 add/update/login/logout/remove/test 六条成功路径；实弹 `mcp test` 输出 `✓ MCP server ... connected (...)`
