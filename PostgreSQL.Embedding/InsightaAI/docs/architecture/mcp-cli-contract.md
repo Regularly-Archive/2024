@@ -228,3 +228,40 @@ insighta mcp test <name> [--scope global|project] [--timeout <seconds>] [--json]
 - **进程清理**：`await using` dispose 连接池，SDK 关停 stdio 进程；超时实弹（npx 冷启动）未见进程残留
 - **实弹覆盖（2026-10-26，轻量版复验）**：http 成功（amap，capabilities ["tools","logging"]，elapsedMs 423）、stdio 成功（antv，capabilities ["tools"]）、连接失败（错误原文含 stderr tail，exit 1）、超时（npx 冷启动，exit 1）、未命中（exit 1）、`--timeout 0` 校验（exit 1）；`dotnet test` CLI.Tests 141/141 通过
 
+## 9. OAuth 命令面增补（2026-12-08 实施）
+
+MCP HTTP 服务器接入 OAuth 2.0 认证（授权码 + PKCE）。设计与落地差异的权威记录见
+`docs/architecture/mcp-oauth-auth-design.md` §6；本节只记命令面契约。
+
+### 9.1 配置字段（McpServerConfig 增补）
+
+- `auth`：`"oauth"` = 授权码 + PKCE；缺省/null = 静态 headers（存量配置零迁移）
+- `oauthScopes`：字符串数组（`--oauth-scopes`，可重复），缺省不传
+- 严格校验（`McpOAuthValidation`，纯函数）：auth 只认 `oauth`；OAuth 只属 http/sse；stdio+oauth 是配置错误。
+  add/update 在**合并后配置**上重跑矩阵校验——覆盖「保留旧 auth 但 transport 改 stdio」路径
+
+### 9.2 命令
+
+| 命令 | 形态 | 语义 |
+|------|------|------|
+| `mcp login <name> [--scope] [--timeout s] [--json]` | DCR → 浏览器授权 → loopback 收 code → token 交换 → `tools/list` 确认 | 成功 exit 0；`--json` 成功输出 `{"ok":true,"server":"<name>"}`，失败输出 `{"ok":false,"error":...}` 到 **stderr** |
+| `mcp logout <name> [--scope] [--json]` | 清本地 token，保留 DCR client/端口（下次免重注册） | 不做服务端 revoke；无 token 时人类可读提示「无 token」、`--json` 仍 `ok:true` |
+| `mcp list` | 认证列：`headers` / `oauth (token valid until ...)` / `oauth (no token, run mcp login)` | 状态按身份键从 SQLite 实时读取 |
+| `mcp add/update` | 新增 `--auth` / `--oauth-scopes` / `--clear-auth`（update 专有，恢复静态 headers） | `--json` 失败路径同 login |
+
+### 9.3 数据契约扩展（§5 JSON 的增量）
+
+server 条目新增两个可选字段（null 省略，向后兼容 desktop 旧读取方）：
+
+```json
+{ "name": "datadog", "auth": "oauth", "oauthScopes": ["mcp_all"] }
+```
+
+### 9.4 凭据存储（desktop 侧只需知道的事实）
+
+- 凭据（access_token / refresh_token / DCR client_secret / redirect_port）存
+  `~/.insighta/insighta.db` 表 `mcp_oauth_credentials`，**不落明文文件**（2026-12-08 元培拍板）
+- 身份键 = `endpoint_url|server_name|scope` 三元组：同名服务器跨 scope/endpoint 隔离，token 不串用
+- 凭据值永远不进 CLI JSON 输出与工具结果（脱敏管道兜底 `access_token`/`refresh_token`/`client_secret` 键值）
+- 实弹：`mcp login datadog` 全链路通过（38 tools）；验证脚本 `tools/verify-mcp-oauth.ps1`
+  （mock AS + RS，断言 db 行状态与「无明文文件」），辅助查询 `tools/query-mcp-oauth-db.py`
