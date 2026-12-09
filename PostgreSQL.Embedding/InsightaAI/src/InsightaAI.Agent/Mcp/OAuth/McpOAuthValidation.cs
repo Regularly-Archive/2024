@@ -17,13 +17,12 @@ public static class McpOAuthValidation
             return null;
         }
 
-        if (!string.Equals(config.Auth, OAuthAuthValue, StringComparison.OrdinalIgnoreCase))
+        if (!IsOAuth(config))
         {
             return $"Server '{config.Name}': unsupported auth type '{config.Auth}'. Only 'oauth' is supported.";
         }
 
-        if (!string.Equals(config.Transport, "http", StringComparison.OrdinalIgnoreCase) &&
-            !string.Equals(config.Transport, "sse", StringComparison.OrdinalIgnoreCase))
+        if (!IsOAuthTransport(config))
         {
             return $"Server '{config.Name}': auth=oauth requires an http/sse transport, got '{config.Transport}'. " +
                    "stdio servers authenticate via env/static headers, not OAuth.";
@@ -31,6 +30,18 @@ public static class McpOAuthValidation
 
         return null;
     }
+
+    /// <summary>
+    /// 管理命令判据：显式配置 auth=oauth。
+    /// 与 <see cref="Validate"/> 不同：缺省/空白 auth 代表静态 headers，不是 OAuth 登录目标。
+    /// transport 合法性仍由 <see cref="Validate"/> 单独判定。
+    /// </summary>
+    public static bool IsOAuth(McpServerConfig config)
+        => string.Equals(config.Auth, OAuthAuthValue, StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsOAuthTransport(McpServerConfig config)
+        => string.Equals(config.Transport, "http", StringComparison.OrdinalIgnoreCase) ||
+           string.Equals(config.Transport, "sse", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>构造 OAuth 凭据身份；scope 缺省视为 global。仅对 transport=http/sse 有意义。</summary>
     public static McpOAuthCredentialIdentity CreateIdentity(McpServerConfig config)

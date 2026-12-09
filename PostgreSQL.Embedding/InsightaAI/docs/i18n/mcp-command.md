@@ -77,8 +77,6 @@ Shared keys (not `Mcp*`-prefixed, live in the same resx files):
 | McpLogoutNoTokenFormat | No local tokens found for '{0}'. | 未找到 '{0}' 的本地 token。 |
 | McpListFieldAuth | Auth | 认证 |
 | McpListAuthHeaders | headers | headers |
-| McpListAuthOAuthValidFormat | oauth (valid until {0}) | oauth (有效期至 {0}) |
-| McpListAuthOAuthNoToken | oauth (no token, run mcp login) | oauth (无 token，请运行 mcp login) |
 | McpListAuthNone | - | - |
 
 NOTE: keys declared in this checklist but absent from resx: McpTimeoutOptionDescription, McpJsonOptionDescription, ScopeOptionDescription, ScopeOptionDescriptionWithDefault
