@@ -69,22 +69,21 @@ public sealed class LoopbackAuthListener : IDisposable
     /// </summary>
     public async Task<string> WaitForCodeAsync(CancellationToken cancellationToken)
     {
-        // 取消时主动 Stop，让挂起的 GetContextAsync 立即结束（不遗留孤儿任务）
-        using var cancelRegistration = cancellationToken.Register(() =>
-        {
-            try
-            {
-                _listener.Stop();
-            }
-            catch
-            {
-                // 已关闭，忽略
-            }
-        });
-
+        // 不主动 Stop：Stop 会让挂起的 GetContextAsync 抛 HttpListenerException/ObjectDisposedException，
+        // 与 WaitAsync(token) 的取消竞争后可能污染上层错误类型。WaitAsync 负责取消传播，
+        // Dispose 由 lease/finally 在授权流程退出时统一完成。
         while (true)
         {
-            var context = await _listener.GetContextAsync().WaitAsync(cancellationToken).ConfigureAwait(false);
+            var contextTask = _listener.GetContextAsync();
+            // 取消/Dispose 会让内层 GetContextAsync 以 HttpListenerException/ObjectDisposedException
+            // fault，而 WaitAsync 此时已不再等待它：挂观察者避免 UnobservedTaskException。
+            _ = contextTask.ContinueWith(
+                static t => _ = t.Exception,
+                CancellationToken.None,
+                TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+                TaskScheduler.Default);
+
+            var context = await contextTask.WaitAsync(cancellationToken).ConfigureAwait(false);
 
             var code = context.Request.QueryString["code"];
             var error = context.Request.QueryString["error"];

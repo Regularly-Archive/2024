@@ -169,10 +169,6 @@ public sealed class AgentFactory : IAgentFactory
             sessionMemoryHook,
             options.ToolRegistry);
 
-        // OAuth 持久化：core 连接池通过契约消费。宿主要替换存储时注入自带 pool 的
-        // McpRegistry 即可（options.McpRegistry 优先）；工厂是 SQLite 存储的唯一构造点。
-        var oauthStore = McpOAuthStoreFactory.CreateDefault();
-        var mcpRegistry = options.McpRegistry ?? new McpRegistry(new SimpleMcpConnectionPool(oauthStore, oauthStore));
         // Memory storage is an Agent service. Tool exclusions constrain access without
         // removing the service from an isolated subagent's DI container.
         var memoryManager = CreateMemoryManager();
@@ -181,9 +177,25 @@ public sealed class AgentFactory : IAgentFactory
         var skillRegistry = options.CapabilityOptions.UseSkills
             ? options.SkillRegistry
             : new SkillRegistry();
-        var effectiveMcpRegistry = options.CapabilityOptions.UseMcp
-            ? mcpRegistry
-            : new McpRegistry(new SimpleMcpConnectionPool(oauthStore, oauthStore));
+        // OAuth 持久化：仅当「启用 MCP 且未注入 registry」时才创建默认 SQLite store。
+        // 禁用 MCP / 注入 registry / 只读命令都不无谓打开 insighta.db 并写 WAL + 建表
+        // （禁用路径直接换空 registry，默认 registry 在该象限根本不被消费）。
+        McpRegistry effectiveMcpRegistry;
+        if (options.CapabilityOptions.UseMcp)
+        {
+            var mcpRegistry = options.McpRegistry;
+            if (mcpRegistry is null)
+            {
+                var oauthStore = McpOAuthStoreFactory.CreateDefault();
+                mcpRegistry = new McpRegistry(new SimpleMcpConnectionPool(oauthStore, oauthStore));
+            }
+
+            effectiveMcpRegistry = mcpRegistry;
+        }
+        else
+        {
+            effectiveMcpRegistry = new McpRegistry(new SimpleMcpConnectionPool());
+        }
         var agent = new AgentBuilder(agentConfig)
             .WithLlm(options.LlmClient)
             .WithToolRegistry(options.ToolRegistry)

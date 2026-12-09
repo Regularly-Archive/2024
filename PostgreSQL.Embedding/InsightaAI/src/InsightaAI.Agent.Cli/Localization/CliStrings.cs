@@ -110,8 +110,6 @@ public static class CliStrings
     public static string McpLogoutNoTokenFormat => Get(nameof(McpLogoutNoTokenFormat));
     public static string McpListFieldAuth => Get(nameof(McpListFieldAuth));
     public static string McpListAuthHeaders => Get(nameof(McpListAuthHeaders));
-    public static string McpListAuthOAuthValidFormat => Get(nameof(McpListAuthOAuthValidFormat));
-    public static string McpListAuthOAuthNoToken => Get(nameof(McpListAuthOAuthNoToken));
     public static string McpListAuthNone => Get(nameof(McpListAuthNone));
     public static string McpTestTimeoutInvalid => Get(nameof(McpTestTimeoutInvalid));
     public static string SkillsDescription => Get(nameof(SkillsDescription));

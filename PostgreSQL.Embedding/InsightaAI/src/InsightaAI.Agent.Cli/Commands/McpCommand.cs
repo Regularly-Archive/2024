@@ -1,4 +1,4 @@
-using System.CommandLine;
+﻿using System.CommandLine;
 using System.Diagnostics;
 using System.Text.Encodings.Web;
 using System.Text.Json;
@@ -18,24 +18,39 @@ namespace InsightaAI.Agent.Cli.Commands;
 /// </summary>
 public class McpCommand
 {
-    private static readonly string GlobalMcpConfigPath = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
-        ".agents",
-        "mcp.json");
-
-    private static readonly string ProjectMcpConfigPath = Path.Combine(
-        Directory.GetCurrentDirectory(),
-        ".agents",
-        "mcp.json");
+    private readonly string _globalConfigPath;
+    private readonly string _projectConfigPath;
 
     /// <summary>
-/// Builds the mcp command tree.
+    /// Test seam: supply a throwaway credential store (e.g. SQLite on a temp file) so
+    /// command behaviour tests never touch the real ~/.insighta/insighta.db.
+    /// </summary>
+    internal Func<IMcpOAuthCredentialStore>? OAuthStoreFactoryOverride { get; set; }
+
+    public McpCommand()
+        : this(
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".agents", "mcp.json"),
+            Path.Combine(Directory.GetCurrentDirectory(), ".agents", "mcp.json"))
+    {
+    }
+
+    internal McpCommand(string globalConfigPath, string projectConfigPath)
+    {
+        _globalConfigPath = globalConfigPath;
+        _projectConfigPath = projectConfigPath;
+    }
+
+    private IMcpOAuthCredentialStore ResolveOAuthStore()
+        => OAuthStoreFactoryOverride?.Invoke() ?? McpOAuthStoreFactory.CreateDefault();
+
+    /// <summary>
+    /// Builds the mcp command tree.
     /// </summary>
     public Command Create()
     {
         var command = new Command("mcp", CliStrings.McpDescription);
 
-// list subcommand.
+        // list subcommand.
         var listCommand = new Command("list", CliStrings.McpListDescription);
         var listScopeOption = new Option<string?>("--scope", CliStrings.ScopeOptionDescription);
         var listJsonOption = new Option<bool>("--json", CliStrings.CommonJsonOptionDescription);
@@ -43,7 +58,7 @@ public class McpCommand
         listCommand.AddOption(listJsonOption);
         listCommand.SetHandler((scope, json) => ListAsync(scope, json), listScopeOption, listJsonOption);
 
-// add subcommand.
+        // add subcommand.
         var addCommand = new Command("add", CliStrings.McpAddDescription);
         var nameArgument = new Argument<string>("name", CliStrings.McpNameArgumentDescription);
         var transportOption = new Option<string>("--transport", () => "stdio", CliStrings.McpTransportOptionDescription);
@@ -94,7 +109,7 @@ public class McpCommand
             if (Environment.ExitCode != 0) ctx.ExitCode = Environment.ExitCode;
         });
 
-// remove subcommand.
+        // remove subcommand.
         var removeCommand = new Command("remove", CliStrings.McpRemoveDescription);
         var removeNameArgument = new Argument<string>("name", CliStrings.McpNameArgumentDescription);
         var removeScopeOption = new Option<string?>("--scope", CliStrings.ScopeOptionDescription);
@@ -109,7 +124,7 @@ public class McpCommand
             if (Environment.ExitCode != 0) ctx.ExitCode = Environment.ExitCode;
         });
 
-// update subcommand (partial update; only provided fields are overwritten).
+        // update subcommand (partial update; only provided fields are overwritten).
         var updateCommand = new Command("update", CliStrings.McpUpdateDescription);
         var updateNameArgument = new Argument<string>("name", CliStrings.McpNameArgumentDescription);
         var updateTransportOption = new Option<string?>("--transport", CliStrings.McpTransportOptionDescription);
@@ -168,7 +183,7 @@ public class McpCommand
             if (Environment.ExitCode != 0) ctx.ExitCode = Environment.ExitCode;
         });
 
-// test subcommand (connectivity + capability check, budget ~8s).
+        // test subcommand (connectivity + capability check, budget ~8s).
         var testCommand = new Command("test", CliStrings.McpTestDescription);
         var testNameArgument = new Argument<string>("name", CliStrings.McpNameArgumentDescription);
         var testScopeOption = new Option<string?>("--scope", CliStrings.ScopeOptionDescription);
@@ -189,7 +204,7 @@ public class McpCommand
             if (Environment.ExitCode != 0) ctx.ExitCode = Environment.ExitCode;
         });
 
-// login / logout subcommands (OAuth authorization + local token lifecycle).
+        // login / logout subcommands (OAuth authorization + local token lifecycle).
         var loginCommand = new Command("login", CliStrings.McpLoginDescription);
         var loginNameArgument = new Argument<string>("name", CliStrings.McpNameArgumentDescription);
         var loginScopeOption = new Option<string?>("--scope", CliStrings.ScopeOptionDescriptionWithDefault);
@@ -239,33 +254,50 @@ public class McpCommand
     }
 
     /// <summary>
-/// Loads provider instances.
+    /// Loads provider instances.
     /// </summary>
-    private static List<(string Scope, JsonMcpServerProvider Provider)> GetProviders(string? scope)
+    private List<(string Scope, JsonMcpServerProvider Provider)> GetProviders(string? scope)
     {
         var providers = new List<(string, JsonMcpServerProvider)>();
 
         if (scope == null || scope == "global")
         {
-            providers.Add(("Global", new JsonMcpServerProvider(GlobalMcpConfigPath, "global")));
+            providers.Add(("Global", new JsonMcpServerProvider(_globalConfigPath, "global")));
         }
 
         if (scope == null || scope == "project")
         {
-            providers.Add(("Project", new JsonMcpServerProvider(ProjectMcpConfigPath, "project")));
+            providers.Add(("Project", new JsonMcpServerProvider(_projectConfigPath, "project")));
         }
 
-        return providers;
+        // Nearest wins: an unqualified --scope must resolve the project entry first, matching
+        // McpRegistry's runtime precedence. list/test/login/logout/remove all share this order.
+        return scope is null
+            ? providers.OrderByDescending(p => p.Item1.Equals("Project", StringComparison.OrdinalIgnoreCase)).ToList()
+            : providers;
+    }
+
+    /// <summary>Resolves a server plus the scope it came from, using the unified nearest-first order.</summary>
+    private async Task<(string Scope, McpServerConfig Config)?> ResolveServerWithScopeAsync(string name, string? scope)
+    {
+        foreach (var (scopeName, provider) in GetProviders(scope))
+        {
+            var config = await provider.GetServerAsync(name);
+            if (config is not null)
+            {
+                return (scopeName, config);
+            }
+        }
+
+        return null;
     }
 
     /// <summary>
-/// Lists configured MCP servers.
+    /// Lists configured MCP servers.
     /// </summary>
     private async Task ListAsync(string? scope, bool json = false)
     {
         var providers = GetProviders(scope);
-        // 单实例贯穿整次 list：避免每个 OAuth server 重复构造 store（构造即 EnsureSchema）。
-        var oauthStore = McpOAuthStoreFactory.CreateDefault();
 
         if (json)
         {
@@ -304,8 +336,10 @@ public class McpCommand
                             .Where(part => !string.IsNullOrWhiteSpace(part)))
                     : server.Endpoint ?? "";
 
-                var authText = server.Auth == "oauth"
-                    ? await GetOAuthAuthLabelAsync(server, oauthStore)
+                // Auth 列只显示配置原值（当前取值仅 oauth），不查询 token 运行时状态：
+                // 过期/可刷新是凭据库细节，list 是配置视图，额外开库只为一列提示不值得。
+                var authText = !string.IsNullOrWhiteSpace(server.Auth)
+                    ? server.Auth
                     : server.Headers is { Count: > 0 }
                         ? CliStrings.McpListAuthHeaders
                         : CliStrings.McpListAuthNone;
@@ -327,7 +361,7 @@ public class McpCommand
     }
 
     /// <summary>
-/// Adds an MCP server entry.
+    /// Adds an MCP server entry.
     /// </summary>
     private async Task AddAsync(
         string name,
@@ -345,7 +379,7 @@ public class McpCommand
     {
         var targetScope = scope ?? "global";
         var provider = new JsonMcpServerProvider(
-            targetScope == "project" ? ProjectMcpConfigPath : GlobalMcpConfigPath);
+            targetScope == "project" ? _projectConfigPath : _globalConfigPath);
 
         var transportValue = NormalizeTransport(transport);
         if (transportValue is not ("stdio" or "http"))
@@ -378,7 +412,7 @@ public class McpCommand
             return;
         }
 
-// OAuth requires the http transport; the only accepted value is "oauth".
+        // OAuth requires the http transport; the only accepted value is "oauth".
         var authValue = NormalizeAuth(auth);
         if (authValue == "invalid")
         {
@@ -391,7 +425,7 @@ public class McpCommand
             return;
         }
 
-// Conflict check: --force overwrites directly; piped/scripted input (no tty) exits with error instead of hanging on an interactive prompt.
+        // Conflict check: --force overwrites directly; piped/scripted input (no tty) exits with error instead of hanging on an interactive prompt.
         var existing = await provider.GetServerAsync(name);
         if (existing != null && !force)
         {
@@ -435,7 +469,7 @@ public class McpCommand
     }
 
     /// <summary>
-/// Updates an MCP server entry (partial update; only provided fields are overwritten).
+    /// Updates an MCP server entry (partial update; only provided fields are overwritten).
     /// </summary>
     private async Task UpdateAsync(
         string name,
@@ -456,7 +490,7 @@ public class McpCommand
     {
         var targetScope = scope ?? "global";
         var provider = new JsonMcpServerProvider(
-            targetScope == "project" ? ProjectMcpConfigPath : GlobalMcpConfigPath);
+            targetScope == "project" ? _projectConfigPath : _globalConfigPath);
 
         var existing = await provider.GetServerAsync(name);
         if (existing == null)
@@ -476,7 +510,7 @@ public class McpCommand
             }
         }
 
-// OAuth merge: --clear-auth wins, then explicit --auth, otherwise keep the old value; stdio forbids oauth.
+        // OAuth merge: --clear-auth wins, then explicit --auth, otherwise keep the old value; stdio forbids oauth.
         string? authValue;
         string[]? oauthScopesValue;
         if (clearAuth)
@@ -505,7 +539,7 @@ public class McpCommand
             oauthScopesValue = oauthScopes.Length > 0 ? oauthScopes : existing.OauthScopes;
         }
 
-// Post-merge matrix validation: covers the "keep old auth but switch transport to stdio" path.
+        // Post-merge matrix validation: covers the "keep old auth but switch transport to stdio" path.
         var mergedValidation = McpOAuthValidation.Validate(new McpServerConfig
         {
             Name = name,
@@ -576,10 +610,10 @@ public class McpCommand
     }
 
     /// <summary>
-/// Reports an error: human-readable output by default; JSON mode routes a structured error object to stderr.
+    /// Reports an error: human-readable output by default; JSON mode routes a structured error object to stderr.
     /// </summary>
     /// <summary>
-/// Sets a non-zero exit code so piped/scripted callers can detect failure.
+    /// Sets a non-zero exit code so piped/scripted callers can detect failure.
     /// </summary>
     private static void WriteError(string message, bool json = false)
     {
@@ -594,17 +628,7 @@ public class McpCommand
         }
     }
 
-/// <summary>mcp list OAuth status label: shows expiry when a token exists, otherwise prompts login.</summary>
-    private static async Task<string> GetOAuthAuthLabelAsync(McpServerConfig config, IMcpOAuthCredentialStore oauthStore)
-    {
-        var identity = McpOAuthValidation.CreateIdentity(config);
-        var status = await oauthStore.GetTokenStatusAsync(identity);
-        if (!status.HasToken) return CliStrings.McpListAuthOAuthNoToken;
-        if (status.ValidUntil is not { } until) return "oauth";
-        return CliStrings.Format("McpListAuthOAuthValidFormat", until.ToLocalTime().ToString("yyyy-MM-dd HH:mm"));
-    }
-
-/// <summary>Normalizes auth input: null/empty = no auth, "oauth" = OAuth, anything else = "invalid" for the caller to report.</summary>
+    /// <summary>Normalizes auth input: null/empty = no auth, "oauth" = OAuth, anything else = "invalid" for the caller to report.</summary>
     private static string? NormalizeAuth(string? auth)
     {
         if (string.IsNullOrWhiteSpace(auth)) return null;
@@ -621,7 +645,7 @@ public class McpCommand
     };
 
     /// <summary>
-/// Parses KEY=VALUE option pairs; malformed input reports an error and returns null.
+    /// Parses KEY=VALUE option pairs; malformed input reports an error and returns null.
     /// </summary>
     private static Dictionary<string, string>? ParseKeyValuePairs(string[] pairs, string optionName)
     {
@@ -642,26 +666,57 @@ public class McpCommand
     }
 
     /// <summary>
-/// OAuth authorization entry: locate config, validate auth=oauth, run the flow until the tools list succeeds.
+    /// Test seam: replaces the real authorize-and-list-tools step so login/logout behaviour can be
+    /// asserted without a browser, network or credential database.
+    /// </summary>
+    internal Func<McpServerConfig, CancellationToken, Task<IList<McpClientTool>>>? LoginFlowOverride { get; set; }
+
+    private Task<IList<McpClientTool>> LoginCoreAsync(McpServerConfig config, CancellationToken cancellationToken)
+    {
+        if (LoginFlowOverride is not null)
+        {
+            return LoginFlowOverride(config, cancellationToken);
+        }
+
+        var oauthStore = ResolveOAuthStore();
+        var pool = new SimpleMcpConnectionPool(oauthStore, oauthStore);
+        return ListToolsAndDisposeAsync(pool, config, cancellationToken);
+    }
+
+    private static async Task<IList<McpClientTool>> ListToolsAndDisposeAsync(
+        SimpleMcpConnectionPool pool,
+        McpServerConfig config,
+        CancellationToken cancellationToken)
+    {
+        await using (pool)
+        {
+            return await pool.ListToolsAsync(config, cancellationToken);
+        }
+    }
+
+    /// <summary>
+    /// OAuth authorization entry: locate config, require auth=oauth, then run the flow until tools/list succeeds.
     /// </summary>
     private async Task LoginAsync(string name, string? scope, int timeoutSeconds, bool json)
     {
-        var providers = GetProviders(scope);
-        McpServerConfig? config = null;
-        foreach (var (_, provider) in providers)
-        {
-            var candidate = await provider.GetServerAsync(name);
-            if (candidate is null) continue;
-            config = candidate;
-            break;
-        }
-
-        if (config is null)
+        var resolved = await ResolveServerWithScopeAsync(name, scope);
+        if (resolved is null)
         {
             WriteError(CliStrings.Format("McpNotFoundFormat", Markup.Escape(name)), json);
             return;
         }
-// Strict validation: non-oauth, unknown auth values and stdio+oauth are all rejected - no silent fallback, no fake success.
+
+        var config = resolved.Value.Config;
+
+        // Two separate gates: IsOAuth answers "is this an OAuth target" (blank auth = static headers,
+        // not a login target), Validate answers "is the transport x auth combination legal".
+        // Reusing Validate alone would treat headers/stdio servers as loginable and fake success.
+        if (!McpOAuthValidation.IsOAuth(config))
+        {
+            WriteError(CliStrings.Format("McpNotOAuth", Markup.Escape(name)), json);
+            return;
+        }
+
         var validationError = McpOAuthValidation.Validate(config);
         if (validationError is not null)
         {
@@ -673,13 +728,11 @@ public class McpCommand
         {
             AnsiConsole.MarkupLine(CliStrings.Format("McpLoginStartingFormat", Markup.Escape(name)));
         }
-        var oauthStore = McpOAuthStoreFactory.CreateDefault();
-        await using var pool = new SimpleMcpConnectionPool(oauthStore, oauthStore);
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(Math.Max(1, timeoutSeconds)));
 
         try
         {
-            var tools = await pool.ListToolsAsync(config, cts.Token);
+            var tools = await LoginCoreAsync(config, cts.Token);
             if (json)
             {
                 WriteSimpleJsonResult(true, name);
@@ -700,55 +753,65 @@ public class McpCommand
         }
     }
 
-/// <summary>Clears local tokens; keeps oauth-meta (DCR client/port reuse); no server-side revoke.</summary>
+    /// <summary>Clears local tokens; keeps oauth-meta (DCR client/port reuse); no server-side revoke.</summary>
     private async Task LogoutAsync(string name, string? scope, bool json)
     {
-        var providers = GetProviders(scope);
-        foreach (var (_, provider) in providers)
+        var resolved = await ResolveServerWithScopeAsync(name, scope);
+        if (resolved is null)
         {
-            var config = await provider.GetServerAsync(name);
-            if (config is null) continue;
-
-            var validationError = McpOAuthValidation.Validate(config);
-            if (validationError is not null)
-            {
-                WriteError(CliStrings.Format("McpNotOAuth", Markup.Escape(name)), json);
-                return;
-            }
-
-            var oauthStore = McpOAuthStoreFactory.CreateDefault();
-            var cleared = await oauthStore.ClearTokensAsync(McpOAuthValidation.CreateIdentity(config));
-            if (json)
-            {
-                WriteSimpleJsonResult(true, name);
-            }
-            else if (cleared)
-            {
-                AnsiConsole.MarkupLine($"[green]✓[/] " +
-                    CliStrings.Format("McpLogoutSuccessFormat", Markup.Escape(name)));
-            }
-            else
-            {
-                AnsiConsole.MarkupLine($"[yellow]{CliStrings.Format("McpLogoutNoTokenFormat", Markup.Escape(name))}[/]");
-            }
+            WriteError(CliStrings.Format("McpNotFoundFormat", Markup.Escape(name)), json);
             return;
         }
 
-        WriteError(CliStrings.Format("McpNotFoundFormat", Markup.Escape(name)), json);
+        var config = resolved.Value.Config;
+        if (!McpOAuthValidation.IsOAuth(config))
+        {
+            WriteError(CliStrings.Format("McpNotOAuth", Markup.Escape(name)), json);
+            return;
+        }
+
+        var oauthStore = ResolveOAuthStore();
+        var cleared = await oauthStore.ClearTokensAsync(McpOAuthValidation.CreateIdentity(config));
+        if (json)
+        {
+            WriteSimpleJsonResult(true, name);
+        }
+        else if (cleared)
+        {
+            AnsiConsole.MarkupLine($"[green]✓[/] " +
+                CliStrings.Format("McpLogoutSuccessFormat", Markup.Escape(name)));
+        }
+        else
+        {
+            AnsiConsole.MarkupLine($"[yellow]{CliStrings.Format("McpLogoutNoTokenFormat", Markup.Escape(name))}[/]");
+        }
     }
 
     /// <summary>
-/// Removes an MCP server entry.
+    /// Removes an MCP server entry.
     /// </summary>
     private async Task RemoveAsync(string name, string? scope)
     {
         var providers = GetProviders(scope);
         var removed = false;
+        IMcpOAuthCredentialStore? oauthStore = null;
 
         foreach (var (scopeName, provider) in providers)
         {
             var existing = await provider.GetServerAsync(name);
             if (existing == null) continue;
+
+            // 配置即将消失：按身份键整行删除（token + 端口 + DCR client_secret）。
+            // 只清 token 会把 client_secret 留成无主凭据；删除后 logout 也再无从派生身份键。
+            // 判据比 logout（仅 IsOAuth）多一道 Validate null：remove 必须以完整配置派生精确身份键
+            // 才动手清凭据；logout 无此要求——stdio+oauth 残缺组合仍按同一身份算法清除，
+            // 语义无害。两处判据差异是有意为之，勿「统一」（防分叉注释）。
+            if (McpOAuthValidation.IsOAuth(existing) && McpOAuthValidation.Validate(existing) is null)
+            {
+                // 循环内懒构造并复用：无 OAuth server 不开库，多 scope 同时命中只建一次。
+                oauthStore ??= ResolveOAuthStore();
+                await oauthStore.DeleteCredentialAsync(McpOAuthValidation.CreateIdentity(existing));
+            }
 
             await provider.RemoveServerAsync(name);
             var message = CliStrings.Format(
@@ -766,7 +829,7 @@ public class McpCommand
     }
 
     /// <summary>
-/// Tests MCP server connectivity: initialize handshake with its own budget (~8s), then tools/list when authorized.
+    /// Tests MCP server connectivity: initialize handshake with its own budget (~8s), then tools/list when authorized.
     /// </summary>
     private async Task TestAsync(string name, string? scope, int timeoutSeconds, bool json)
     {
@@ -776,37 +839,23 @@ public class McpCommand
             return;
         }
 
-// Scope resolution: explicit scope wins; when both scopes are probed, project first - consistent with "nearest wins" backend semantics.
-        var providers = GetProviders(scope);
-        if (scope == null)
-        {
-            providers = providers
-                .OrderByDescending(p => p.Scope.Equals("project", StringComparison.OrdinalIgnoreCase))
-                .ToList();
-        }
-
-        McpServerConfig? config = null;
-        var foundScope = "";
-        foreach (var (scopeName, provider) in providers)
-        {
-            var server = await provider.GetServerAsync(name);
-            if (server == null) continue;
-            config = server;
-            foundScope = scopeName;
-            break;
-        }
-
-        if (config == null)
+        var resolved = await ResolveServerWithScopeAsync(name, scope);
+        if (resolved is null)
         {
             WriteError(CliStrings.Format("McpNotFoundFormat", Markup.Escape(name)));
             return;
         }
 
+        var (foundScope, config) = resolved.Value;
+
         var stopwatch = Stopwatch.StartNew();
         try
         {
-            var oauthStore = McpOAuthStoreFactory.CreateDefault();
-            await using var pool = new SimpleMcpConnectionPool(oauthStore, oauthStore);
+            // 非 OAuth 服务器不需要凭据库：避免只为一次握手就打开 insighta.db 并写 WAL。
+            var oauthStore = McpOAuthValidation.IsOAuth(config) ? ResolveOAuthStore() : null;
+            await using var pool = oauthStore is null
+                ? new SimpleMcpConnectionPool()
+                : new SimpleMcpConnectionPool(oauthStore, oauthStore);
             using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(timeoutSeconds));
             var connection = await pool.GetConnectionAsync(config, cts.Token);
             stopwatch.Stop();
@@ -844,7 +893,7 @@ public class McpCommand
         }
     }
 
-/// <summary>Reads server capability domains (tools/resources/prompts/logging/completions).</summary>
+    /// <summary>Reads server capability domains (tools/resources/prompts/logging/completions).</summary>
     private static IReadOnlyList<string> ReadCapabilityDomains(McpClient connection)
     {
         var domains = new List<string>();
@@ -865,19 +914,19 @@ public class McpCommand
             : CliStrings.ScopeGlobal;
     }
 
-    private static string GetScopeDirectory(string scope)
+    private string GetScopeDirectory(string scope)
     {
         var configPath = scope.Equals("project", StringComparison.OrdinalIgnoreCase)
-            ? ProjectMcpConfigPath
-            : GlobalMcpConfigPath;
+            ? _projectConfigPath
+            : _globalConfigPath;
 
         return Path.GetDirectoryName(configPath) ?? configPath;
     }
 
     /// <summary>
-/// Serializes list output as JSON with scope-grouped sections.
+    /// Serializes list output as JSON with scope-grouped sections.
     /// </summary>
-    private static async Task WriteJsonAsync(List<(string Scope, JsonMcpServerProvider Provider)> providers)
+    private async Task WriteJsonAsync(List<(string Scope, JsonMcpServerProvider Provider)> providers)
     {
         var sections = new List<McpScopeJson>();
 
@@ -900,7 +949,7 @@ public class McpCommand
     }
 
     /// <summary>
-/// Projects McpServerConfig to its JSON shape (Env/Headers pass through verbatim; redaction stays with the result pipeline/UI).
+    /// Projects McpServerConfig to its JSON shape (Env/Headers pass through verbatim; redaction stays with the result pipeline/UI).
     /// </summary>
     public static McpServerJsonItem ToServerJsonItem(McpServerConfig server) => new(
         server.Name,

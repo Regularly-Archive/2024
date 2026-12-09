@@ -98,11 +98,14 @@ public class SqliteMcpOAuthCredentialStoreTests : IDisposable
     public void CorruptedDatabase_FailsClosed()
     {
         // 损坏 db 必须显式失败（宁可抛错重授权，不静默返回"无 token"制造假成功）。
+        // 构造惰性建库：失败时机在首个真实读写（运行时 = OAuth 建连的 LoadState，
+        // 命令 = login/logout 的首次访问），fail closed 语义不变。
         // 测试项目不直接引用 Microsoft.Data.Sqlite，故断言基类异常。
         var corruptDb = Path.Combine(_tempDir, "corrupt.db");
         File.WriteAllText(corruptDb, "this is definitely not a sqlite database");
 
-        Assert.ThrowsAny<Exception>(() => new SqliteMcpOAuthCredentialStore(corruptDb));
+        var store = new SqliteMcpOAuthCredentialStore(corruptDb);
+        Assert.ThrowsAny<Exception>(() => store.LoadState(Identity));
     }
 
     public void Dispose()

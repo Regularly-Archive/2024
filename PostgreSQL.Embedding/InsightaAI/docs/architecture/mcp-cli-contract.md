@@ -246,8 +246,8 @@ MCP HTTP 服务器接入 OAuth 2.0 认证（授权码 + PKCE）。设计与落�
 |------|------|------|
 | `mcp login <name> [--scope] [--timeout s] [--json]` | DCR → 浏览器授权 → loopback 收 code → token 交换 → `tools/list` 确认 | 成功 exit 0；`--json` 成功输出 `{"ok":true,"server":"<name>"}`，失败输出 `{"ok":false,"error":...}` 到 **stderr** |
 | `mcp logout <name> [--scope] [--json]` | 清本地 token，保留 DCR client/端口（下次免重注册） | 不做服务端 revoke；无 token 时人类可读提示「无 token」、`--json` 仍 `ok:true` |
-| `mcp list` | 认证列：`headers` / `oauth (token valid until ...)` / `oauth (no token, run mcp login)` | 状态按身份键从 SQLite 实时读取 |
-| `mcp add/update` | 新增 `--auth` / `--oauth-scopes` / `--clear-auth`（update 专有，恢复静态 headers） | `--json` 失败路径同 login |
+| `mcp list` | 认证列显示配置原值：`headers`（有静态 headers）/ `oauth`（auth=oauth）/ `-`（无 auth）。不查询 token 运行时状态（2026-12-09 元培拍板简化：list 是配置视图，不再打开凭据库） | `--json` 的 auth 字段同样透传配置原值；未指定 `--scope` 时项目段在前（nearest-first，与 login/logout/test/remove 一致） |
+| `mcp add/update` | 新增 `--auth` / `--oauth-scopes` / `--clear-auth`（update 专有，恢复静态 headers） | 失败 = exit code 非 0 + stderr；**无 `--json`**（§7.2 否决，写后确认走 exit code + `list --json` 复查） |
 
 ### 9.3 数据契约扩展（§5 JSON 的增量）
 
@@ -262,6 +262,8 @@ server 条目新增两个可选字段（null 省略，向后兼容 desktop 旧�
 - 凭据（access_token / refresh_token / DCR client_secret / redirect_port）存
   `~/.insighta/insighta.db` 表 `mcp_oauth_credentials`，**不落明文文件**（2026-12-08 元培拍板）
 - 身份键 = `endpoint_url|server_name|scope` 三元组：同名服务器跨 scope/endpoint 隔离，token 不串用
+- `mcp logout` 只清 token 列、保留 DCR client/端口供下次免重注册；`mcp remove` 删除整行
+  （含 DCR client_secret），配置消失后不留无主凭据
 - 凭据值永远不进 CLI JSON 输出与工具结果（脱敏管道兜底 `access_token`/`refresh_token`/`client_secret` 键值）
 - 实弹：`mcp login datadog` 全链路通过（38 tools）；验证脚本 `tools/verify-mcp-oauth.ps1`
   （mock AS + RS，断言 db 行状态与「无明文文件」），辅助查询 `tools/query-mcp-oauth-db.py`

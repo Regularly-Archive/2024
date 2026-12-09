@@ -11,7 +11,9 @@ namespace InsightaAI.Agent.Mcp.Local;
 /// </summary>
 public class SimpleMcpConnectionPool : IMcpConnectionPool
 {
-    private readonly ConcurrentDictionary<string, Lazy<Task<McpClient>>> _connections = new();
+    private static readonly TimeSpan DisposeWaitTimeout = TimeSpan.FromSeconds(5);
+
+    private readonly ConcurrentDictionary<string, ConnectionEntry> _connections = new();
     private readonly ConcurrentDictionary<string, IList<McpClientTool>> _toolCache = new();
     private readonly IMcpTokenCacheFactory? _tokenCacheFactory;
     private readonly IMcpOAuthStateStore? _oauthStateStore;
@@ -29,19 +31,65 @@ public class SimpleMcpConnectionPool : IMcpConnectionPool
         ValidateOAuthConfig(config);
 
         // 键 = name + endpoint + scope：同名服务器在不同 scope/endpoint 下各自独立连接。
+        // 建连必须发生在 Lazy factory 内：ConcurrentDictionary.GetOrAdd 的 value factory 允许被并发
+        // 执行多次（只保留一个结果），在里面启动建连会给同一 server spawn 多个 transport / 浏览器授权。
+        // ExecutionAndPublication 保证同一 Lazy 只执行一次，并发冷启动因此只有一个建连者。
         var key = ConnectionKey(config);
-        var lazyTask = _connections.GetOrAdd(key, _ => new Lazy<Task<McpClient>>(() => CreateClientAsync(config)));
+        var entry = _connections.GetOrAdd(key, _ => new ConnectionEntry(this, key, config));
 
+        // 调用方预算只约束「等待」，取消不移除、不取消共享建连：建连预算归 ClearAsync/RemoveAsync 管。
+        // 否则 list_mcp_tools 的短超时会把在途 OAuth 授权踢掉并触发重复建连。
+        return await entry.Connection.WaitAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// 建连任务自持生命周期：登记 CTS、失败毒丸自清、终态释放 CTS。
+    /// 所有等待者（含首个调用方）取消都不改变这里的清理路径。
+    /// </summary>
+    private async Task<McpClient> CreateTrackedAsync(string key, McpServerConfig config, ConnectionEntry entry)
+    {
+        var creationCts = new CancellationTokenSource();
+        entry.AttachCreationCts(creationCts);
         try
         {
-            return await lazyTask.Value;
+            var client = await CreateClientAsync(config, creationCts.Token).ConfigureAwait(false);
+
+            // 建连期间条目被 Clear/Remove 摘掉时不得把 client 留在无人持有的缓存里，直接释放。
+            if (!_connections.TryGetValue(key, out var current) || !ReferenceEquals(current, entry))
+            {
+                await client.DisposeAsync().ConfigureAwait(false);
+                throw new OperationCanceledException("MCP connection was cleared while being established.");
+            }
+
+            return client;
         }
         catch
         {
-            // 故障自清：一次 OAuth 超时/绑定失败不得在进程内永久缓存为毒丸。
-            _connections.TryRemove(key, out _);
+            // 毒丸自清：一次 OAuth 超时/绑定失败不得在进程内永久缓存；KVP 重载保证只移除本条目，
+            // 不会误删并发新建的健康条目。
+            _connections.TryRemove(KeyValuePair.Create(key, entry));
             throw;
         }
+        finally
+        {
+            // 只有真正摘下 CTS 的一方负责释放；ClearAsync 已取走时由它取消并释放。
+            entry.TakeCreationCts()?.Dispose();
+        }
+    }
+
+    /// <summary>
+    /// 启动建连并挂一个只观察异常的 continuation：等待者可能全部取消（如 --timeout），
+    /// 没有它时任务的 fault 会成为 UnobservedTaskException。
+    /// </summary>
+    private Task<McpClient> StartAndObserve(string key, McpServerConfig config, ConnectionEntry entry)
+    {
+        var task = CreateTrackedAsync(key, config, entry);
+        _ = task.ContinueWith(
+            static t => _ = t.Exception,
+            CancellationToken.None,
+            TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
+        return task;
     }
 
     public async Task<IList<McpClientTool>> ListToolsAsync(McpServerConfig config, CancellationToken cancellationToken = default)
@@ -83,15 +131,85 @@ public class SimpleMcpConnectionPool : IMcpConnectionPool
         };
     }
 
+    private async Task DisposeEntryAsync(ConnectionEntry entry)
+    {
+        // 先摘 CTS 再取消：建连侧的 finally 通过同一门户取走并释放，保证恰好一次 Dispose，
+        // 不会出现「Cancel 撞上已释放的 CTS」。
+        var creationCts = entry.TakeCreationCts();
+        if (creationCts is null)
+        {
+            // CTS 为 null：建连尚未开始（factory 未执行）或已结束。
+            // 前者无可清理；后者按终态释放——注意不能用 Lazy.IsValueCreated 判「已开始」，
+            // 它在 factory 执行期间仍为 false，会误把在途建连当成未开始。
+            if (entry.HasCompleted && entry.Connection.IsCompletedSuccessfully)
+            {
+                await entry.Connection.Result.DisposeAsync();
+            }
+            return;
+        }
+
+        try
+        {
+            creationCts.Cancel();
+        }
+        catch (AggregateException)
+        {
+            // 取消回调异常不影响清理，取消信号已发出。
+        }
+
+        // CTS 非 null 说明 factory 已执行，读取 Connection 不会触发新的建连。
+        var task = entry.Connection;
+        try
+        {
+            if (task.IsCompleted)
+            {
+                // 已失败/已取消：无 client 可释放。
+                if (task.IsCompletedSuccessfully)
+                {
+                    await task.Result.DisposeAsync();
+                }
+                return;
+            }
+
+            var client = await task.WaitAsync(DisposeWaitTimeout);
+            await client.DisposeAsync();
+        }
+        catch (TimeoutException)
+        {
+            // 建连不响应取消：不能让 DisposeAsync 无限挂住，也不能让随后成功的 client 泄漏。
+            _ = DisposeWhenCompletedAsync(task);
+        }
+        catch
+        {
+            // 清理路径吞掉建连异常；该异常已由 GetConnectionAsync 的调用方观察。
+        }
+        finally
+        {
+            creationCts.Dispose();
+        }
+    }
+
+    private static async Task DisposeWhenCompletedAsync(Task<McpClient> task)
+    {
+        try
+        {
+            var client = await task.ConfigureAwait(false);
+            await client.DisposeAsync().ConfigureAwait(false);
+        }
+        catch
+        {
+            // 建连失败/取消：无可释放资源。
+        }
+    }
+
     public async Task RemoveAsync(string serverName)
     {
         foreach (var kvp in _connections)
         {
             if (!kvp.Key.StartsWith($"{serverName}|", StringComparison.Ordinal)) continue;
-            if (_connections.TryRemove(kvp.Key, out var lazyTask) &&
-                lazyTask.IsValueCreated && lazyTask.Value.IsCompletedSuccessfully)
+            if (_connections.TryRemove(kvp.Key, out var entry))
             {
-                await lazyTask.Value.Result.DisposeAsync();
+                await DisposeEntryAsync(entry);
             }
             _toolCache.TryRemove(kvp.Key, out _);
         }
@@ -101,12 +219,11 @@ public class SimpleMcpConnectionPool : IMcpConnectionPool
     {
         foreach (var kvp in _connections)
         {
-            if (kvp.Value.IsValueCreated && kvp.Value.Value.IsCompletedSuccessfully)
+            if (_connections.TryRemove(kvp.Key, out var entry))
             {
-                await kvp.Value.Value.Result.DisposeAsync();
+                await DisposeEntryAsync(entry);
             }
         }
-        _connections.Clear();
         _toolCache.Clear();
     }
 
@@ -134,7 +251,7 @@ public class SimpleMcpConnectionPool : IMcpConnectionPool
         }
     }
 
-    private async Task<McpClient> CreateClientAsync(McpServerConfig config)
+    private async Task<McpClient> CreateClientAsync(McpServerConfig config, CancellationToken cancellationToken)
     {
         // OAuth 授权码流程的浏览器往返会消耗 SDK 默认 60s initialize 窗口，给握手独立预算。
         var options = new McpClientOptions
@@ -144,8 +261,8 @@ public class SimpleMcpConnectionPool : IMcpConnectionPool
 
         // Loopback listener 的生命周期必须覆盖全部退出路径：
         // 缓存 token 有效（委托不被调用）/ 构造中途失败 / 授权完成后，监听器都要释放。
-        var isOAuth = string.Equals(config.Auth, McpOAuthValidation.OAuthAuthValue, StringComparison.OrdinalIgnoreCase);
-        OAuthListenerLease? lease = isOAuth ? AcquireOAuthLease(config) : null;
+        var isOAuth = McpOAuthValidation.IsOAuth(config);
+        OAuthListenerLease? lease = isOAuth ? AcquireOAuthLease(config, cancellationToken) : null;
         try
         {
             IClientTransport transport = config.Transport.ToLower() switch
@@ -155,7 +272,7 @@ public class SimpleMcpConnectionPool : IMcpConnectionPool
                 _ => throw new ArgumentException($"Unsupported transport type: {config.Transport}")
             };
 
-            return await McpClient.CreateAsync(transport, options);
+            return await McpClient.CreateAsync(transport, options, cancellationToken: cancellationToken);
         }
         finally
         {
@@ -206,7 +323,7 @@ public class SimpleMcpConnectionPool : IMcpConnectionPool
     /// 绑定 loopback 监听器并组装 OAuth 选项。监听器的所有权归 lease：
     /// 授权委托完成后由委托方释放，否则由 <see cref="CreateClientAsync"/> 的 finally 兜底。
     /// </summary>
-    private OAuthListenerLease AcquireOAuthLease(McpServerConfig config)
+    private OAuthListenerLease AcquireOAuthLease(McpServerConfig config, CancellationToken cancellationToken)
     {
         if (_tokenCacheFactory is null || _oauthStateStore is null)
         {
@@ -218,64 +335,85 @@ public class SimpleMcpConnectionPool : IMcpConnectionPool
         var identity = McpOAuthValidation.CreateIdentity(config);
         var state = _oauthStateStore.LoadState(identity);
 
+        // 取消已发生：不再绑定端口/弹浏览器。提前失败也避免异常路径遗留监听器。
+        cancellationToken.ThrowIfCancellationRequested();
+
         // 绑定时机提前到 client 构造阶段：授权回调发生在几十秒甚至几分钟后，
         // 若那时才绑定，探测过的端口可能已被占用（并行 login 场景直接绑定失败）。
         LoopbackAuthListener? reservedListener = null;
-        var port = state?.RedirectPort;
-        if (port is not null)
+        try
         {
-            if (!LoopbackAuthListener.TryCreate(port.Value, out reservedListener))
+            var port = state?.RedirectPort;
+            if (port is not null)
             {
-                // 端口被占：丢弃旧注册，换端口重新 DCR（mcp-remote 同款策略）。
-                state = null;
+                if (!LoopbackAuthListener.TryCreate(port.Value, out reservedListener))
+                {
+                    // 端口被占：丢弃旧注册，换端口重新 DCR（mcp-remote 同款策略）。
+                    state = null;
+                }
             }
-        }
-        if (reservedListener is null)
-        {
-            port = LoopbackAuthListener.FindAvailablePort();
-            while (!LoopbackAuthListener.TryCreate(port.Value, out reservedListener))
+            if (reservedListener is null)
             {
                 port = LoopbackAuthListener.FindAvailablePort();
+                while (!LoopbackAuthListener.TryCreate(port.Value, out reservedListener))
+                {
+                    port = LoopbackAuthListener.FindAvailablePort();
+                }
             }
-        }
 
-        var newState = (state ?? new McpOAuthServerState()) with { RedirectPort = port };
-        _oauthStateStore.SaveState(identity, newState);
+            var newState = (state ?? new McpOAuthServerState()) with { RedirectPort = port };
+            _oauthStateStore.SaveState(identity, newState);
 
-        // 存注册凭据的通道回写：SDK DCR 成功后立即回存 client_id/secret，
-        // 下次复用跳过动态注册（Datadog 预注册客户端场景会写入 SDK 提供的 id）。
-        async Task CaptureRegistration(DynamicClientRegistrationResponse response, CancellationToken _)
-        {
-            var merged = newState with
+            // 存注册凭据的通道回写：SDK DCR 成功后立即回存 client_id/secret，
+            // 下次复用跳过动态注册（Datadog 预注册客户端场景会写入 SDK 提供的 id）。
+            async Task CaptureRegistration(DynamicClientRegistrationResponse response, CancellationToken _)
             {
-                ClientId = string.IsNullOrWhiteSpace(response.ClientId) ? newState.ClientId : response.ClientId,
-                ClientSecret = string.IsNullOrWhiteSpace(response.ClientSecret) ? newState.ClientSecret : response.ClientSecret,
+                var merged = newState with
+                {
+                    ClientId = string.IsNullOrWhiteSpace(response.ClientId) ? newState.ClientId : response.ClientId,
+                    ClientSecret = string.IsNullOrWhiteSpace(response.ClientSecret) ? newState.ClientSecret : response.ClientSecret,
+                };
+                if (!string.Equals(merged.ClientId, newState.ClientId, StringComparison.Ordinal) ||
+                    !string.Equals(merged.ClientSecret, newState.ClientSecret, StringComparison.Ordinal))
+                {
+                    _oauthStateStore.SaveState(identity, merged);
+                }
+            }
+
+            var listener = reservedListener!;
+            var lease = new OAuthListenerLease(listener);
+            // SDK 可能只把建连 token 传进 transport，不保证透传到授权委托。
+            // 这里以建连 token 为准注册委托；若取消已发生，立即终止，不再打开浏览器。
+            cancellationToken.ThrowIfCancellationRequested();
+            AuthorizationRedirectDelegate authorize = async (authorizationUri, _, delegateToken) =>
+            {
+                using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, delegateToken);
+                return await AuthorizeViaBrowserAsync(config.Name, lease, authorizationUri, linked.Token);
             };
-            if (!string.Equals(merged.ClientId, newState.ClientId, StringComparison.Ordinal) ||
-                !string.Equals(merged.ClientSecret, newState.ClientSecret, StringComparison.Ordinal))
-            {
-                _oauthStateStore.SaveState(identity, merged);
-            }
-        }
 
-        var listener = reservedListener!;
-        var lease = new OAuthListenerLease(listener);
-        var oauthOptions = new ClientOAuthOptions
-        {
-            RedirectUri = new Uri($"http://localhost:{port}/callback"),
-            ClientId = state?.ClientId,
-            ClientSecret = state?.ClientSecret,
-            Scopes = config.OauthScopes,
-            TokenCache = _tokenCacheFactory.CreateTokenCache(identity),
-            DynamicClientRegistration = new DynamicClientRegistrationOptions
+            var oauthOptions = new ClientOAuthOptions
             {
-                ResponseDelegate = CaptureRegistration,
-            },
-            AuthorizationRedirectDelegate = (authorizationUri, _, cancellationToken) =>
-                AuthorizeViaBrowserAsync(config.Name, lease, authorizationUri, cancellationToken),
-        };
-        lease.Options = oauthOptions;
-        return lease;
+                RedirectUri = new Uri($"http://localhost:{port}/callback"),
+                ClientId = state?.ClientId,
+                ClientSecret = state?.ClientSecret,
+                Scopes = config.OauthScopes,
+                TokenCache = _tokenCacheFactory.CreateTokenCache(identity),
+                DynamicClientRegistration = new DynamicClientRegistrationOptions
+                {
+                    ResponseDelegate = CaptureRegistration,
+                },
+                AuthorizationRedirectDelegate = authorize,
+            };
+            lease.Options = oauthOptions;
+            return lease;
+        }
+        catch
+        {
+            // 绑定成功但后续失败（取消 / 状态写失败等）：lease 尚未交给 CreateClientAsync，
+            // 这里必须兜底释放监听器，否则端口泄漏到进程结束。
+            reservedListener?.Dispose();
+            throw;
+        }
     }
 
     private static async Task<string?> AuthorizeViaBrowserAsync(
@@ -341,5 +479,39 @@ public class SimpleMcpConnectionPool : IMcpConnectionPool
             _listener = null;
             _disposed = true;
         }
+    }
+
+    /// <summary>
+    /// 单个 key 的连接条目：Lazy 持有建连任务（并发只执行一次），并独占建连 CTS 的生命周期。
+    /// CTS 只能在「创建侧 finally」或「清理侧」其中一方被取走并释放，避免 Cancel/Dispose 竞争。
+    /// </summary>
+    private sealed class ConnectionEntry
+    {
+        private readonly Lazy<Task<McpClient>> _lazy;
+        private CancellationTokenSource? _creationCts;
+
+        public ConnectionEntry(SimpleMcpConnectionPool pool, string key, McpServerConfig config)
+        {
+            _lazy = new Lazy<Task<McpClient>>(
+                () => pool.StartAndObserve(key, config, this),
+                LazyThreadSafetyMode.ExecutionAndPublication);
+        }
+
+        /// <summary>
+        /// Lazy factory 已执行（值已产生）。注意 factory 返回的是热任务，因此它不代表建连已完成；
+        /// 执行期间该值为 false，也不能当「已开始」用——判断在途请用 CTS 是否存在。
+        /// </summary>
+        public bool HasCompleted => _lazy.IsValueCreated;
+
+        public Task<McpClient> Connection => _lazy.Value;
+
+        /// <summary>建连仍在途且持有 CTS（供测试断言；运行时只通过 Attach/Take 操作）。</summary>
+        public bool HasActiveCreation => Volatile.Read(ref _creationCts) is not null;
+
+        public void AttachCreationCts(CancellationTokenSource cts)
+            => Interlocked.Exchange(ref _creationCts, cts);
+
+        public CancellationTokenSource? TakeCreationCts()
+            => Interlocked.Exchange(ref _creationCts, null);
     }
 }

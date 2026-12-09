@@ -13,32 +13,36 @@ using System.Globalization;
 /// </summary>
 public sealed class SqliteMcpOAuthCredentialStore : IMcpOAuthCredentialStore
 {
+    private readonly string _databasePath;
     private readonly string _connectionString;
+    private readonly object _schemaGate = new();
+    private bool _schemaEnsured;
 
     public SqliteMcpOAuthCredentialStore(string databasePath)
     {
-        var dir = Path.GetDirectoryName(databasePath);
-        if (!string.IsNullOrEmpty(dir))
-        {
-            Directory.CreateDirectory(dir);
-        }
-
+        // 惰性建库：构造只记录路径，首个真实读写才开库建表（见 EnsureSchemaOnce）。
+        // 连接池/注册表要求无条件挂 store，但非 OAuth 场景从不产生 SQL——
+        // 构造期开库会让纯 headers/stdio 配置每次启动都白写 insighta.db WAL。
+        _databasePath = databasePath;
         _connectionString = new SqliteConnectionStringBuilder
         {
             DataSource = databasePath,
             Cache = SqliteCacheMode.Private,
         }.ToString();
-        EnsureSchema();
     }
 
     /// <summary>测试/卸载场景：释放 Microsoft.Data.Sqlite 的连接池以便删除数据库文件。</summary>
     public static void ClearPools() => SqliteConnection.ClearAllPools();
 
     public ITokenCache CreateTokenCache(McpOAuthCredentialIdentity identity)
-        => new SqliteTokenCache(_connectionString, IdentityKey(identity), identity);
+    {
+        EnsureSchemaOnce();
+        return new SqliteTokenCache(_connectionString, IdentityKey(identity), identity);
+    }
 
     public McpOAuthServerState? LoadState(McpOAuthCredentialIdentity identity)
     {
+        EnsureSchemaOnce();
         using var connection = new SqliteConnection(_connectionString);
         connection.Open();
         using var cmd = connection.CreateCommand();
@@ -64,6 +68,7 @@ public sealed class SqliteMcpOAuthCredentialStore : IMcpOAuthCredentialStore
 
     public void SaveState(McpOAuthCredentialIdentity identity, McpOAuthServerState state)
     {
+        EnsureSchemaOnce();
         using var connection = new SqliteConnection(_connectionString);
         connection.Open();
         using var cmd = connection.CreateCommand();
@@ -90,6 +95,7 @@ public sealed class SqliteMcpOAuthCredentialStore : IMcpOAuthCredentialStore
 
     public Task<bool> ClearTokensAsync(McpOAuthCredentialIdentity identity, CancellationToken cancellationToken = default)
     {
+        EnsureSchemaOnce();
         using var connection = new SqliteConnection(_connectionString);
         connection.Open();
         using var cmd = connection.CreateCommand();
@@ -105,15 +111,27 @@ public sealed class SqliteMcpOAuthCredentialStore : IMcpOAuthCredentialStore
         return Task.FromResult(cmd.ExecuteNonQuery() > 0);
     }
 
+    public Task<bool> DeleteCredentialAsync(McpOAuthCredentialIdentity identity, CancellationToken cancellationToken = default)
+    {
+        EnsureSchemaOnce();
+        using var connection = new SqliteConnection(_connectionString);
+        connection.Open();
+        using var cmd = connection.CreateCommand();
+        cmd.CommandText = "DELETE FROM mcp_oauth_credentials WHERE identity_key = $key;";
+        cmd.Parameters.AddWithValue("$key", IdentityKey(identity));
+        return Task.FromResult(cmd.ExecuteNonQuery() > 0);
+    }
+
     public async Task<OAuthTokenStatusSnapshot> GetTokenStatusAsync(
         McpOAuthCredentialIdentity identity,
         CancellationToken cancellationToken = default)
     {
+        EnsureSchemaOnce();
         await using var connection = new SqliteConnection(_connectionString);
         await connection.OpenAsync(cancellationToken);
         await using var cmd = connection.CreateCommand();
         cmd.CommandText = """
-            SELECT access_token, expires_in, obtained_at
+            SELECT access_token, refresh_token, expires_in, obtained_at
             FROM mcp_oauth_credentials
             WHERE identity_key = $key;
             """;
@@ -133,6 +151,7 @@ public sealed class SqliteMcpOAuthCredentialStore : IMcpOAuthCredentialStore
         DateTimeOffset? validUntil = null;
         var expiresIn = ReadInt(reader, "expires_in");
         var obtained = ReadString(reader, "obtained_at");
+        var hasRefreshToken = !string.IsNullOrEmpty(ReadString(reader, "refresh_token"));
         if (expiresIn is > 0 &&
             obtained is not null &&
             DateTimeOffset.TryParse(obtained, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var parsed))
@@ -140,7 +159,8 @@ public sealed class SqliteMcpOAuthCredentialStore : IMcpOAuthCredentialStore
             validUntil = parsed.AddSeconds(expiresIn.Value);
         }
 
-        return new OAuthTokenStatusSnapshot(true, validUntil);
+        var isExpired = validUntil is { } until && until <= DateTimeOffset.UtcNow;
+        return new OAuthTokenStatusSnapshot(true, validUntil, hasRefreshToken, isExpired);
     }
 
     /// <summary>暴露存储键格式（url|name|scope）仅供测试断言，公开面无需感知实现细节。</summary>
@@ -175,8 +195,34 @@ public sealed class SqliteMcpOAuthCredentialStore : IMcpOAuthCredentialStore
         return reader.IsDBNull(ordinal) ? null : reader.GetInt64(ordinal);
     }
 
+    /// <summary>惰性建库门禁：并发首访经 double-checked lock 保证恰好执行一次。</summary>
+    private void EnsureSchemaOnce()
+    {
+        if (Volatile.Read(ref _schemaEnsured))
+        {
+            return;
+        }
+
+        lock (_schemaGate)
+        {
+            if (_schemaEnsured)
+            {
+                return;
+            }
+
+            EnsureSchema();
+            _schemaEnsured = true;
+        }
+    }
+
     private void EnsureSchema()
     {
+        var dir = Path.GetDirectoryName(_databasePath);
+        if (!string.IsNullOrEmpty(dir))
+        {
+            Directory.CreateDirectory(dir);
+        }
+
         using var connection = new SqliteConnection(_connectionString);
         connection.Open();
 

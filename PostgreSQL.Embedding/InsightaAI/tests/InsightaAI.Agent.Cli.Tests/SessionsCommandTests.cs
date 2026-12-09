@@ -9,6 +9,7 @@ using InsightaAI.Tests.Shared;
 
 namespace InsightaAI.Agent.Cli.Tests;
 
+[Collection("Console output")]
 public class SessionsCommandTests : IDisposable
 {
     private readonly string _tempDir;

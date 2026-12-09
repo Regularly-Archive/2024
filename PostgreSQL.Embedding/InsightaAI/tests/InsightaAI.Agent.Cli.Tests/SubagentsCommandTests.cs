@@ -7,6 +7,7 @@ using InsightaAI.Agents.Subagents.Definitions;
 
 namespace InsightaAI.Agent.Cli.Tests;
 
+[Collection("Console output")]
 public class SubagentsCommandTests : IDisposable
 {
     private readonly string _tempDir;

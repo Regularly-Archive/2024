@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8"?>
 <root>
   <!-- 
     Microsoft ResX Schema 
@@ -1012,12 +1012,6 @@
   </data>
   <data name="McpListAuthHeaders" xml:space="preserve">
     <value>headers</value>
-  </data>
-  <data name="McpListAuthOAuthValidFormat" xml:space="preserve">
-    <value>oauth (valid until {0})</value>
-  </data>
-  <data name="McpListAuthOAuthNoToken" xml:space="preserve">
-    <value>oauth (no token, run mcp login)</value>
   </data>
   <data name="McpListAuthNone" xml:space="preserve">
     <value>-</value>
