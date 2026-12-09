@@ -842,6 +842,8 @@ CliConfig (config.json) ←最终配置链路─ AgentFactory 映射 → AgentCo
 
 **证据**：`D:\test\verify-20261127\`（REPORT.md §T5b/T5d、out/t5*.jsonl、logs 022/025/027）。driver 自身死亡原因（环境层面，无 traceback）列为开放项，与 CLI 无关。
 
+**2026-12-09 复验（research/desktop-ui）**：当前代码已实现 `HostLost → runCts` 的写入时断管修复。新增 `RunApplicationHostLostTests`，在第 1 次 stdout 写入（`run.started`）与第 3 次写入（事件循环）分别模拟 `IOException`，两次均证明 `RunApplication` 返回 `ExitCodes.Cancelled (130)` 且状态为 `Aborted`；定向测试 26/26、CLI 测试项目 280/280、新增测试 lint 通过。实弹仍观察到：宿主死亡后若 LLM 流长时间静默、没有后续事件写入，run 不会主动探测管道健康，会继续运行到下一次写入。元培 2026-12-09 拍板：不做主动探测，接受“下一次 stdout 写入时感知”边界；静默 LLM 段现状保留。报告：`D:\\test\\verify-20261209\\REPORT.md`。
+
 ### 52. TodoStopPolicy 判据可被模型自行架空（2026-11-27 验证发现，设计局限记录）
 
 **现象**（会话 `074f59a59af3`，T5e）：40 篇笔记长任务中，模型中途用 `write_todo` **全表替换**清单（38 项替换成 1 项后清零），停止判定查 todos 时已空 → 轻推与 `MaxRoundsUnfinished` 均未触发 → `Natural` 放行，剩余 20+ 项任务实际未完成。
@@ -879,9 +881,16 @@ CliConfig (config.json) ←最终配置链路─ AgentFactory 映射 → AgentCo
 
 **附属发现（接原生 Gemini 时要复核）**：① functionResponse 配对规则——v1beta + Gemini 3+ 按 id 配对（无视 parts 顺序，name 仍须匹配否则 400）、无 id 按 name+顺序；本仓库 `ResolveToolCallId` 上游 id 优先 ✅。② 所有 functionResponse 必须放单个 Content 一次性回传，不许跨 turn 交错（Agent 层消息组装的事，接原生端点时检查）。③ Gemini 3 流式引入 `partialArgs` 增量参数形态（litellm PR #23815 佐证），本 adapter 只认完整对象形态。现状 pin 测试：`GeminiTests.ParseStreamEvent_MultipleFunctionCalls_TakesFirstOnly`。
 
-### 56. MCP OAuth 认证（设计完成，待排期）
+### 56. MCP OAuth 认证（已完成，2026-12-08 实施 / 2026-12-09 收尾）
 
-**设计文档**：`docs/architecture/mcp-oauth-auth-design.md`（2026-12-01，commit 8bbd54f）。为 MCP 服务器接入 OAuth 2.0 认证——当前 MCP 配置仅支持静态 header/环境变量传 key，不含授权流（授权码 + PKCE、token 刷新、多 server 凭据隔离）。实施时以设计文档为准，动手前先复核文档与当时代码的差异。
+**设计文档**：`docs/architecture/mcp-oauth-auth-design.md`（2026-12-01 设计；§6 为落地差异权威记录）。为 MCP 服务器接入 OAuth 2.0 认证（授权码 + PKCE、token 刷新、多 server 凭据隔离）。
+
+**实施与收尾（2026-12-08 / 2026-12-09）：**
+
+- 已落地：`McpServerConfig.Auth` / `OauthScopes`、`IMcpOAuthCredentialStore` + `SqliteMcpOAuthCredentialStore`（`insighta.db` 表 `mcp_oauth_credentials`，明文敏感值不落文件）、`McpOAuthValidation` 严格校验、连接池 OAuth 分支（loopback 提前绑定 + lease 生命周期 + Lazy 故障自清 + DCR 回存）、`mcp login/logout` 与 `mcp list` 认证列
+- 命令面契约见 `docs/architecture/mcp-cli-contract.md` §9；i18n 清单见 `docs/i18n/mcp-command.md`（已重建为中英双语表）
+- 视觉一致性：`mcp add/update/login/logout/remove/test` 六条成功路径的输出前缀原为 ASCII `?`（源码误写），2026-12-09 纠正为 `✓`（commit `11fceb7`）。注意这不是字形缺失问题——`?` 在源码里就是 `U+003F`
+- 仍未落地（转出为独立项）：run IPC / 非交互通道遇未授权 server 仍会弹浏览器并挂 3 分钟超时；chat 自动授权场景待回归
 
 ### 57. Memory P5 收尾：低优先遗留（2026-12-04 pi review 发现）
 

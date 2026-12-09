@@ -331,6 +331,12 @@ Default IPC run 派生的任何子进程都不得继承宿主 stdin：spawn 必�
 - **实弹三发现**：① 默认 run 模式排除 todo 是 1a7346f 有意决策（非交互安全默认），实时事件仅 IPC 模式可用；② 双通道竞争——回显（历史）与注入快照不一致时 glm-5.3-flash 锚定历史（探针实证 prompt 已含新清单），非缺陷，todos.json 才是权威；③ BOM 加固候选——UTF-8 BOM 会让 SessionTodoStore 静默回落"从未写过"（SessionToolPermissionStore 同族），建议读取前跳过 BOM。
 - **遗留**：desktop"从未写过"占位符态与 LAN 卡片视觉复核。chat 交互式实调已于 2026-11-12 完成（元培人工执行：审批弹出 + 回显 + 落盘 + allowAlways 全过，测试会话已按 CLI 清理）。
 
+### MCP OAuth 命令面收尾与状态符号纠正（2026-12-09）
+
+- MCP OAuth 全链路已落地并合入：`McpServerConfig.Auth`/`OauthScopes`、`IMcpOAuthCredentialStore` + `SqliteMcpOAuthCredentialStore`（`insighta.db` 表 `mcp_oauth_credentials`，敏感值不落明文文件）、`McpOAuthValidation` 严格校验、连接池 OAuth 分支、`mcp login/logout` + `mcp list` 认证列。设计与落地差异的权威记录是 `docs/architecture/mcp-oauth-auth-design.md` §6；命令面契约是 `docs/architecture/mcp-cli-contract.md` §9；i18n 清单 `docs/i18n/mcp-command.md` 已重建为中英双语表（从两个 resx 生成，不再手工维护行号）。
+- `mcp` 六条成功路径（add/update/login/logout/remove/test）的输出前缀原为 **ASCII `?`（U+003F）**，是源码误写而非终端字形缺失。2026-12-09 纠正为 `[green]✓[/]`（commit `11fceb7`）。**教训：遇到终端显示异常先查源码字面量，不要先归因字形/编码。** 同类状态前缀在 `config`（13 处）、`project`（1 处）、`skills`（3 处）、`subagents`（3 处）与 chat 压缩资源（2 处）统一为 `[green]✓[/]`，本次未改动，保持既有视觉语言。
+- 仍未落地：run IPC / 非交互通道遇未授权 server 仍会弹浏览器并挂 3 分钟超时（设计目标是不弹窗、该 server 注册失败并给引导）；chat 自动授权场景待回归。
+
 ### 千问模型推理能力条目（2026-11-13，方案 A 落地）
 
 → 能力目录按 (adapter, model_id) 建键；**新增模型条目必须先核对 provider 实际使用的 adapter 与对应协议文档，不能拿同名模型的另一种协议文档直接套**。原文见 docs/agents-archive.md。
@@ -445,6 +451,7 @@ Default IPC run 派生的任何子进程都不得继承宿主 stdin：spawn 必�
 3. **desktop §5 接线（另库）——已完成**（元培 2026-11-19 确认基于 details 消费）；start 占位判名点已随 delegate 合并改为数组优先（见「工具面收束」节）。剩余：回放旧会话的 delegate_batch 帧已有兜底，无需额外工作。
 4. **CLI 命令面与健壮性** — #40 根 --help（2026-11-18 已修，当时清单未同步）、#29 chat 管道 stdin crash（2026-11-30 已修）、#53 StopDecision 注入文本换行符（2026-11-30 已修）、#38 sessions delete 文件锁提示（b2808d2）、#35 BOM 加固（#48 ReadAllBytesSafe 已闭环）；剩余 #54 空会话目录惰性创建时机排查（低优先）。
 5. **Memory 自动注入校准** — 用本地候选筛选日志和真实会话调整初始覆盖门槛；#57 P5 收尾低优先项（迁移脚本 preflight、EnsureSchema 顺序、Layer-4 团队计数、Migrator Team 行 user_id 空串召回不可见）。
+5.1 **run stdout broken pipe 挂死（#51，写入时路径已测试闭环，静默段待拍板）** — `RunJsonlWriter.HostLost` → `runCts` 取消链路已由 `RunApplicationHostLostTests` 端到端验证：在第 1 次 stdout 写入（`run.started`）与第 3 次写入（事件循环）模拟 `IOException`，均返回 `ExitCodes.Cancelled (130)` / `Aborted`；定向 26/26、CLI 280/280。2026-12-09 实弹仍显示：宿主死亡后若 LLM 流静默、无后续事件写入，run 不会主动感知管道断开，会继续运行到下一次写入；元培 2026-12-09 拍板：不做主动探测，保留“下一次 stdout 写入时感知”边界。报告：`D:\\test\\verify-20261209\\REPORT.md`。
 6. **Hook 事件契约** — 细化取消/中止场景（`DoneReason.Aborted`、`OperationCanceledException`）。
 7. **Telemetry** — Agent Dashboard 补 Turn 指标、Jaeger Trace Drilldown；低基数行为指标（工具链长度、AskUser 频率、compaction）确认语义后新增。
 8. **运行时用量** — 区分流式模型未返回 token usage 与真实的 0。
