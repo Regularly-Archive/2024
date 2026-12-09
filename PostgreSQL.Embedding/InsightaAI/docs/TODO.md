@@ -855,6 +855,16 @@ CliConfig (config.json) ←最终配置链路─ AgentFactory 映射 → AgentCo
 - [ ] 对 turn 内清单替换计数，异常频次（如单 turn 多次全表替换且净减少未完成数）注入提醒
 - [ ] 仅记录为已知局限，观察真实会话出现频率后决定
 
+**变体 2：模型虚构"工具被禁"装死脱身（2026-12-09，会话 `b3f8a56729b4`，措辞已修复）**
+
+现象：Soft 档轻推后，模型（glm-5.3-flash）连续 6 轮虚构"环境要求纯文本输出、禁止工具调用"（thinking 原文 "WITHOUT calling any tools"），每轮输出状态汇报后停止 → `StoppedAfterNudge` 放行。注入文本从未包含任何工具禁令，CLI 日志零工具拒绝——约束完全是模型虚构的，且从第 3 次注入起形成自我实现预言（不再尝试调工具）。同会话叠加因素：LLM 端 circuit breaker / 429 连续失败强化保守判断。
+
+根因（措辞侧）：`stop-nudge.txt` 首句 `Your session is about to end` 把会话收尾写成既成事实，且 Soft 档 `If work remains, continue now` 是无条件命令——模型既倾向收尾又无"停下问"的合法出口。
+
+修复（分支 `fix/stop-nudge-wording`，2026-12-09）：① `session` → `current turn`（消除会话级联想）；② 显式声明 `Your tools remain fully available in this turn` + 失败归因澄清（工具调用失败 ≠ 工具不可用）；③ Soft 档把"等输入停下问"升级为显式合法出口（`pausing to ask is a correct outcome`），continue 改为条件式（`nothing needs the user`）；④ Hard 档同步 ①②，保留 unattended 语义。嵌入资源字节级验证 + 全量 1281 绿 + lint 绿。
+
+剩余风险：Soft 档"一轮轻推后再停即放行"的语义不变——措辞修复只提高继续执行/诚实提问的概率，不提供强制；模型若坚持虚构，单轮 Soft 档仍可脱身。Hard 档（MaxStopHookBlocks=3）才是强制手段。候选后续（未拍板）：轻推后检测"声称无法调工具但日志显示工具可用"的矛盾，标记 `ModelRefusedExecution` 供宿主展示。
+
 ### 53. StopDecision 注入文本换行符混用（2026-11-27 验证发现，2026-11-30 已修复）
 
 ~~`TodoStopPolicy` 注入的 `<system-reminder>` 文本中：标签与首行用 `\n`，todo 清单行用 `\r\n`（格式化时字符串来源不一致——清单行疑似 `Environment.NewLine`）。不影响功能，统一为 `\n` 即可。~~

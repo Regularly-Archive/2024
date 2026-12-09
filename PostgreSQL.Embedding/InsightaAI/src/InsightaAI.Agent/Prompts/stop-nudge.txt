@@ -1,4 +1,8 @@
-﻿Your session is about to end, but the todo list has {unfinished_count} unfinished item(s):
+﻿Your current turn is about to end, but the todo list still contains {unfinished_count} unfinished item(s):
 {todo_list}
-If you are waiting for user input or confirmation, stop here.
-If work remains, continue now. Do not mark unfinished items as completed just to end the session.
+
+Your tools remain fully available in this turn - use them now if work remains. A failing tool call is a tool error to retry or report, not a reason to conclude that tools are unavailable.
+
+If you are waiting for user input or confirmation, stop here and ask. Do not push ahead on a decision that belongs to the user - pausing to ask is a correct outcome, and the unfinished items stay recorded for the next turn.
+
+If actionable work remains and nothing needs the user, continue working on it now. Do not mark unfinished items as completed just to end the turn.
