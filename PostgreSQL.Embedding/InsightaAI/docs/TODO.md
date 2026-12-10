@@ -913,6 +913,46 @@ P5 项目内化主体已合入（87d3f1c + a8fdf76），pi 三路 review 的 4 M
 - **Markdown 序列化丢 ProjectName**（`MemoryMarkdownSerializer.cs`）：front-matter 只写 project_id，ProjectName 丢失。
 - **Migrator 写的 Team 行 user_id='' 召回不可见**：默认召回谓词 `(scope=Team AND user_id=$userId)` 召不回空 user_id 的 Team 行（~91 条存量）；候选修复 = 召回谓词放行空 user_id 的 Team 行（Team 全员可见语义）或迁移回填。
 
+### 58. LLM 429 限流治理：Retry-After 服从 + 429 专属宽退避（2026-12-09 调研拍板，计划实施）
+
+**背景**：智谱 `1302` 是账户级滚动窗口限流（分钟级）。现有 Polly 标准重试 3 次 × 7-10s（总窗口 ~30s）落在同一限流窗口内，注定三连败 → turn `Failed`。2026-12-09 单日两次遭遇（会话 `b3f8a56729b4` 与当前会话 Round 7）。
+
+**调研结论（2026-12-09，pi-coding-agent@1.7.0 bundle 一手源码 + 联网核对 MAF/MEAI/主流框架）**：
+
+- 供应商 SDK 层（OpenAI / Anthropic / Google GenAI / Fern）：`maxRetries=2`（共 3 次尝试）是事实标准（Google=5 唯一例外）；退避 `0.5s·2ⁿ` cap 8s + ~25% jitter；`retry-after-ms`（毫秒）优先于 `retry-after`（秒/HTTP 日期）；`x-should-retry` 响应头显式服从；可重试状态码白名单高度一致（408/409/429/5xx，409 = lock timeout）。
+- Retry-After 语义分歧：**Anthropic 无条件服从**（"If the API asks us to wait a certain amount of time, just do what it says"）；OpenAI 尊重但上限 60s（超过直接不重试）。
+- 框架层刻意不重复重试：MAF .NET 无内置重试（[issue #2687](https://github.com/microsoft/agent-framework/issues/2687) 等实现）、Python 版官方示例用 tenacity 自包；LangChain 主张"retry 逻辑只放一处"；Claude Code 429 时**挂起等用户手动 continue**；无一家做跨模型自动 fallback 或主动限流节流。
+- 关键认知：SDK 层短退避（总窗口 ~15s）是有意设计——海量短请求快速失败、把决策交上层；**Agent turn 是长任务，等待换存活是场景合理的偏离**，不算违背主流。turn `Failed` 也是主流行为，配合 desktop 消费 `Result.Reason` 的「继续？」按钮即成完整闭环。
+
+**拍板（元培 2026-12-09）**：
+1. 响应带 `Retry-After` / `retry-after-ms` → **无条件服从服务器**（Anthropic 风格，它让等多久就等多久）；
+2. 无头 → 429 专属宽退避（30s → 60s → 120s 量级，跨过分钟级窗口），与其余错误的现有快速退避**分流**。
+
+**修正（2026-12-09 晚，智谱错误码文档）：429 必须按业务错误码分流，不是一种错误**——决策基于响应 body 的 `error.code`，HTTP 429 只是粗分类：
+
+| 业务码 | 语义 | 策略 |
+|---|---|---|
+| 1302 | 账户速率限制（滚动窗口） | ✅ 宽退避重试（30s→60s→120s）——重试有效 |
+| 1305 | 该模型访问量过大 | ✅ 重试（中等退避即可，服务端容量问题恢复快） |
+| 1308 / 1310 / 1316-1321 | 配额耗尽（5 小时 / 7 天 / 周 / 月窗口） | ❌ **不重试**——窗口小时级起步，重试纯浪费 3 次请求还拖长失败；解析 message 中的 `next_flush_time`，Failed + 明确告知「限额 X 重置」 |
+| 1309 / 1311 / 1313 / 1314 / 1315 | 套餐到期 / 未开放权限 / 公平使用限制 / 企业套餐失效 | ❌ **不重试**，Failed + 透传智谱 message 原文（它本身就是给用户的行动指引：续订 / 申请解除限制 / 联系管理员） |
+| 1113 | 账户欠费（HTTP 429） | ❌ 不重试，Failed + 「请充值」 |
+
+**中立性修正（元培 2026-12-10，v2 设计）：业务码分流撤除，LLM API 层保持厂商中立**——上述 429 分流表是智谱 payload 知识，不进通用 Resilience 管线（不同厂商 payload 各不相同，按厂商码分流 = 每接一家污染一分）。上表仅存档供未来 adapter 层参考。重试耗尽后由 LLM Client 返回错误信息即可（现有路径：errorBody 原文拼入错误 message，智谱的人话指引自然可见）。已知局限：1308 族（配额耗尽，窗口小时级）会走满 5 次重试（~12.5 分钟）后 Failed——代价是延迟失败而非错误处置错误；重新评估条件：真实频率出现且多家厂商均有类似需求时，引入可插拔 transient-error probe（接口中立、厂商实现在外层注册）。
+
+- 「听服务器」在智谱的实际载体是 **message 里的 `next_flush_time`**（1308 族），不是响应头——智谱错误码文档与 1302 实弹日志均无 Retry-After 头；头尊重逻辑仍实现，服务 Anthropic / OpenAI 兼容端点与 magpie。
+- **新增待办：SSE `finish_reason` 异常路径**——智谱流式推理中途异常终止不返回错误码，而是在 `finish_reason` 带异常原因（官方错误码文档明示）。我们全程流式，此路径必须处理：adapter 层识别异常 finish_reason → 错误事件（各 adapter 解析各自协议，符合中立原则），不得当正常结束。实施时查 finish_reason 参数说明确认异常值枚举。
+
+**拍板（元培 2026-12-10）**：Retry-After / retry-after-ms 纯服从无上限（实弹观察真实头值后再议防护）；MaxRetryAttempts 提升至 5（全局，5xx 同样 5 次，内置退避总等待 ~190s，观察后不合理再调）；429 无头宽退避 30/60/120/240/300s（总 ~12.5 分钟）；409 暂不加白名单（实测未出现、端点语义未知）；事件契约不加字段；重试耗尽 → LLM Client 返回错误原文。技术方案见 `architecture/llm-resilience-retry-after-design.md` v2（关键源码事实：Polly v8 DelayGenerator 返回值绕过 jitter 与 MaxDelay，天然支持精确服从；现状 Retry-After 标准头尊重已存在但 cap 60s 且未处理 retry-after-ms）。
+
+**落地清单**：
+- [ ] DelayGenerator 改造：retry-after-ms（毫秒头优先）→ Retry-After（去 cap 60s，纯服从）→ 429 无头宽退避 30·2ⁿ cap 300s → null（内置退避给 1305/5xx/网络错误）
+- [ ] MaxRetryAttempts 2 → 5
+- [ ] OnRetry 日志格式 bug 修复（`{RetryDelay:ss\.fff}s` 对 >59s 显示 00.000，改 TotalSeconds）
+- [ ] Resilience 管线集成测试（假 primary handler：各种头组合 + 429 无头延迟序列 + 非 429 fallback + >60s Retry-After 原样等待）
+- [ ] SSE 异常 finish_reason 识别（adapter 层，独立 commit；实施时查智谱 finish_reason 枚举）
+- [ ] 明确不做（中立性边界，见设计文档 §4）：业务码分流、事件字段扩展、409 白名单、跨模型 fallback、主动节流、配额耗尽重试
+
 ## 当前优先级
 
 已完成（近期）：**Memory P5 项目内化（2026-12-03/04，一天半）**——save_memory 去 project 参数、宿主经 AgentCreationOptions→ToolExecutionContext 注入 ProjectId/ProjectName、绑定决策在 SaveMemoryAsync 分类后做、get_user_profile 纯 user 维度、tags 中文原样落库、legacy project 列下线（手动脚本 tools/migrate-drop-legacy-project-column.py）；pi 三路 review 4 Major 全修（ApplyProfile 继承、绑定时序、孤儿行清理、get_user_profile 去参），实弹三链路（写入/召回/更新）验收过；详见 memory-system-design.md §16 与提交 87d3f1c/a8fdf76。**会话索引 SQLite 化（2026-12-03/04，P1-P5 全部完成，2026-12-07 与元培确认收口）**——接口三分（ISessionStore/IMessageStore/ISessionDirectoryProvider）+ SessionManager 窄门面、SqliteSessionStore/SqliteProjectStore（insighta.db，手写 Microsoft.Data.Sqlite，SqlSugar 移除）、Storage.Migrator 实弹迁 596 会话 + 28 projects、CLI 装配切换（run PONG 落 SQLite / list 对账 / resume 迁移前 fail-fast）；P5 由 Memory 项目内化覆盖（模型零感知 + 宿主注入，实现强于原验收标准「不一致覆盖提示」）；desktop sessions list/rename/delete 回归元培人工验证通过（2026-12-07）；后续收尾提交：8dac2ed storage 命名空间重组、3c5c19e UserId 经 ToolExecutionContext 注入、a6cc76e pi 会话目录改名 pi_sessions；设计见 session-storage-sqlite-design.md。更早：stop 判定 Step 1 + AgentFactory 通道无关化合入并完成自主实弹验证（2026-11-27）；#49 chat ask_user 卡住闭环；#38 sessions delete 文件锁（b280d2）；#51 run 进程健壮性（2026-12-01，三轮 review）。
