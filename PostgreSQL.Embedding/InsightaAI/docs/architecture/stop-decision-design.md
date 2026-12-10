@@ -150,14 +150,16 @@ Hard 档的配套（Step 2）：ask_user 超时降级 UnansweredNote 已有，�
 ```
 role = user
 content = <system-reminder>
-Your session is about to end, but the todo list has 2 unfinished items:
+Your current turn is about to end, but the todo list still contains 2 unfinished item(s):
 - [in_progress] ...
 - [pending] ...
-If you are waiting for user input or confirmation, stop here.
-If work remains, continue now. Do not mark unfinished items
-as completed just to end the session.
+Your tools remain fully available in this turn - use them now if work remains. A failing tool call is a tool error to retry or report, not a reason to conclude that tools are unavailable.
+If you are waiting for user input or confirmation, stop here and ask. Do not push ahead on a decision that belongs to the user - pausing to ask is a correct outcome, and the unfinished items stay recorded for the next turn.
+If actionable work remains and nothing needs the user, continue working on it now. Do not mark unfinished items as completed just to end the turn.
 </system-reminder>
 ```
+
+措辞演进（2026-12-09，#52 变体 2）：初版 `Your session is about to end` + 无条件 `continue now` 在 glm-5.3-flash 上诱导出"虚构工具禁令 + 收尾装死"（连续 6 轮声称环境禁止调工具，`StoppedAfterNudge` 放行）。现行措辞三处对症：`turn` 锚定轮次边界、显式声明工具可用并对失败归因（工具调用失败 ≠ 工具不可用）、"停下问"升级为显式合法出口。
 
 选 `<system-reminder>` XML 标签：Anthropic 系对 XML 标签有训练偏置（官方 prompt 文档推荐、Claude Code 大规模验证）；对 OpenAI/Gemini 系是中性标记文本。配套：`core-instructions.txt` 加一条"不要在回复中输出 `<system-reminder>` 标签"（Claude Code 实测过模型模仿该格式）。不采用 Hermes 的"append 到最近 tool result"方案——它让工具真实输出与系统注入混在同一 content，污染审计面与脱敏管线。
 

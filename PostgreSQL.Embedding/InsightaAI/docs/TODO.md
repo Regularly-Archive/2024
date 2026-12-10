@@ -855,6 +855,16 @@ CliConfig (config.json) ←最终配置链路─ AgentFactory 映射 → AgentCo
 - [ ] 对 turn 内清单替换计数，异常频次（如单 turn 多次全表替换且净减少未完成数）注入提醒
 - [ ] 仅记录为已知局限，观察真实会话出现频率后决定
 
+**变体 2：模型虚构"工具被禁"装死脱身（2026-12-09，会话 `b3f8a56729b4`，措辞已修复）**
+
+现象：Soft 档轻推后，模型（glm-5.3-flash）连续 6 轮虚构"环境要求纯文本输出、禁止工具调用"（thinking 原文 "WITHOUT calling any tools"），每轮输出状态汇报后停止 → `StoppedAfterNudge` 放行。注入文本从未包含任何工具禁令，CLI 日志零工具拒绝——约束完全是模型虚构的，且从第 3 次注入起形成自我实现预言（不再尝试调工具）。同会话叠加因素：LLM 端 circuit breaker / 429 连续失败强化保守判断。
+
+根因（措辞侧）：`stop-nudge.txt` 首句 `Your session is about to end` 把会话收尾写成既成事实，且 Soft 档 `If work remains, continue now` 是无条件命令——模型既倾向收尾又无"停下问"的合法出口。
+
+修复（分支 `fix/stop-nudge-wording`，2026-12-09）：① `session` → `current turn`（消除会话级联想）；② 显式声明 `Your tools remain fully available in this turn` + 失败归因澄清（工具调用失败 ≠ 工具不可用）；③ Soft 档把"等输入停下问"升级为显式合法出口（`pausing to ask is a correct outcome`），continue 改为条件式（`nothing needs the user`）；④ Hard 档同步 ①②，保留 unattended 语义。嵌入资源字节级验证 + 全量 1281 绿 + lint 绿。
+
+剩余风险：Soft 档"一轮轻推后再停即放行"的语义不变——措辞修复只提高继续执行/诚实提问的概率，不提供强制；模型若坚持虚构，单轮 Soft 档仍可脱身。Hard 档（MaxStopHookBlocks=3）才是强制手段。候选后续（未拍板）：轻推后检测"声称无法调工具但日志显示工具可用"的矛盾，标记 `ModelRefusedExecution` 供宿主展示。
+
 ### 53. StopDecision 注入文本换行符混用（2026-11-27 验证发现，2026-11-30 已修复）
 
 ~~`TodoStopPolicy` 注入的 `<system-reminder>` 文本中：标签与首行用 `\n`，todo 清单行用 `\r\n`（格式化时字符串来源不一致——清单行疑似 `Environment.NewLine`）。不影响功能，统一为 `\n` 即可。~~
@@ -902,6 +912,46 @@ P5 项目内化主体已合入（87d3f1c + a8fdf76），pi 三路 review 的 4 M
 - **模型残留 project 参数处理**：save_memory 残留 `project` 键当前硬报错（ToolArgumentReader 未声明键校验），可改为宽容吞并（模型缓存工具定义的过渡期摩擦）。
 - **Markdown 序列化丢 ProjectName**（`MemoryMarkdownSerializer.cs`）：front-matter 只写 project_id，ProjectName 丢失。
 - **Migrator 写的 Team 行 user_id='' 召回不可见**：默认召回谓词 `(scope=Team AND user_id=$userId)` 召不回空 user_id 的 Team 行（~91 条存量）；候选修复 = 召回谓词放行空 user_id 的 Team 行（Team 全员可见语义）或迁移回填。
+
+### 58. LLM 429 限流治理：Retry-After 服从 + 429 专属宽退避（2026-12-09 调研拍板，计划实施）
+
+**背景**：智谱 `1302` 是账户级滚动窗口限流（分钟级）。现有 Polly 标准重试 3 次 × 7-10s（总窗口 ~30s）落在同一限流窗口内，注定三连败 → turn `Failed`。2026-12-09 单日两次遭遇（会话 `b3f8a56729b4` 与当前会话 Round 7）。
+
+**调研结论（2026-12-09，pi-coding-agent@1.7.0 bundle 一手源码 + 联网核对 MAF/MEAI/主流框架）**：
+
+- 供应商 SDK 层（OpenAI / Anthropic / Google GenAI / Fern）：`maxRetries=2`（共 3 次尝试）是事实标准（Google=5 唯一例外）；退避 `0.5s·2ⁿ` cap 8s + ~25% jitter；`retry-after-ms`（毫秒）优先于 `retry-after`（秒/HTTP 日期）；`x-should-retry` 响应头显式服从；可重试状态码白名单高度一致（408/409/429/5xx，409 = lock timeout）。
+- Retry-After 语义分歧：**Anthropic 无条件服从**（"If the API asks us to wait a certain amount of time, just do what it says"）；OpenAI 尊重但上限 60s（超过直接不重试）。
+- 框架层刻意不重复重试：MAF .NET 无内置重试（[issue #2687](https://github.com/microsoft/agent-framework/issues/2687) 等实现）、Python 版官方示例用 tenacity 自包；LangChain 主张"retry 逻辑只放一处"；Claude Code 429 时**挂起等用户手动 continue**；无一家做跨模型自动 fallback 或主动限流节流。
+- 关键认知：SDK 层短退避（总窗口 ~15s）是有意设计——海量短请求快速失败、把决策交上层；**Agent turn 是长任务，等待换存活是场景合理的偏离**，不算违背主流。turn `Failed` 也是主流行为，配合 desktop 消费 `Result.Reason` 的「继续？」按钮即成完整闭环。
+
+**拍板（元培 2026-12-09）**：
+1. 响应带 `Retry-After` / `retry-after-ms` → **无条件服从服务器**（Anthropic 风格，它让等多久就等多久）；
+2. 无头 → 429 专属宽退避（30s → 60s → 120s 量级，跨过分钟级窗口），与其余错误的现有快速退避**分流**。
+
+**修正（2026-12-09 晚，智谱错误码文档）：429 必须按业务错误码分流，不是一种错误**——决策基于响应 body 的 `error.code`，HTTP 429 只是粗分类：
+
+| 业务码 | 语义 | 策略 |
+|---|---|---|
+| 1302 | 账户速率限制（滚动窗口） | ✅ 宽退避重试（30s→60s→120s）——重试有效 |
+| 1305 | 该模型访问量过大 | ✅ 重试（中等退避即可，服务端容量问题恢复快） |
+| 1308 / 1310 / 1316-1321 | 配额耗尽（5 小时 / 7 天 / 周 / 月窗口） | ❌ **不重试**——窗口小时级起步，重试纯浪费 3 次请求还拖长失败；解析 message 中的 `next_flush_time`，Failed + 明确告知「限额 X 重置」 |
+| 1309 / 1311 / 1313 / 1314 / 1315 | 套餐到期 / 未开放权限 / 公平使用限制 / 企业套餐失效 | ❌ **不重试**，Failed + 透传智谱 message 原文（它本身就是给用户的行动指引：续订 / 申请解除限制 / 联系管理员） |
+| 1113 | 账户欠费（HTTP 429） | ❌ 不重试，Failed + 「请充值」 |
+
+**中立性修正（元培 2026-12-10，v2 设计）：业务码分流撤除，LLM API 层保持厂商中立**——上述 429 分流表是智谱 payload 知识，不进通用 Resilience 管线（不同厂商 payload 各不相同，按厂商码分流 = 每接一家污染一分）。上表仅存档供未来 adapter 层参考。重试耗尽后由 LLM Client 返回错误信息即可（现有路径：errorBody 原文拼入错误 message，智谱的人话指引自然可见）。已知局限：1308 族（配额耗尽，窗口小时级）会走满 5 次重试（~12.5 分钟）后 Failed——代价是延迟失败而非错误处置错误；重新评估条件：真实频率出现且多家厂商均有类似需求时，引入可插拔 transient-error probe（接口中立、厂商实现在外层注册）。
+
+- 「听服务器」在智谱的实际载体是 **message 里的 `next_flush_time`**（1308 族），不是响应头——智谱错误码文档与 1302 实弹日志均无 Retry-After 头；头尊重逻辑仍实现，服务 Anthropic / OpenAI 兼容端点与 magpie。
+- **SSE `finish_reason` 异常路径：刻意不做（元培 2026-12-10 拍板，中立性）**——智谱流式推理中途异常不返回错误码而在 `finish_reason` 带异常原因，但该枚举是厂商特有语义（OpenAI/Anthropic/智谱互不相同），通用层识别必然引入厂商判断，与业务码分流撤除同理。流式中途异常按各 adapter 现有语义处理，保持 LLM 层中立。
+
+**拍板（元培 2026-12-10）**：Retry-After / retry-after-ms 纯服从无上限（实弹观察真实头值后再议防护）；MaxRetryAttempts 提升至 5（全局，5xx 同样 5 次，内置退避总等待 ~190s，观察后不合理再调）；429 无头宽退避 30/60/120/240/300s（总 ~12.5 分钟）；409 暂不加白名单（实测未出现、端点语义未知）；事件契约不加字段；重试耗尽 → LLM Client 返回错误原文。技术方案见 `architecture/llm-resilience-retry-after-design.md` v2（关键源码事实：Polly v8 DelayGenerator 返回值绕过 jitter 与 MaxDelay，天然支持精确服从；现状 Retry-After 标准头尊重已存在但 cap 60s 且未处理 retry-after-ms）。
+
+**落地清单**：
+- [x] DelayGenerator 改造：retry-after-ms（毫秒头优先）→ Retry-After（去 cap 60s，纯服从）→ 429 无头宽退避 30·2ⁿ cap 300s → null（内置退避给 1305/5xx/网络错误）
+- [x] MaxRetryAttempts 2 → 5
+- [x] OnRetry 日志格式 bug 修复（`{RetryDelay:ss\.fff}s` 对 >59s 显示 00.000，改 TotalSeconds）
+- [x] Resilience 管线集成测试（假 primary handler：各种头组合 + 429 无头延迟序列 + 非 429 fallback + >60s Retry-After 原样等待）——LlmResilienceTests 26/26，含 DelayGenerator 单元组；pi 三路交叉 review 后补强（ms 边界 "0"、无效 ms 无标准头链尾、503 带头服从、病态值溢出 guard、attempt 间隔计时断言替代墙钟断言、InvariantCulture + OverflowException guard）
+- [ ] 实弹验证：真实限流或 magpie 模拟 429，观察宽退避等待序列与恢复（待排期）
+- [ ] 明确不做（中立性边界，见设计文档 §4/§7）：业务码分流、事件字段扩展、SSE finish_reason 识别、跨模型 fallback、主动节流；另有 409 白名单**暂缓**（端点实测未出现、语义未知，与中立性无关）与配额耗尽的**不重试分流**不做（无法识别厂商码，照常走满 5 次重试后 Failed）
 
 ## 当前优先级
 

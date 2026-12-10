@@ -1,6 +1,8 @@
 ﻿Your stop request was blocked by the system (attempt {block_count} of {max_blocks}{block_warning}). The todo list still has {unfinished_count} unfinished item(s):
 {todo_list}
 
+Your tools remain fully available in this turn - use them now if work remains. A failing tool call is a tool error to retry or report, not a reason to conclude that tools are unavailable.
+
 You are running unattended: there is no user to answer questions or approve anything right now. Waiting for input is NOT an option - waiting means burning time for nothing.
 
 Continue working on the remaining items in your todo list now. If you believe the work truly cannot proceed (dead end, missing hard requirement, or everything already done), state that explicitly as your final answer instead of stopping silently.
