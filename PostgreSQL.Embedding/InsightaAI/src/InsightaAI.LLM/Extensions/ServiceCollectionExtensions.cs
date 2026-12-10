@@ -1,4 +1,5 @@
-﻿using System.Net;
+﻿using System.Globalization;
+using System.Net;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Http.Resilience;
@@ -99,7 +100,7 @@ public static class ServiceCollectionExtensions
                 // TotalSeconds instead of "ss\.fff": the TimeSpan custom "ss" specifier renders
                 // only the seconds component (0-59), so a 120s delay would log as "00.000".
                 retryLogger.LogWarning(
-                    "LLM request retry: attempt {AttemptNumber} failed ({Reason}), next attempt in {RetryDelay:0.###}s",
+                    "LLM request retry: attempt {AttemptNumber} failed ({Reason}), next attempt in {DelaySeconds:0.###}s",
                     args.AttemptNumber, reason, args.RetryDelay.TotalSeconds);
                 return ValueTask.CompletedTask;
             };
@@ -122,14 +123,21 @@ public static class ServiceCollectionExtensions
                 return ValueTask.FromResult<TimeSpan?>(null); // transport failure → built-in backoff
 
             // 1. retry-after-ms takes precedence (millisecond precision, non-standard header).
+            // InvariantCulture: the header is an unambiguous number; current-culture parsing
+            // would misread "1.5" under decimal-comma locales. Upper bound guards against
+            // pathological values ("1e15", "Infinity") overflowing TimeSpan.FromMilliseconds,
+            // which would throw out of the resilience pipeline as a non-retryable exception.
             if (response.Headers.TryGetValues("retry-after-ms", out var msValues)
-                && double.TryParse(msValues.FirstOrDefault(), out var ms)
-                && ms > 0)
+                && double.TryParse(msValues.FirstOrDefault(), NumberStyles.Float, CultureInfo.InvariantCulture, out var ms)
+                && ms > 0
+                && ms < TimeSpan.MaxValue.TotalMilliseconds)
             {
                 return ValueTask.FromResult<TimeSpan?>(TimeSpan.FromMilliseconds(ms));
             }
 
-            // 2. Standard Retry-After: Delta or HTTP-date. Negative (date in the past) = retry now.
+            // 2. Standard Retry-After: Delta or HTTP-date. A date in the past yields a negative
+            //    wait — stale guidance, so it falls through to the wide/built-in backoff below
+            //    rather than "retry now" (a fresh positive Delta/Date is obeyed exactly).
             var retryAfter = response.Headers.RetryAfter;
             var delay = retryAfter?.Delta
                 ?? (retryAfter?.Date is { } date ? date - DateTimeOffset.UtcNow : null);

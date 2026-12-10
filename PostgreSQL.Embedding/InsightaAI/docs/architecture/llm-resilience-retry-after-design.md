@@ -61,12 +61,13 @@ retry.DelayGenerator = args =>
     var response = args.Outcome.Result;
     if (response is null) return ValueTask.FromResult<TimeSpan?>(null);
 
-    // ① retry-after-ms（毫秒，非标准头，Anthropic/OpenAI 实际约定）——精确服从
+    // ① retry-after-ms（毫秒，非标准头，Anthropic/OpenAI 实际约定）——精确服从；
+    //    InvariantCulture 解析 + TimeSpan.MaxValue 上限 guard（防 "1e15"/"Infinity" 溢出逃逸）
     if (response.Headers.TryGetValues("retry-after-ms", out var msValues)
-        && double.TryParse(msValues.FirstOrDefault(), out var ms) && ms > 0)
+        && double.TryParse(msValues.FirstOrDefault(), NumberStyles.Float, CultureInfo.InvariantCulture, out var ms) && ms > 0)
         return ValueTask.FromResult<TimeSpan?>(TimeSpan.FromMilliseconds(ms));
 
-    // ② 标准 Retry-After（Delta / Date）——精确服从；Date 在过去视为立即重试
+    // ② 标准 Retry-After（Delta / Date）——精确服从；Date 在过去为失效指导，穿透到 ③/④
     var retryAfter = response.Headers.RetryAfter;
     var delay = retryAfter?.Delta
         ?? (retryAfter?.Date is { } date ? date - DateTimeOffset.UtcNow : null);

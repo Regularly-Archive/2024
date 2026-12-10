@@ -949,9 +949,9 @@ P5 项目内化主体已合入（87d3f1c + a8fdf76），pi 三路 review 的 4 M
 - [x] DelayGenerator 改造：retry-after-ms（毫秒头优先）→ Retry-After（去 cap 60s，纯服从）→ 429 无头宽退避 30·2ⁿ cap 300s → null（内置退避给 1305/5xx/网络错误）
 - [x] MaxRetryAttempts 2 → 5
 - [x] OnRetry 日志格式 bug 修复（`{RetryDelay:ss\.fff}s` 对 >59s 显示 00.000，改 TotalSeconds）
-- [x] Resilience 管线集成测试（假 primary handler：各种头组合 + 429 无头延迟序列 + 非 429 fallback + >60s Retry-After 原样等待）——LlmResilienceTests 21/21，含 DelayGenerator 单元组
+- [x] Resilience 管线集成测试（假 primary handler：各种头组合 + 429 无头延迟序列 + 非 429 fallback + >60s Retry-After 原样等待）——LlmResilienceTests 26/26，含 DelayGenerator 单元组；pi 三路交叉 review 后补强（ms 边界 "0"、无效 ms 无标准头链尾、503 带头服从、病态值溢出 guard、attempt 间隔计时断言替代墙钟断言、InvariantCulture + OverflowException guard）
 - [ ] 实弹验证：真实限流或 magpie 模拟 429，观察宽退避等待序列与恢复（待排期）
-- [ ] 明确不做（中立性边界，见设计文档 §4/§7）：业务码分流、事件字段扩展、409 白名单、SSE finish_reason 识别、跨模型 fallback、主动节流、配额耗尽重试
+- [ ] 明确不做（中立性边界，见设计文档 §4/§7）：业务码分流、事件字段扩展、SSE finish_reason 识别、跨模型 fallback、主动节流；另有 409 白名单**暂缓**（端点实测未出现、语义未知，与中立性无关）与配额耗尽的**不重试分流**不做（无法识别厂商码，照常走满 5 次重试后 Failed）
 
 ## 当前优先级
 

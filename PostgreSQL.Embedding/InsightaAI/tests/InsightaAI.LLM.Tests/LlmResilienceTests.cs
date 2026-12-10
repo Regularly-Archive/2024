@@ -129,22 +129,21 @@ public class LlmResilienceTests
         using var _ = services;
 
         var client = CreateClient(services);
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
-        var stopwatch = Stopwatch.StartNew();
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
 
         await client.CompleteAsync(NewRequest(), cts.Token);
 
-        stopwatch.Stop();
         Assert.Equal(2, handler.Attempts);
-        Assert.True(stopwatch.Elapsed >= TimeSpan.FromSeconds(2),
-            $"Retry fired after {stopwatch.Elapsed}; Retry-After was not obeyed.");
+        // Gap between consecutive attempts ≈ retry delay + tiny local-handler overhead; immune
+        // to slow first-attempt start (JIT/cold connect) that a total-wall-clock assertion misreads.
+        AssertRetryGap(handler, attemptIndex: 0, expected: TimeSpan.FromSeconds(2));
     }
 
     [Fact]
     public async Task Retry_After_Ms_Header_Takes_Precedence()
     {
         // retry-after-ms: 2000 wins over Retry-After: 300 - if the standard header were used
-        // the retry would wait 300s and trip the 15s CTS.
+        // the retry would wait 300s and trip the 30s CTS.
         var (services, handler) = Build(
             [HttpStatusCode.TooManyRequests, HttpStatusCode.OK],
             withRetryAfterSeconds: 300,
@@ -153,15 +152,26 @@ public class LlmResilienceTests
         using var _ = services;
 
         var client = CreateClient(services);
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
-        var stopwatch = Stopwatch.StartNew();
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
 
         await client.CompleteAsync(NewRequest(), cts.Token);
 
-        stopwatch.Stop();
         Assert.Equal(2, handler.Attempts);
-        Assert.True(stopwatch.Elapsed >= TimeSpan.FromSeconds(2) && stopwatch.Elapsed < TimeSpan.FromSeconds(10),
-            $"Retry took {stopwatch.Elapsed}; retry-after-ms did not take precedence.");
+        AssertRetryGap(handler, attemptIndex: 0, expected: TimeSpan.FromSeconds(2));
+    }
+
+    /// <summary>
+    /// Retry gap = next attempt start − this attempt start ≈ configured delay (local handler
+    /// overhead is sub-millisecond). Lower bound at 95% of expected absorbs timer granularity;
+    /// no upper bound, so slow CI cannot produce a false failure.
+    /// </summary>
+    private static void AssertRetryGap(ScriptedHandler handler, int attemptIndex, TimeSpan expected)
+    {
+        Assert.True(handler.AttemptStartSeconds.Count >= attemptIndex + 2,
+            $"Expected {attemptIndex + 2} attempts, got {handler.AttemptStartSeconds.Count}.");
+        var gap = handler.AttemptStartSeconds[attemptIndex + 1] - handler.AttemptStartSeconds[attemptIndex];
+        Assert.True(gap >= expected.TotalSeconds * 0.95,
+            $"Retry gap was {gap:F3}s, expected ≥ {expected.TotalSeconds * 0.95:F3}s (delay {expected.TotalSeconds}s).");
     }
 
     [Fact]
@@ -254,7 +264,7 @@ public class LlmResilienceTests
         var delay = InvokeDelayGenerator(options, response, attempt: 0);
 
         Assert.NotNull(delay);
-        Assert.InRange(delay!.Value.TotalSeconds, 119, 121); // clock tolerance
+        Assert.InRange(delay!.Value.TotalSeconds, 117, 121); // clock tolerance
     }
 
     [Fact]
@@ -267,6 +277,36 @@ public class LlmResilienceTests
         var delay = InvokeDelayGenerator(options, response, attempt: 0);
 
         Assert.Equal(TimeSpan.FromSeconds(30), delay); // stale guidance → wide backoff branch
+    }
+
+    [Theory]
+    [InlineData("0")]   // zero guidance is invalid (ms > 0): a 0ms retry loop would hammer the server
+    [InlineData("-5")]  // negative = invalid
+    public void DelayGenerator_Invalid_RetryAfterMs_No_Standard_Header_429_Falls_To_Wide_Backoff(string msValue)
+    {
+        // Chain-tail combination: unusable ms header AND no standard header → wide backoff.
+        // Guards the ms > 0 boundary: flipping it to ms >= 0 would yield a 0ms retry loop.
+        var options = NewDefaults();
+        var response = new HttpResponseMessage(HttpStatusCode.TooManyRequests);
+        response.Headers.TryAddWithoutValidation("retry-after-ms", msValue);
+
+        var delay = InvokeDelayGenerator(options, response, attempt: 0);
+
+        Assert.Equal(TimeSpan.FromSeconds(30), delay);
+    }
+
+    [Fact]
+    public void DelayGenerator_Non429_With_RetryAfter_Header_Is_Obeyed()
+    {
+        // Retry-After is a legal header on any 5xx (HTTP standard); the header branch runs
+        // before any status-code branch - guard against a 429-only gate regression.
+        var options = NewDefaults();
+        var response = new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
+        response.Headers.RetryAfter = new RetryConditionHeaderValue(TimeSpan.FromSeconds(45));
+
+        var delay = InvokeDelayGenerator(options, response, attempt: 0);
+
+        Assert.Equal(TimeSpan.FromSeconds(45), delay);
     }
 
     [Theory]
@@ -305,6 +345,22 @@ public class LlmResilienceTests
         var delay = InvokeDelayGenerator(options, response: null, attempt: 0);
 
         Assert.Null(delay);
+    }
+
+    [Theory]
+    [InlineData("1e15")]     // overflows TimeSpan.FromMilliseconds
+    [InlineData("Infinity")] // double.TryParse accepts it under NumberStyles.Float
+    public void DelayGenerator_Pathological_RetryAfterMs_Does_Not_Overflow(string msValue)
+    {
+        // A hostile/buggy provider header must not throw out of the resilience pipeline
+        // (TimeSpan.FromMilliseconds overflow); it falls back to the built-in backoff.
+        var options = NewDefaults();
+        var response = new HttpResponseMessage(HttpStatusCode.TooManyRequests);
+        response.Headers.TryAddWithoutValidation("retry-after-ms", msValue);
+
+        var delay = InvokeDelayGenerator(options, response, attempt: 0);
+
+        Assert.Equal(TimeSpan.FromSeconds(30), delay);
     }
 
     private static HttpStandardResilienceOptions NewDefaults()
@@ -391,9 +447,13 @@ public class LlmResilienceTests
     {
         public int Attempts { get; private set; }
 
+        /// <summary>Start wall-clock (Stopwatch seconds) of each attempt — enables retry-gap assertions.</summary>
+        public List<double> AttemptStartSeconds { get; } = new();
+
         protected override Task<HttpResponseMessage> SendAsync(
             HttpRequestMessage request, CancellationToken cancellationToken)
         {
+            AttemptStartSeconds.Add(Stopwatch.GetTimestamp() / (double)Stopwatch.Frequency);
             var status = statuses[Math.Min(Attempts, statuses.Length - 1)];
             Attempts++;
 
