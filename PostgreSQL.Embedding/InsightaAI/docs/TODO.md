@@ -941,17 +941,17 @@ P5 项目内化主体已合入（87d3f1c + a8fdf76），pi 三路 review 的 4 M
 **中立性修正（元培 2026-12-10，v2 设计）：业务码分流撤除，LLM API 层保持厂商中立**——上述 429 分流表是智谱 payload 知识，不进通用 Resilience 管线（不同厂商 payload 各不相同，按厂商码分流 = 每接一家污染一分）。上表仅存档供未来 adapter 层参考。重试耗尽后由 LLM Client 返回错误信息即可（现有路径：errorBody 原文拼入错误 message，智谱的人话指引自然可见）。已知局限：1308 族（配额耗尽，窗口小时级）会走满 5 次重试（~12.5 分钟）后 Failed——代价是延迟失败而非错误处置错误；重新评估条件：真实频率出现且多家厂商均有类似需求时，引入可插拔 transient-error probe（接口中立、厂商实现在外层注册）。
 
 - 「听服务器」在智谱的实际载体是 **message 里的 `next_flush_time`**（1308 族），不是响应头——智谱错误码文档与 1302 实弹日志均无 Retry-After 头；头尊重逻辑仍实现，服务 Anthropic / OpenAI 兼容端点与 magpie。
-- **新增待办：SSE `finish_reason` 异常路径**——智谱流式推理中途异常终止不返回错误码，而是在 `finish_reason` 带异常原因（官方错误码文档明示）。我们全程流式，此路径必须处理：adapter 层识别异常 finish_reason → 错误事件（各 adapter 解析各自协议，符合中立原则），不得当正常结束。实施时查 finish_reason 参数说明确认异常值枚举。
+- **SSE `finish_reason` 异常路径：刻意不做（元培 2026-12-10 拍板，中立性）**——智谱流式推理中途异常不返回错误码而在 `finish_reason` 带异常原因，但该枚举是厂商特有语义（OpenAI/Anthropic/智谱互不相同），通用层识别必然引入厂商判断，与业务码分流撤除同理。流式中途异常按各 adapter 现有语义处理，保持 LLM 层中立。
 
 **拍板（元培 2026-12-10）**：Retry-After / retry-after-ms 纯服从无上限（实弹观察真实头值后再议防护）；MaxRetryAttempts 提升至 5（全局，5xx 同样 5 次，内置退避总等待 ~190s，观察后不合理再调）；429 无头宽退避 30/60/120/240/300s（总 ~12.5 分钟）；409 暂不加白名单（实测未出现、端点语义未知）；事件契约不加字段；重试耗尽 → LLM Client 返回错误原文。技术方案见 `architecture/llm-resilience-retry-after-design.md` v2（关键源码事实：Polly v8 DelayGenerator 返回值绕过 jitter 与 MaxDelay，天然支持精确服从；现状 Retry-After 标准头尊重已存在但 cap 60s 且未处理 retry-after-ms）。
 
 **落地清单**：
-- [ ] DelayGenerator 改造：retry-after-ms（毫秒头优先）→ Retry-After（去 cap 60s，纯服从）→ 429 无头宽退避 30·2ⁿ cap 300s → null（内置退避给 1305/5xx/网络错误）
-- [ ] MaxRetryAttempts 2 → 5
-- [ ] OnRetry 日志格式 bug 修复（`{RetryDelay:ss\.fff}s` 对 >59s 显示 00.000，改 TotalSeconds）
-- [ ] Resilience 管线集成测试（假 primary handler：各种头组合 + 429 无头延迟序列 + 非 429 fallback + >60s Retry-After 原样等待）
-- [ ] SSE 异常 finish_reason 识别（adapter 层，独立 commit；实施时查智谱 finish_reason 枚举）
-- [ ] 明确不做（中立性边界，见设计文档 §4）：业务码分流、事件字段扩展、409 白名单、跨模型 fallback、主动节流、配额耗尽重试
+- [x] DelayGenerator 改造：retry-after-ms（毫秒头优先）→ Retry-After（去 cap 60s，纯服从）→ 429 无头宽退避 30·2ⁿ cap 300s → null（内置退避给 1305/5xx/网络错误）
+- [x] MaxRetryAttempts 2 → 5
+- [x] OnRetry 日志格式 bug 修复（`{RetryDelay:ss\.fff}s` 对 >59s 显示 00.000，改 TotalSeconds）
+- [x] Resilience 管线集成测试（假 primary handler：各种头组合 + 429 无头延迟序列 + 非 429 fallback + >60s Retry-After 原样等待）——LlmResilienceTests 21/21，含 DelayGenerator 单元组
+- [ ] 实弹验证：真实限流或 magpie 模拟 429，观察宽退避等待序列与恢复（待排期）
+- [ ] 明确不做（中立性边界，见设计文档 §4/§7）：业务码分流、事件字段扩展、409 白名单、SSE finish_reason 识别、跨模型 fallback、主动节流、配额耗尽重试
 
 ## 当前优先级
 

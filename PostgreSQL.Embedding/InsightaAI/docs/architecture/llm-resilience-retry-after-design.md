@@ -85,7 +85,6 @@ retry.DelayGenerator = args =>
 
 - 现有 cap 60s 移除（拍板①）；DelayGenerator 内联实现（无新类型）。
 - OnRetry 日志格式修复：`{RetryDelay:ss\.fff}s` → `{DelaySeconds:0.###}s`（args.RetryDelay.TotalSeconds）。
-- SSE finish_reason 异常识别：**adapter 层独立待办**（各 adapter 解析各自协议，本就符合中立原则；智谱 finish_reason 枚举值实施时对照官方文档确认）。
 
 ## 6. 测试策略
 
@@ -94,3 +93,7 @@ retry.DelayGenerator = args =>
 - OnRetry 日志：>59s 延迟渲染正确。
 - 全量五项目 + lint 门禁。
 - 实弹：真实限流或 magpie 模拟 429，观察日志等待序列与最终恢复。
+
+## 7. SSE finish_reason：刻意不做（元培 2026-12-10 拍板）
+
+智谱流式推理中途异常终止时不返回错误码，而在 `finish_reason` 带异常原因（厂商文档明示）。但该枚举值是**厂商特有语义**（OpenAI 的 `stop/length/tool_calls`、Anthropic 的 `stop_reason`、智谱自有枚举互不相同）——在通用层识别异常 finish_reason 必然引入厂商判断，违反 §0 中立原则，与业务码分流撤除同理。**不做**；流式中途异常按各 adapter 现有语义处理，保持 LLM 层中立。

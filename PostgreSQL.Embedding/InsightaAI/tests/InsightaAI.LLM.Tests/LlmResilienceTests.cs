@@ -24,7 +24,12 @@ public class LlmResilienceTests
     [Fact]
     public async Task Complete_Retries_On_429_Then_Succeeds()
     {
-        var (services, handler) = Build([HttpStatusCode.TooManyRequests, HttpStatusCode.OK], okBody: "{}");
+        // Retry-After: 1 keeps the single retry fast; header compliance is asserted in
+        // Retry_After_Header_Is_Obeyed_Without_Cap and the DelayGenerator unit tests below.
+        var (services, handler) = Build(
+            [HttpStatusCode.TooManyRequests, HttpStatusCode.OK],
+            okBody: "{}",
+            withRetryAfterSeconds: 1);
         using var _ = services;
 
         var client = CreateClient(services);
@@ -50,21 +55,30 @@ public class LlmResilienceTests
     [Fact]
     public async Task Complete_Exhausts_Retries_On_Persistent_429()
     {
-        var (services, handler) = Build([HttpStatusCode.TooManyRequests]);
+        // #58: MaxRetryAttempts=5 → 1 initial + 5 retries. Delay collapsed via generator
+        // override; the real wide-backoff values are asserted in the unit tests below.
+        var (services, handler) = Build(
+            [HttpStatusCode.TooManyRequests],
+            resilience => resilience.Retry.DelayGenerator = args =>
+                ValueTask.FromResult<TimeSpan?>(TimeSpan.FromMilliseconds(1)));
         using var _ = services;
 
         var client = CreateClient(services);
 
         await Assert.ThrowsAsync<HttpRequestException>(
             () => client.CompleteAsync(NewRequest()));
-        Assert.Equal(3, handler.Attempts); // 1 initial + 2 retries
+        Assert.Equal(6, handler.Attempts);
     }
 
     [Fact]
     public async Task Stream_Retries_Before_First_Event()
     {
+        // The 429 in the script has no header → wide backoff (30s+); collapse the delay so the
+        // attempt-count assertion stays fast. Delay semantics are covered by dedicated tests.
         var (services, handler) = Build(
-            [HttpStatusCode.ServiceUnavailable, HttpStatusCode.TooManyRequests, HttpStatusCode.OK]);
+            [HttpStatusCode.ServiceUnavailable, HttpStatusCode.TooManyRequests, HttpStatusCode.OK],
+            resilience => resilience.Retry.DelayGenerator = args =>
+                ValueTask.FromResult<TimeSpan?>(TimeSpan.FromMilliseconds(1)));
         using var _ = services;
 
         var client = CreateClient(services);
@@ -80,21 +94,28 @@ public class LlmResilienceTests
     [Fact]
     public async Task Stream_Exhaustion_Emits_Error_Then_Done()
     {
-        var (services, handler) = Build([HttpStatusCode.TooManyRequests]);
+        var (services, handler) = Build(
+            [HttpStatusCode.TooManyRequests],
+            resilience => resilience.Retry.DelayGenerator = args =>
+                ValueTask.FromResult<TimeSpan?>(TimeSpan.FromMilliseconds(1)));
         using var _ = services;
 
         var client = CreateClient(services);
         var events = await CollectAsync(client.Streaming(NewRequest()));
 
-        Assert.Equal(3, handler.Attempts);
+        Assert.Equal(6, handler.Attempts);
         Assert.Contains(events, e => e is ErrorEvent);
         var done = Assert.Single(events.OfType<DoneEvent>());
         Assert.Equal(DoneReason.Error, done.Reason);
     }
 
     [Fact]
-    public async Task Retry_After_Header_Is_Capped_At_MaxDelay()
+    public async Task Retry_After_Header_Is_Obeyed_Without_Cap()
     {
+        // #58 decision: pure server compliance - Retry-After is obeyed exactly and is NOT
+        // capped at MaxDelay (50ms here). If the header were still capped, the retry would
+        // fire almost immediately and the 2s floor would fail. Polly applies no jitter to
+        // DelayGenerator values, so 2s is precise.
         var (services, handler) = Build(
             [HttpStatusCode.TooManyRequests, HttpStatusCode.OK],
             resilience =>
@@ -103,7 +124,7 @@ public class LlmResilienceTests
                 resilience.Retry.MaxDelay = TimeSpan.FromMilliseconds(50);
                 resilience.Retry.UseJitter = false;
             },
-            withRetryAfterSeconds: 3600,
+            withRetryAfterSeconds: 2,
             okBody: "{}");
         using var _ = services;
 
@@ -115,9 +136,32 @@ public class LlmResilienceTests
 
         stopwatch.Stop();
         Assert.Equal(2, handler.Attempts);
-        // Uncapped Retry-After (3600s) would trip the 15s CTS; capped must be fast.
-        Assert.True(stopwatch.Elapsed < TimeSpan.FromSeconds(10),
-            $"Retry took {stopwatch.Elapsed}; Retry-After was not capped.");
+        Assert.True(stopwatch.Elapsed >= TimeSpan.FromSeconds(2),
+            $"Retry fired after {stopwatch.Elapsed}; Retry-After was not obeyed.");
+    }
+
+    [Fact]
+    public async Task Retry_After_Ms_Header_Takes_Precedence()
+    {
+        // retry-after-ms: 2000 wins over Retry-After: 300 - if the standard header were used
+        // the retry would wait 300s and trip the 15s CTS.
+        var (services, handler) = Build(
+            [HttpStatusCode.TooManyRequests, HttpStatusCode.OK],
+            withRetryAfterSeconds: 300,
+            withRetryAfterMs: 2000,
+            okBody: "{}");
+        using var _ = services;
+
+        var client = CreateClient(services);
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var stopwatch = Stopwatch.StartNew();
+
+        await client.CompleteAsync(NewRequest(), cts.Token);
+
+        stopwatch.Stop();
+        Assert.Equal(2, handler.Attempts);
+        Assert.True(stopwatch.Elapsed >= TimeSpan.FromSeconds(2) && stopwatch.Elapsed < TimeSpan.FromSeconds(10),
+            $"Retry took {stopwatch.Elapsed}; retry-after-ms did not take precedence.");
     }
 
     [Fact]
@@ -126,7 +170,7 @@ public class LlmResilienceTests
         var options = new HttpStandardResilienceOptions();
         ServiceCollectionExtensions.ApplyLlmResilienceDefaults(options);
 
-        Assert.Equal(2, options.Retry.MaxRetryAttempts); // 3 attempts total
+        Assert.Equal(5, options.Retry.MaxRetryAttempts); // 6 attempts total (#58)
         Assert.Equal(DelayBackoffType.Exponential, options.Retry.BackoffType);
         Assert.True(options.Retry.UseJitter);
         Assert.Equal(TimeSpan.FromSeconds(10), options.Retry.Delay);
@@ -159,6 +203,134 @@ public class LlmResilienceTests
         Assert.False(IsRetryable(options, HttpStatusCode.UnprocessableEntity));
     }
 
+    // ---- DelayGenerator unit tests (#58): resolution order and exact delay values ----
+
+    [Fact]
+    public void DelayGenerator_RetryAfterMs_Takes_Precedence_Over_Standard_Header()
+    {
+        var options = NewDefaults();
+        var response = new HttpResponseMessage(HttpStatusCode.TooManyRequests);
+        response.Headers.TryAddWithoutValidation("retry-after-ms", "1500");
+        response.Headers.RetryAfter = new RetryConditionHeaderValue(TimeSpan.FromSeconds(300));
+
+        var delay = InvokeDelayGenerator(options, response, attempt: 0);
+
+        Assert.Equal(TimeSpan.FromMilliseconds(1500), delay);
+    }
+
+    [Fact]
+    public void DelayGenerator_RetryAfterMs_Invalid_Falls_Back_To_Standard_Delta()
+    {
+        var options = NewDefaults();
+        var response = new HttpResponseMessage(HttpStatusCode.TooManyRequests);
+        response.Headers.TryAddWithoutValidation("retry-after-ms", "-5"); // negative = invalid guidance
+        response.Headers.RetryAfter = new RetryConditionHeaderValue(TimeSpan.FromSeconds(90));
+
+        var delay = InvokeDelayGenerator(options, response, attempt: 0);
+
+        // Standard Delta wins once the ms header is unusable - and is obeyed verbatim (>60s, no cap).
+        Assert.Equal(TimeSpan.FromSeconds(90), delay);
+    }
+
+    [Fact]
+    public void DelayGenerator_Standard_Delta_Past_60s_Is_Not_Capped()
+    {
+        var options = NewDefaults();
+        var response = new HttpResponseMessage(HttpStatusCode.TooManyRequests);
+        response.Headers.RetryAfter = new RetryConditionHeaderValue(TimeSpan.FromSeconds(95));
+
+        var delay = InvokeDelayGenerator(options, response, attempt: 0);
+
+        Assert.Equal(TimeSpan.FromSeconds(95), delay); // old behavior: capped to MaxDelay (60s)
+    }
+
+    [Fact]
+    public void DelayGenerator_Standard_Date_In_Future_Is_Obeyed()
+    {
+        var options = NewDefaults();
+        var response = new HttpResponseMessage(HttpStatusCode.TooManyRequests);
+        response.Headers.RetryAfter = new RetryConditionHeaderValue(DateTimeOffset.UtcNow.AddMinutes(2));
+
+        var delay = InvokeDelayGenerator(options, response, attempt: 0);
+
+        Assert.NotNull(delay);
+        Assert.InRange(delay!.Value.TotalSeconds, 119, 121); // clock tolerance
+    }
+
+    [Fact]
+    public void DelayGenerator_Standard_Date_In_Past_On_429_Falls_To_Wide_Backoff()
+    {
+        var options = NewDefaults();
+        var response = new HttpResponseMessage(HttpStatusCode.TooManyRequests);
+        response.Headers.RetryAfter = new RetryConditionHeaderValue(DateTimeOffset.UtcNow.AddMinutes(-1));
+
+        var delay = InvokeDelayGenerator(options, response, attempt: 0);
+
+        Assert.Equal(TimeSpan.FromSeconds(30), delay); // stale guidance → wide backoff branch
+    }
+
+    [Theory]
+    [InlineData(0, 30)]
+    [InlineData(1, 60)]
+    [InlineData(2, 120)]
+    [InlineData(3, 240)]
+    [InlineData(4, 300)]
+    [InlineData(5, 300)] // cap holds beyond the curve
+    public void DelayGenerator_429_Without_Header_Uses_Wide_Backoff_Curve(int attempt, int expectedSeconds)
+    {
+        var options = NewDefaults();
+        var response = new HttpResponseMessage(HttpStatusCode.TooManyRequests);
+
+        var delay = InvokeDelayGenerator(options, response, attempt);
+
+        Assert.Equal(TimeSpan.FromSeconds(expectedSeconds), delay);
+    }
+
+    [Fact]
+    public void DelayGenerator_Non429_Without_Header_Falls_Back_To_Built_In()
+    {
+        var options = NewDefaults();
+        var response = new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
+
+        var delay = InvokeDelayGenerator(options, response, attempt: 0);
+
+        Assert.Null(delay);
+    }
+
+    [Fact]
+    public void DelayGenerator_Transport_Failure_Falls_Back_To_Built_In()
+    {
+        var options = NewDefaults();
+
+        var delay = InvokeDelayGenerator(options, response: null, attempt: 0);
+
+        Assert.Null(delay);
+    }
+
+    private static HttpStandardResilienceOptions NewDefaults()
+    {
+        var options = new HttpStandardResilienceOptions();
+        ServiceCollectionExtensions.ApplyLlmResilienceDefaults(options);
+        return options;
+    }
+
+    private static TimeSpan? InvokeDelayGenerator(
+        HttpStandardResilienceOptions options, HttpResponseMessage? response, int attempt)
+    {
+        var context = ResilienceContextPool.Shared.Get();
+        try
+        {
+            // response may be null here (transport failure path); Outcome wraps it as-is.
+            var outcome = Outcome.FromResult(response!);
+            var args = new RetryDelayGeneratorArguments<HttpResponseMessage>(context, outcome, attempt);
+            return options.Retry.DelayGenerator!(args).GetAwaiter().GetResult();
+        }
+        finally
+        {
+            ResilienceContextPool.Shared.Return(context);
+        }
+    }
+
     private static bool IsRetryable(HttpStandardResilienceOptions options, HttpStatusCode status)
     {
         var context = ResilienceContextPool.Shared.Get();
@@ -178,9 +350,10 @@ public class LlmResilienceTests
         HttpStatusCode[] statuses,
         Action<HttpStandardResilienceOptions>? configureResilience = null,
         int? withRetryAfterSeconds = null,
-        string okBody = DoneStream)
+        string okBody = DoneStream,
+        int? withRetryAfterMs = null)
     {
-        var handler = new ScriptedHandler(statuses, withRetryAfterSeconds, okBody);
+        var handler = new ScriptedHandler(statuses, withRetryAfterSeconds, okBody, withRetryAfterMs);
         var services = new ServiceCollection();
         services.AddLlmClientFactory(
             factory => factory.RegisterAdapter(new EchoAdapter()),
@@ -213,7 +386,8 @@ public class LlmResilienceTests
     private sealed class ScriptedHandler(
         HttpStatusCode[] statuses,
         int? retryAfterSeconds,
-        string okBody) : HttpMessageHandler
+        string okBody,
+        int? retryAfterMs = null) : HttpMessageHandler
     {
         public int Attempts { get; private set; }
 
@@ -229,6 +403,8 @@ public class LlmResilienceTests
                 : new StringContent("""{"error":{"code":"1302","message":"rate limited"}}""");
             if (status == HttpStatusCode.TooManyRequests && retryAfterSeconds is { } seconds)
                 response.Headers.RetryAfter = new RetryConditionHeaderValue(TimeSpan.FromSeconds(seconds));
+            if (status == HttpStatusCode.TooManyRequests && retryAfterMs is { } ms)
+                response.Headers.TryAddWithoutValidation("retry-after-ms", ms.ToString());
             return Task.FromResult(response);
         }
     }

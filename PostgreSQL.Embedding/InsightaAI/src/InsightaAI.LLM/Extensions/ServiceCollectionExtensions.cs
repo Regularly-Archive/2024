@@ -70,7 +70,9 @@ public static class ServiceCollectionExtensions
     internal static void ApplyLlmResilienceDefaults(HttpStandardResilienceOptions options, ILogger? retryLogger = null)
     {
         var retry = options.Retry;
-        retry.MaxRetryAttempts = 2; // 3 attempts total
+        retry.MaxRetryAttempts = 5; // 6 attempts total (#58): wide 429 backoff needs to cross
+                                    // minute-level rate-limit windows; applies to all retryable
+                                    // errors - non-429 paths use the built-in backoff below.
         retry.BackoffType = DelayBackoffType.Exponential;
         retry.UseJitter = true;
         // Generous base delay: aggressive retrying against a 429-limited provider adds
@@ -94,27 +96,56 @@ public static class ServiceCollectionExtensions
                 var reason = args.Outcome.Result is { } response
                     ? $"HTTP {(int)response.StatusCode}"
                     : args.Outcome.Exception?.GetType().Name ?? "unknown";
+                // TotalSeconds instead of "ss\.fff": the TimeSpan custom "ss" specifier renders
+                // only the seconds component (0-59), so a 120s delay would log as "00.000".
                 retryLogger.LogWarning(
-                    "LLM request retry: attempt {AttemptNumber} failed ({Reason}), next attempt in {RetryDelay:ss\\.fff}s",
-                    args.AttemptNumber, reason, args.RetryDelay);
+                    "LLM request retry: attempt {AttemptNumber} failed ({Reason}), next attempt in {RetryDelay:0.###}s",
+                    args.AttemptNumber, reason, args.RetryDelay.TotalSeconds);
                 return ValueTask.CompletedTask;
             };
         }
 
-        // Retry-After honored but always capped at MaxDelay: a provider demanding hours of
-        // backoff is useless to an interactive CLI. Native ShouldRetryAfterHeader ignores
-        // MaxDelay, so implement the capped variant via DelayGenerator instead.
+        // Retry delay resolution order (#58, HTTP-standard semantics only — no vendor payload
+        // parsing; on exhaustion the client surfaces the error body verbatim):
+        //   1. retry-after-ms (millisecond header, the de-facto Anthropic/OpenAI convention)
+        //   2. Retry-After (standard: Delta seconds or HTTP-date) — obeyed exactly, no cap:
+        //      Polly applies neither jitter nor MaxDelay to DelayGenerator values.
+        //   3. 429 without any header: wide backoff 30·2ⁿ capped at 300s — crosses minute-level
+        //      account-level rate-limit windows (30/60/120/240/300, ~12.5 min total).
+        //   4. null: built-in exponential backoff (10s base) for 1305-style model overload,
+        //      5xx and transport errors.
         retry.ShouldRetryAfterHeader = false;
         retry.DelayGenerator = args =>
         {
             var response = args.Outcome.Result;
-            var retryAfter = response?.Headers.RetryAfter;
+            if (response is null)
+                return ValueTask.FromResult<TimeSpan?>(null); // transport failure → built-in backoff
+
+            // 1. retry-after-ms takes precedence (millisecond precision, non-standard header).
+            if (response.Headers.TryGetValues("retry-after-ms", out var msValues)
+                && double.TryParse(msValues.FirstOrDefault(), out var ms)
+                && ms > 0)
+            {
+                return ValueTask.FromResult<TimeSpan?>(TimeSpan.FromMilliseconds(ms));
+            }
+
+            // 2. Standard Retry-After: Delta or HTTP-date. Negative (date in the past) = retry now.
+            var retryAfter = response.Headers.RetryAfter;
             var delay = retryAfter?.Delta
                 ?? (retryAfter?.Date is { } date ? date - DateTimeOffset.UtcNow : null);
-            if (delay is not { } wait || wait <= TimeSpan.Zero)
-                return ValueTask.FromResult<TimeSpan?>(null); // fall back to exponential backoff
-            return ValueTask.FromResult<TimeSpan?>(
-                TimeSpan.FromTicks(Math.Min(wait.Ticks, retry.MaxDelay.Value.Ticks)));
+            if (delay is { } wait && wait > TimeSpan.Zero)
+                return ValueTask.FromResult<TimeSpan?>(wait);
+
+            // 3. 429 with no header guidance: wide backoff to cross rate-limit windows.
+            if (response.StatusCode == HttpStatusCode.TooManyRequests)
+            {
+                var wide = TimeSpan.FromSeconds(
+                    Math.Min(30 * Math.Pow(2, args.AttemptNumber), 300));
+                return ValueTask.FromResult<TimeSpan?>(wide);
+            }
+
+            // 4. Everything else: built-in exponential backoff.
+            return ValueTask.FromResult<TimeSpan?>(null);
         };
 
         // LLM completions legitimately run for minutes; the defaults (10s attempt, 30s total)
