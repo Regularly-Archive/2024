@@ -252,3 +252,20 @@ internal class JsonFileTokenCache(string filePath) : ITokenCache
 - **§3.4 表格第 3 行（run IPC / 非交互通道）未实现**：当前 run 下遇到未授权 server 仍会弹浏览器并挂 3 分钟超时；设计目标是不弹浏览器、该 server 工具注册失败并给引导信息（不影响其他 server）。需要 pool 感知通道交互性，是独立后续项
 - chat 中自动授权（§3.4 第 2 行）依赖连接时序，实弹只验证了 `mcp login` 主路径；chat 场景待回归
 - `mcp` 成功输出此前显示为 `?` 并非 U+2713 字形缺失，而是源码误写了 ASCII `?`（`[green]?[/]`）。2026-12-09 已纠正为 `[green]✓[/]`，覆盖 add/update/login/logout/remove/test 六条成功路径；实弹 `mcp test` 输出 `✓ MCP server ... connected (...)`
+
+### 6.6 新增：public client 预注册（2026-12-11，Atlassian 实弹问题）
+
+**问题**：`mcp test atlassian`（`https://mcp.atlassian.com/v2/mcp`）DCR 全挂。根因：MCP C# SDK 1.3.0 内置 DCR 硬编码 `token_endpoint_auth_method=client_secret_post`（csharp-sdk issue #1611，`ClientOAuthProvider.PerformDynamicClientRegistrationAsync`），而 Atlassian 授权服务器（auth.atlassian.com）对 MCP 客户端只接受 public client（PKCE + `none`）。实测证据：同一端点发 `none` → 注册成功（`client_profile=ai.dcr3p`）；发 `client_secret_post` → 400，响应体与用户所见错误一字不差。Atlassian 的 issuer 带混淆路径段（`auth.atlassian.com/VCeDsk8ZHncYF1g234fKtc4lNipbBhu3`），DCR/well-known URL 是元数据合法路径，不是网关异常。
+
+**机制**：`PublicClientPreRegistrar`（`Mcp/OAuth/`）在 SDK 建连前自行完成发现与注册：
+
+- 发现链（MCP 授权规范）：MCP endpoint 匿名 GET → 401 挑战 `WWW-Authenticate: Bearer resource_metadata="..."` → 受保护资源元数据（RFC 9728）→ 授权服务器元数据（RFC 8414；issuer 带路径时 well-known path-insert，无路径时探 host 根形态）→ `registration_endpoint`。广度刻意窄于 SDK 发现（不做 `openid-configuration` 变体等候选；带路径 issuer 不回退探 host 根，避免在 SDK 不查的位置读到不一致元数据）——发现失败一律静默回退 SDK，可接受
+- **门控对齐 SDK 实际选择**（pi review M1）：SDK 跳过 DCR 后按 `TokenEndpointAuthMethodsSupported.First()` 选认证方法（缺失列表时默认 `client_secret_post`）。仅当 First() 恰为 `none` 时按 RFC 7591 注册 public client（client_name=insighta-cli，redirect=loopback 回调），client_id 回存 `McpOAuthServerState`（§3.6 复用语义不变）；`none` 排在后面的服务器必须回退——预注册会让 SDK 以空 secret 发 token 请求，把原本经 SDK DCR 可用的服务器弄坏
+- **scope 镜像 SDK 优先级**（pi review m1）：challenge `scope="..."` → PRM `scopes_supported` → `--oauth-scopes` 显式配置（SDK `GetScopeParameter` 同序），避免预注册 scope 与 SDK 后续授权请求 scope 不一致
+- **回退语义**：发现链任何一步失败（无 401 挑战 / 无 registration_endpoint / First() 非 none / 注册被拒 / 网络异常）→ 返回 null 静默回退 SDK 内置 DCR——Datadog 等接受 client_secret_post 的服务器不受影响；取消（OCE）原样传播不视为失败；失败原因 Debug 日志（AgentFactory / CliAgentRuntime 建连路径已接 loggerFactory）
+
+**连接池接线**：`AcquireOAuthLease` 改异步（`AcquireOAuthLeaseAsync`）；端口绑定后 state 无 ClientId 时先预注册并落 state；`ClientOAuthOptions.ClientId` / `ClientSecret` 改取合并后的 state（原 `state?.ClientId` 在预注册后是旧值）。SDK 见到 ClientId 即跳过内置 DCR。
+
+**已知限制**：SDK 的认证方法选择无法从 options 指定（#1611），门控靠「只在 First() = none 时预注册」规避；升级 SDK 是长期解。池级接线（预注册 → newState → SaveState → ClientOAuthOptions）无单测——5 行决策逻辑不值得抽取，靠实弹验收兜底。
+
+**测试**：`PublicClientPreRegistrarTests`（stub handler 覆盖发现链 + 全部回退契约 + 取消传播）已过；**实弹验收待执行**：`mcp test atlassian` 弹浏览器完成授权 → token 落库 → 二次连接零授权。

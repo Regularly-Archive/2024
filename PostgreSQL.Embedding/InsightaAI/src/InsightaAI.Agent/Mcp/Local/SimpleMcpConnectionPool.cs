@@ -1,4 +1,5 @@
 ﻿using InsightaAI.Agent.Mcp.OAuth;
+using Microsoft.Extensions.Logging;
 using ModelContextProtocol.Authentication;
 using ModelContextProtocol.Client;
 using System.Collections.Concurrent;
@@ -17,13 +18,33 @@ public class SimpleMcpConnectionPool : IMcpConnectionPool
     private readonly ConcurrentDictionary<string, IList<McpClientTool>> _toolCache = new();
     private readonly IMcpTokenCacheFactory? _tokenCacheFactory;
     private readonly IMcpOAuthStateStore? _oauthStateStore;
+    private readonly ILoggerFactory? _loggerFactory;
+    private readonly Lazy<PublicClientPreRegistrar> _preRegistrar;
+    private readonly bool _ownsOAuthHttpClient;
+    private HttpClient? _oauthHttpClient;
 
     public SimpleMcpConnectionPool(
         IMcpTokenCacheFactory? tokenCacheFactory = null,
-        IMcpOAuthStateStore? oauthStateStore = null)
+        IMcpOAuthStateStore? oauthStateStore = null,
+        HttpClient? oauthHttpClient = null,
+        ILoggerFactory? loggerFactory = null)
     {
         _tokenCacheFactory = tokenCacheFactory;
         _oauthStateStore = oauthStateStore;
+        _loggerFactory = loggerFactory;
+        _ownsOAuthHttpClient = oauthHttpClient is null;
+        _oauthHttpClient = oauthHttpClient;
+        _preRegistrar = new Lazy<PublicClientPreRegistrar>(CreatePreRegistrar);
+    }
+
+    private PublicClientPreRegistrar CreatePreRegistrar()
+    {
+        if (_oauthHttpClient is null)
+        {
+            _oauthHttpClient = new HttpClient();
+        }
+
+        return new PublicClientPreRegistrar(_oauthHttpClient, _loggerFactory);
     }
 
     public async Task<McpClient> GetConnectionAsync(McpServerConfig config, CancellationToken cancellationToken = default)
@@ -230,6 +251,13 @@ public class SimpleMcpConnectionPool : IMcpConnectionPool
     public async ValueTask DisposeAsync()
     {
         await ClearAsync();
+
+        // 仅释放池自建的 HttpClient；调用方注入的归调用方所有。
+        if (_ownsOAuthHttpClient)
+        {
+            _oauthHttpClient?.Dispose();
+            _oauthHttpClient = null;
+        }
     }
 
     private static string ConnectionKey(McpServerConfig config)
@@ -262,7 +290,7 @@ public class SimpleMcpConnectionPool : IMcpConnectionPool
         // Loopback listener 的生命周期必须覆盖全部退出路径：
         // 缓存 token 有效（委托不被调用）/ 构造中途失败 / 授权完成后，监听器都要释放。
         var isOAuth = McpOAuthValidation.IsOAuth(config);
-        OAuthListenerLease? lease = isOAuth ? AcquireOAuthLease(config, cancellationToken) : null;
+        OAuthListenerLease? lease = isOAuth ? await AcquireOAuthLeaseAsync(config, cancellationToken).ConfigureAwait(false) : null;
         try
         {
             IClientTransport transport = config.Transport.ToLower() switch
@@ -323,7 +351,7 @@ public class SimpleMcpConnectionPool : IMcpConnectionPool
     /// 绑定 loopback 监听器并组装 OAuth 选项。监听器的所有权归 lease：
     /// 授权委托完成后由委托方释放，否则由 <see cref="CreateClientAsync"/> 的 finally 兜底。
     /// </summary>
-    private OAuthListenerLease AcquireOAuthLease(McpServerConfig config, CancellationToken cancellationToken)
+    private async Task<OAuthListenerLease> AcquireOAuthLeaseAsync(McpServerConfig config, CancellationToken cancellationToken)
     {
         if (_tokenCacheFactory is null || _oauthStateStore is null)
         {
@@ -362,6 +390,24 @@ public class SimpleMcpConnectionPool : IMcpConnectionPool
             }
 
             var newState = (state ?? new McpOAuthServerState()) with { RedirectPort = port };
+
+            // SDK 内置 DCR 硬编码 token_endpoint_auth_method=client_secret_post（csharp-sdk #1611），
+            // Atlassian 等只接受 public client（PKCE + none）的授权服务器会 400 拒绝，整条授权链路起不来。
+            // 无凭据时先按 public client 预注册并把 client_id 存入状态——SDK 见到 ClientId 即跳过内置注册；
+            // 预注册失败（发现链断裂 / 服务器不支持 none / 注册被拒）回退 SDK 内置 DCR，
+            // Datadog 等接受 client_secret_post 的服务器维持现状。
+            if (string.IsNullOrWhiteSpace(newState.ClientId))
+            {
+                var preRegistered = await _preRegistrar.Value
+                    .TryRegisterAsync(config, port.Value, cancellationToken)
+                    .ConfigureAwait(false);
+                if (preRegistered is not null)
+                {
+                    // 预注册的 redirect_uris 绑定本次绑定的端口，端口复用语义与 CaptureRegistration 一致。
+                    newState = preRegistered with { RedirectPort = port };
+                }
+            }
+
             _oauthStateStore.SaveState(identity, newState);
 
             // 存注册凭据的通道回写：SDK DCR 成功后立即回存 client_id/secret，
@@ -394,8 +440,9 @@ public class SimpleMcpConnectionPool : IMcpConnectionPool
             var oauthOptions = new ClientOAuthOptions
             {
                 RedirectUri = new Uri($"http://localhost:{port}/callback"),
-                ClientId = state?.ClientId,
-                ClientSecret = state?.ClientSecret,
+                // 必须取合并后的 newState（预注册成功时 state 仍为 null / 旧值）。
+                ClientId = newState.ClientId,
+                ClientSecret = newState.ClientSecret,
                 Scopes = config.OauthScopes,
                 TokenCache = _tokenCacheFactory.CreateTokenCache(identity),
                 DynamicClientRegistration = new DynamicClientRegistrationOptions
@@ -447,7 +494,7 @@ public class SimpleMcpConnectionPool : IMcpConnectionPool
     }
 
     /// <summary>
-    /// OAuth loopback 监听器的生命周期租约：<see cref="AcquireOAuthLease"/> 绑定监听器后创建。
+    /// OAuth loopback 监听器的生命周期租约：<see cref="AcquireOAuthLeaseAsync"/> 绑定监听器后创建。
     /// 授权委托完成时 <see cref="OAuthListenerLease.MarkConsumed"/>（内部释放）；
     /// 委托未被调用（缓存 token 有效 / 构造失败）时由 <see cref="CreateClientAsync"/> 的 finally 兜底。
     /// 所有路径恰好释放一次。

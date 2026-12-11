@@ -233,6 +233,11 @@ insighta mcp test <name> [--scope global|project] [--timeout <seconds>] [--json]
 MCP HTTP 服务器接入 OAuth 2.0 认证（授权码 + PKCE）。设计与落地差异的权威记录见
 `docs/architecture/mcp-oauth-auth-design.md` §6；本节只记命令面契约。
 
+DCR 实际形态（2026-12-11 增补，§6.6）：login/test 触发建连时，连接池在无 DCR 凭据的状态下先由
+`PublicClientPreRegistrar` 尝试 public client 预注册（发现链 + `token_endpoint_auth_method=none`，覆盖
+Atlassian 等拒绝 confidential 注册的服务器）；预注册失败静默回退 SDK 内置 DCR（Datadog 形态不变）。
+对命令面透明——命令形态、退出码、JSON 输出零变化。
+
 ### 9.1 配置字段（McpServerConfig 增补）
 
 - `auth`：`"oauth"` = 授权码 + PKCE；缺省/null = 静态 headers（存量配置零迁移）
