@@ -1,6 +1,6 @@
 # 跨会话协同与会话唤醒机制调研
 
-> 状态：调研方向文档（2026-11-16，元培与 Insighta 桌面侧会话讨论定稿）。供后期立项参考，**不是施工 handoff**。2026-11-26 补录 §4.8（纵向 delegate 后台化与完成通知，元培与 Insighta CLI 侧会话讨论）。
+> 状态：调研方向文档（2026-11-16，元培与 Insighta 桌面侧会话讨论定稿）。供后期立项参考，**不是施工 handoff**。2026-11-26 补录 §4.8（纵向 delegate 后台化与完成通知，元培与 Insighta CLI 侧会话讨论）。2026-12-10 补录 §4.9（收件箱信封协议：全局根定稿 + 六家消息格式深挖对照）、§4.10（inbox 收敛为内核底座消息总线：Endpoint 抽象定稿 + 分期路线，综合 ChatGPT/Gemini 外部意见甄别采纳）与 §4.11（session endpoint 具体设计：三态门 + 双消费者排空 + 投递流水线，正式设计文档前置稿）。**下一步：据此起草正式设计文档。**
 > 范围：同一项目下对等会话之间的横向协作——一个会话唤起另一个会话并移交工作。与纵向委派（delegate/batch-delegate，见 [percho-subagent-analysis.md](percho-subagent-analysis.md)）、纵向状态通道（desktop `docs/subagent-live-status-handoff.md`）正交互补。
 > 证据纪律：所有「现状」结论均于 2026-11-16 经 desktop fork 代码核实，引用带 file:line；网络来源均附链接。§4 方案为讨论稿，决策点见 §5。
 
@@ -218,7 +218,7 @@ UI 捷径：composer `@会话名` typeahead 或「移交到…」选择器——
 
 **机制要点**：
 
-- 信箱：`sessions/{父sessionId}/inbox/{invocationId}.json`，后台 runner 完成时落一条（status / result 预览 / artifact 引用 / childSessionId）。符合 Insighta storage-first 基因（todos.json 直读、LAN observer 同族）：持久、离线不丢、desktop 可直读展示。
+- 信箱：`sessions/{父sessionId}/inbox/{invocationId}.json`，后台 runner 完成时落一条（status / result 预览 / artifact 引用 / childSessionId）。符合 Insighta storage-first 基因（todos.json 直读、LAN observer 同族）：持久、离线不丢、desktop 可直读展示。**〔2026-12-10 注记〕**该路径形态已被 §4.10 底座化收敛取代：信箱统一为 `~/.insighta/inbox/` 全局根（endpoint 目录含 `{role}` 段，见 §4.10.1），纵向完成通知改走同一总线、type=subagent。本条保留作决策脉络存档。
 - 排空时机：AgentLoop 的 turn 边界（不中断在途工具调用——七条不变量第 2 条）。busy 时排队，resume 时提示未读报告；父进程死了信箱留着，resume 补读，无需 liveness 管理。
 - 形态：新增事件类而非伪装用户消息（来源是系统不是人），注入走完整管线（脱敏、持久化、correlation 回链）。
 - 引擎无关：Insighta 子代理与 pi 派发（pi 侧本就缺 followUp，后台化顺带补齐 fire-and-forget）都可后台化。
@@ -226,6 +226,183 @@ UI 捷径：composer `@会话名` typeahead 或「移交到…」选择器——
 **哲学门（与 §5 决策 #2 同族）**：idle 状态下完成通知能否**主动触发新 turn**——允许则 agent 有了自主行动链（用户离场后自主接力），这是 Phase 2"自我监控"与 Phase 3 的边界；v1 建议先做被动可见 + turn 边界排队，idle 自动唤醒做成独立开关单独拍板。
 
 **体量估计**：比横向 MVP（§6）小一档——寻址（agent_id）、payload（SubagentInvocationResult）、静态预授权（profile）全部现成，增量只有信箱协议 + delegate background 变体 + turn 边界排空。2026-11-09 子代理路线定稿时把 background 委派变体放进不做清单（"`run --profile` 协议在，按需启用"），本次讨论即"需求已到"。
+
+### 4.9 收件箱信封协议（2026-12-10 补录）
+
+§4.1 传话员 + §4.8 信箱的协议具体化。触发目录定稿为 `.insighta/inbox/{sessionId}/{type}/{id}.json`，type 首发为 handoff，未来扩展 im、定时任务等 trigger。
+
+**已定决策**（元培拍板）：
+
+- **全局根** `~/.insighta/inbox/`：不挂项目，适用于整个 insighta 内核——CLI 内核与 desktop 是同一协议的两个消费者，协议必须两边中立（CLI 无 desktop 在场时自己排空；desktop 无 CLI 唤醒语义时文件是唯一事实源，不变量 7）。
+- **{sessionId} = kernelId**：发送方（会话 agent / im 网关 / scheduler）只知道内核 ID；desktop 句柄是进程内存态不可作地址。desktop 侧配套缺口：kernelId→handle 反查 + 从未打开过的会话按 kernelId 直接 resume 的 bridge 入口。
+- **信封/载荷分离**：调度器只解析信封、路由与防环；`payload` 对 desktop 不透明透传——新增 type 或 payload 字段不需 desktop 发版（契约面最小化，反「四处同步」）。
+- **消费 = rename `{id}.json.done`**：目录活跃文件即待投队列（重启扫描即离线对账，对应 §1.3 session_start 对账）；rename 原子性给出独占消费权（未来 desktop + daemon 双消费者不双投）；审计保留（不变量 6）。对比 Claude 的单文件数组 + flock + 整体重写方案：一文件一消息天然无锁，文件名唯一即互斥。
+
+#### 4.9.1 六家消息格式对照（2026-12-10 深挖）
+
+- **A2A**（最标准化）：[官方 spec](https://a2a-protocol.org/latest/specification) 定义 Task（`id/contextId/status/artifacts/history/metadata`）/ Message（`messageId/role/parts/taskId?/contextId?`）/ Part（恰好一个 `text|raw|url|data` + `mediaType`）/ Artifact（`artifactId/name/description/parts`）。两个可移植思想：**contextId 把相关 tasks 与 messages 分组成协作链**（我们防环按链计数的协议基础）；**执行不透明**——agent 只交换声明的能力与内容，不共享内部计划/prompt/工具（不变量 1 的协议级表述）。「结果 SHOULD 作为 Artifact 回」而非消息。
+- **Claude Code**（最贴近文件总线）：信箱 = JSON **数组**文件（非 JSONL），字段 `from/text/summary/timestamp/color/read` + 服务端写入时追加 `msg_id/msg_v/type`；结构化系统事件是 text 字段里塞 stringified JSON——**双层编码反面教材**（事件伪装文本再套信封，解析两层；我们的 type 放信封层）。写协议：校验 → 建 `[]` → flock `.json.lock` → 重读校验 → 追加 → 原子重写。两条纪律值得吸收：**读时校验每一条，非法条目报错移除但不阻断合法投递**；**写成功才算发送**（磁盘满 → 发送端收到错误，什么都没发）。跨会话入口准入三态 `crossSessionInbound: allow/ask/refuse`（[文档](https://code.claude.com/docs/en/cross-session-messaging)）；信箱协议细节来自社区逆向（[claudecodecamp](https://www.claudecodecamp.com/p/claude-code-agent-teams-how-they-work-under-the-hood)、[官方 agent-teams](https://code.claude.com/docs/en/agent-teams)）。
+- **OpenClaw**：`sessions_send` 出入参 schema 严谨（[源码](https://github.com/openclaw/openclaw/blob/main/src/agents/tools/sessions-send-tool.ts)、[session-tool](https://docs.openclaw.ai/concepts/session-tool)）。两条语义：**送达 ≠ 完成**——`targetDisposition`（queued/steered）与 `delivery.status`（pending/skipped）「均非目标完成回执」，完成确认走 reply；**幂等重试**——重试发现原 admission 仍 pending 时返回 `sentBeforeError: true` + 原 runId，让发送方先检查再重试。
+- **dsh-superagent**：工作单元叫 **Ticket**（Trigger/Thread 经 Eval 授权后创建），Router/Worker 分层；engine 带 **Outbox** 出站队列 + **Effects** 副作用队列统一落 store；源状态持久化游标（`github-cursor:` 等）；records 带显式 schema version（[007-architecture](https://github.com/deepseek-ai/dsh-superagent-prototype/blob/main/docs/007-architecture.md)）。
+- **Codex planner JSONL**（[discussion #3898](https://github.com/openai/codex/discussions/3898)）：任务字段 `id/role/cwd/message/context_files/rules.write_root/allow_write_globs/forbid_write_globs/shell_allowed/deps`——**权限边界随任务走**（任务粒度的防权限洗白，不变量 3 的 payload 化）。社区稳健模式：planner 产出 validated tasks → **external scheduler 认领/租约** → 隔离 worker → 写 artifact → supervisor 验证合并；「Codex 不做队列管理者，队列在系统外」——与我们「文件做事实源，常驻层做投递」同构。
+- **Hermes**：无文件信箱（stdout 注入），其 payload 对应物是主库 `SubagentInvocationResult`（§4.8），见 4.9.2 第 7 条。
+
+#### 4.9.2 修订吸收（九条）
+
+1. **correlationId → contextId**：A2A 的 contextId 证明「协作链」抽象在跨组织协议里成立；回信沿用发送方 contextId，防环按链计乒乓（同链往返计一次，减少误杀）。
+2. **送达/完成两层分离**（OpenClaw）：rename done = 送达消费；replyTo 回信 = 完成。信封不设「completed」类字段混淆两层。
+3. **id 即幂等键**（OpenClaw sentBeforeError 的文件总线等价）：发送 = 写文件，同 id 已存在 → 视为已发送，跳过或比对，不产生第二条。
+4. **准入三态接入投递矩阵**（Claude crossSessionInbound）：接收方会话级 `allow/ask/refuse`——ask 即 Held 语义（§3 第 3 条），通知人批准后才唤醒。
+5. **信封引入 body + refs**（A2A Part/Artifact 轻量化）：`body` 内联短文本（im 类正文，≤8KB 超限发送端即拒，§2.1 同款）；`refs` 指针数组承载唤醒文案要拼的文档路径——模型醒后第一轮不必浪费一次工具调用读信封（channel-watch 固定一行唤醒文案的改良：带 summary + 指针，仍不搬正文）。
+6. **权限边界建议进 handoff payload**（Codex rules）：`allowWriteGlobs/forbidWriteGlobs/shellAllowed` 作为 type 自治字段，调度器不解释，由唤醒 run 的 --permission-policy 与 CLI 侧策略消费。
+7. **引用两态对齐主库资产**：`SubagentInvocationResult` 的 `SessionId`（可回放）vs `SessionReference`（仅可打开，agent-invocation-design.md:103-108）——信封 refs 里引用会话/工件时保留同样区分，不得把「仅可打开」送进结构化回放管道。
+8. **双层编码禁令**（Claude 反面教材）：事件类 trigger（如空闲通知、定时任务到期）走信封 type 字段，绝不把结构化 JSON 塞进 body 再套一层。
+9. **schema version 显式化**（dsh）：信封 `version` 从 1 起；未知高版本 → 毒丸处理（记日志 + passive 点亮，不 crash 不重试）。
+
+#### 4.9.3 信封最终草案
+
+```jsonc
+// ~/.insighta/inbox/{sessionId}/{type}/{id}.json；写方纪律：临时文件+同目录 rename，防半截 json
+{
+  "version": 1,
+  "id": "01JD7Z...",                    // ULID/UUIDv7：时间有序，目录序即时间序；幂等键
+  "type": "handoff",                    // handoff | im | scheduler | ...；UI 分类标签，语义分发在 payload 自治
+  "from": { "kind": "session", "id": "<kernelId>" },   // kind: session | pi | external
+  "createdAt": "2026-12-10T16:44:51+08:00",
+  "summary": "一行摘要（通知条 + 唤醒文案）",
+  "body": null,                         // 可选内联短文本 ≤8KB；handoff 类省略
+  "refs": [                             // 可选指针数组（≤16 条），唤醒文案拼装用
+    { "name": "handoff-doc", "path": "D:/proj/docs/handoff.md", "description": "契约变更清单" }
+  ],
+  "contextId": "01JC...",               // 协作链 ID：回信沿用；防环按链计数
+  "replyTo": null,                      // 本消息若为回信，指向原消息 id
+  "delivery": "wake",                   // 发送方意图 wake | passive（哲学门 §5-7 的消息侧门）
+  "payload": { /* type 自治，desktop 不透明透传 */ }
+}
+```
+
+投递语义矩阵（发送方 delivery × 接收方 inbound 三态，fail-safe 落交集）：
+
+| 发送方 \ 接收方 | allow | ask（Held） | refuse |
+|---|---|---|---|
+| wake | 空闲自动开新轮 | 通知人批准后唤醒 | 不投递 |
+| passive | 只点亮未读 | 只点亮未读 | 不投递 |
+
+**仍待拍板**：delivery 默认值（handoff 默认 wake 还是 passive，关联 §5-7 哲学门）；ask 准入的 UI 形态；接收方 inbound 开关放 ui-prefs 还是会话记录（牵涉 §5-4 记录扩展契约）。
+
+### 4.10 inbox 收敛为内核底座消息总线（2026-12-10 补录）
+
+元培定位：**长期把 inbox 下沉为整个内核底座的统一消息总线**——handoff、subagent、im、定时任务、未来的 agent teams 都长在上面；但落地从 session 场景起步。§4.9 是 session 视角的信封协议，本节把抽象层级抬到底座视角，并综合外部意见（ChatGPT / Gemini）甄别采纳。
+
+#### 4.10.1 Endpoint 抽象：Session 只是第一种接收者
+
+- **Endpoint** = 可收消息的实体。v1 只有 session endpoint（id = kernelId）；P1 前后按需增加 role endpoint（agent teams 的角色/标签路由）、binding endpoint（im 渠道）。**寻址逻辑层与物理层分离**：endpoint 目录允许带语义段（`{role}` 等），解析钩子把逻辑地址折算成目录段——目录结构不因新 endpoint 类型而改。
+- **落地路径收敛**（修正 §4.8 与 §4.9 的双轨）：统一 `~/.insighta/inbox/{endpoint}/{role?}/{type}/{id}.json`。纵向完成通知（§4.8）改走同一总线（type=subagent，payload=SubagentInvocationResult 瘦身引用），`sessions/{父}/inbox/` 形态废弃（§4.8 已加注记）——避免两套扫描/清理/消费逻辑。
+- **Message / WorkItem / Execution 三分**（概念分层，采纳自外部意见但收窄）：信封（Message）与工作项（WorkItem，如 handoff 文档）落盘；**Execution 绝不落盘成实体**——running/idle 等运行态是观测不是记录（§4.2「运行态不落盘」纪律不变，常驻层的 runs map 是唯一判据）。消息里至多带 `dispatch` 提示字段，执行状态不进总线。
+- **信封补显式 `to` 字段**：`to: { endpoint, role? }`。职责边界写死：**信封 to 只服务校验与审计自包含**（文件挪位/隔离后仍可追溯），**路由事实永远在目录结构**——不因信封可寻址就支持「按信封投递」。
+- **type 三件套拆分**：`type`（大类，UI 分类与准入默认值）、`payloadType`（schema 标识，如 `handoff.v1`）、`payloadVersion`（整数，随 payloadType）。调度器只认信封字段的原则不变（§4.9 payload 不透明）。
+
+#### 4.10.2 可靠性：消费状态机与认领协议
+
+rename 消费只覆盖 happy path；多消费者（CLI 排空 / desktop bridge / im 网关 / 未来多 worker）下补全状态机：
+
+```
+{ id }.json          → pending（唯一入队形态，写方 tmp+rename 原子落位）
+{ id }.json.claim    → claimed（消费者先 rename 到自己队列：{queue}.claim-{consumer}-{ts}，崩溃自动过期回 pending）
+{ id }.json.done     → consumed（终态：已投递）
+{ id }.json.failed   → failed（终态：投递失败——目标不存在/准入拒绝/超限/毒丸）
+{ id }.json.dead     → dead（终态：死信，人工/半自动处置，绝不自动重放——双执行风险大于重投收益）
+```
+
+- **认领即独占**：claim rename 成功者获得唯一处置权（Windows 同目录 rename 原子）。
+- **崩溃恢复**：claimed 超过租期（如 10 分钟）→ 任一消费者可收回归 pending；幂等键仍是 id（§4.9 第 3 条）。
+- **送达 ≠ 完成**两层保持（§4.9 第 2 条）：done/failed 是投递态；完成回执只走 replyTo 回信。
+- **审计保留**：failed/dead 不删除，GC 只清 done（§4.10.5）。
+
+#### 4.10.3 权限收敛：交集原则与 payload 只收紧
+
+- **信任等级按 type 差异化**：session 发起（对等，可信度中）< scheduler（用户预授权）≈ subagent（父授权传递）< im（外部输入，最低）。准入裁决 = **发送方/触发源权限 × 目标会话策略取交集**，任何一侧收紧即生效。
+- **payload 权限字段精确语义**（修正 §4.9 第 6 条）：`allowWriteGlobs / forbidWriteGlobs / shellAllowed` 仅作**收紧声明**——只能缩小目标会话既有策略的边界，绝不允许扩大；下游（CLI 唤醒 run 的 --permission-policy）不得借 payload 提权。防洗白表述升级为不变量 3 的总线版。
+- **im 类特殊纪律**：外部内容永不可携带 `delivery: wake`（外部输入不准直接开新轮），且唤醒文案必须标注来源不可信。
+
+#### 4.10.4 按 type 的默认值矩阵（替代单一默认值争论）
+
+| type | delivery 默认 | inbound 默认 | 理由 |
+|---|---|---|---|
+| handoff | passive（哲学门保守侧） | allow | 会话间移交，人可见即可 |
+| subagent | wake | allow | 父授权传递，回父会话闭环 |
+| scheduler | wake | allow | 用户预授权的定时触发 |
+| im | passive | ask | 外部输入必须人过目（Held） |
+
+同 contextId 续聊（对端已确认过的协作链）可放宽一档：passive→wake 升级仍记录审计。默认值只影响未显式声明的信封；用户级总开关（同 channelWatchEnabled 形态）可整体关闭任一 type。
+
+#### 4.10.5 GC 与生命周期
+
+- `.done` 保留 N 天后清理（默认建议 7 天）；`.failed/.dead` 保留至人工处置，超期归档不删除。
+- 会话删除/归档 → 孤儿信封转 `.failed`（终态可审计），不静默消失。
+- GC 与订阅豁免同族（§1.3 session-gc 先例）：有活跃订阅/未消费消息的 endpoint 不清理。
+
+#### 4.10.6 分期路线（底座视角重排 §6）
+
+- **P0 底座契约（立项前定死）**：Endpoint 抽象与身份生命周期（kernelId 之外 role/binding 的出生与死亡）、路径收敛（§4.8 废弃落地）、消费状态机（4.10.2）、权限交集原则（4.10.3）、Message/WorkItem/Execution 边界。
+- **P1 通用协议**：信封 v1 终稿（含 to / payloadType / payloadVersion）、按 type 默认矩阵、ack/reply/complete **语义**定义（文件总线阶段动词 = 文件操作，API 签名是 CLI 内核契约的事，不在本文展开）、重试/死信/清理/审计策略。
+- **P2 场景接入（从 session 起步）**：① session-to-session handoff（§4.1 传话员 + §4.9 信封首发）；② subagent 后台化完成通知（§4.8 改走总线）；③ im gateway（Held 门 + 来源不可信标注）；④ scheduler；⑤ agent teams 通信（role endpoint + 逻辑寻址钩子）。
+- **P3 基础设施演进**：多 Store 实现（文件 → SQLite/远端）、多 Delivery Runtime、endpoint 动态发现、跨机器（§7 Hermes #132061 线索）、订阅/路由/过滤完善。
+- **明确不做**：Execution 落盘（运行态是观测）、按信封路由（目录是唯一事实源）、死信自动重放、agent 间加密（§2.2 反面教材）。
+
+### 4.11 Session endpoint 具体设计（2026-12-10 补录，正式设计文档前置稿）
+
+§4.10 抽象的第一个实例化：session endpoint = kernelId 身份 + 三态门 + claim 竞态裁决 + 「见过的会话才自动接力」。
+
+#### 4.11.1 身份与三态生命周期
+
+| 状态 | 定义 | 投递语义 |
+|---|---|---|
+| **cold** | kernelId 存在（sessions.jsonl 有记录），本 desktop 进程从未打开 | 只被动可见（列表未读标记），**不自动唤醒** |
+| **mounted** | bridge runs map 有映射（本进程打开过/跑过），当前无 run | 可自动唤醒（delivery×inbound 门控） |
+| **running** | 有活 run 进程 | 排队，文件留 pending |
+
+- **cold→mounted 之间必须设门（本节最重要安全阀）**：desktop 重启后 runs map 清空 = 全部 cold；若「idle 即唤醒」，启动扫描会把所有带 pending 的会话挨个 spawn——「重启 = 全库自动接力」，哲学门（§5-7）失守。mounted 资格只由「人在本进程打开过该会话」授予，可做 per-session 开关（默认关，已挂 §5-8）。
+- **出生**：首轮 run 的 run.started 观测到 kernelId 时 lazy 建目录。目标不在场就投不进 → failed（`target_absent`）。
+- **死亡**：会话删除（desktop session-ops deleteInsightaSession）→ 孤儿信封转 failed（`target_deleted`），不静默消失（§4.10.5）。
+- **failed 落盘形态**：终态文件 = 原信封 + `_failure: { code, detail, at }`（claim 独占后改写，不与 pending 竞争）。
+
+#### 4.11.2 双消费者排空（协议中立）
+
+- **desktop 传话员**：watcher 常驻 + 空闲时 spawn resume run（本节主体）。
+- **CLI 内核**（desktop 不在场）：resume 会话时 AgentLoop 首轮前扫信箱，未读消息作为事件注入上下文（§4.8 resume 补读的通用化）。
+- 竞态（desktop 将 spawn 时人恰好发消息触发 CLI 排空）由 §4.10.2 claim rename 裁决。回滚规则补充：**消费者明确失败（spawn 失败/权限拒绝）→ 立即回滚 pending**，不等租期；仅消费者崩溃（无人回滚）靠租期回收。
+
+#### 4.11.3 desktop 投递流水线
+
+```
+fs.watch（3s 防抖）→ 扫描 {kernelId}/ 全目录（watch 事件会丢，扫描才是事实核对）
+  → 逐条 pending：
+      目标 cold？                                  → 亮未读，跳过
+      running / pendingPermissions / pendingAsks？ → 跳过（等空闲钩子）
+      delivery×inbound 不过？                      → ask 亮待批准；refuse 转 failed
+      claim → 组装 task → spawn resume
+        成功 → done（改写）
+        失败 → 回滚 pending
+空闲钩子（run 退出 then，desktop bridge.ts:510）→ 只扫该会话 pending（批量排空：一次 run 携带 n 条摘要）
+desktop 启动 → 全量扫描 → 只做未读点亮，不 spawn
+```
+
+#### 4.11.4 唤醒 run 组装
+
+- `insighta run --session <kernelId> --task-file` 直接 resume——绕过 handle；**bridge 缺口**：需加 `promptKernel(kernelId, task)` 入口 + kernelId→handle 反查（bridge 现只有正向映射，`isKernelSessionActive` 靠遍历）。
+- `--permission-policy` 沿用会话存档档位（bridge permissionModes）；**im 类强制 default**——外部输入不允许 full-access 无人值守（§5-1 的具体化建议）。
+- model/thinking 不带，走 CLI 解析链回落会话 override（与 registerHandle 既有语义一致）。
+- 无人值守 run 的 ask_user/权限请求照常浮 UI，不静默批准（§4.5）。
+- task 文案 = 固定模板 + summary + refs 路径（§4.9 第 5 条），多条堆积合并投递、逐条 claim。
+
+#### 4.11.5 UI 事件面（走现有 bridge eventEmitter 管道）
+
+- `inbox_received`：未读点亮（会话列表徽标）
+- `inbox_wake`：自动接力发生（附消息摘要，审计可见）
+- `inbox_held`：ask 准入待批（批准条）
+
+**desktop 侧实现缺口清单**：promptKernel 入口、kernelId→handle 反查、inbox watcher 挂载（ChannelWatcher 复用，root=`~/.insighta/inbox`）、消费状态机落盘、三个 UI 事件。watcher / LoopGuard 防环资产内核无关可直用（§1.3）。
 
 ## 5. 决策清单（待元培拍板）
 
@@ -236,6 +413,7 @@ UI 捷径：composer `@会话名` typeahead 或「移交到…」选择器——
 5. **MVP 范围确认**：零记录改动起步（title + 预览 + updatedAt + bridge liveness + 人确认）。
 6. **纵向后台化快车道**（§4.8）：delegate background 变体是否先于横向 MVP 落地，作为纵向完成通知的独立切片？
 7. **idle 自动唤醒**（§4.8 哲学门）：完成通知触发新 turn 的开关语义与默认值（v1 建议默认关，被动可见起步）。
+8. **mounted 门默认语义**（§4.11.1）：cold 会话只被动可见、mounted 才可自动接力——per-session 开关是否提供？默认关？
 
 ## 6. 分期建议
 
@@ -246,7 +424,7 @@ UI 捷径：composer `@会话名` typeahead 或「移交到…」选择器——
 
 ## 7. 扩展线索（后续调研方向）
 
-- **A2A（Agent2Agent）协议**：Google 发起、Linux Foundation 治理、150+ 组织参与；与 MCP 互补（A2A = agent 间通信，MCP = agent 连工具）。若 Insighta 未来跨进程/跨机器，评估对齐其 Agent Card / 发现 / 消息模型。[Linux Foundation 公告](https://www.linuxfoundation.org/press/a2a-protocol-surpasses-150-organizations-lands-in-major-cloud-platforms-and-sees-enterprise-production-use-in-first-year)
+- **A2A（Agent2Agent）协议**：Google 发起、Linux Foundation 治理、150+ 组织参与；与 MCP 互补（A2A = agent 间通信，MCP = agent 连工具）。~~后续调研~~ **已于 2026-12-10 深挖其消息模型（Task/Message/Part/Artifact/contextId），直接吸收进信封协议 §4.9**；跨机器/跨进程场景再评估 Agent Card / 发现层对齐。[Linux Foundation 公告](https://www.linuxfoundation.org/press/a2a-protocol-surpasses-150-organizations-lands-in-major-cloud-platforms-and-sees-enterprise-production-use-in-first-year)、[官方 spec](https://a2a-protocol.org/latest/specification)
 - **Claude Code hooks**（TeammateIdle/TaskCreated/TaskCompleted）：生命周期事件做质量门的自动化面。
 - **dsh 编号文档精读**：002-authorization（无人值守 run 的授权模型）、003-execution（router/worker 分工）。
 - **OpenClaw 队列模式**（collect/debounce/cap/drop）：唤醒队列的合并策略参考。
