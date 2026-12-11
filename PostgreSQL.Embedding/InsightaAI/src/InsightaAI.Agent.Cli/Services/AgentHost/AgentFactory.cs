@@ -187,7 +187,9 @@ public sealed class AgentFactory : IAgentFactory
             if (mcpRegistry is null)
             {
                 var oauthStore = McpOAuthStoreFactory.CreateDefault();
-                mcpRegistry = new McpRegistry(new SimpleMcpConnectionPool(oauthStore, oauthStore));
+                // loggerFactory 让 OAuth 预注册回退原因可观察（mcp-oauth-auth-design.md §6.6），
+                // 否则生产环境 fallback 静默，Atlassian 类问题事后难以诊断。
+                mcpRegistry = new McpRegistry(new SimpleMcpConnectionPool(oauthStore, oauthStore, loggerFactory: _loggerFactory));
             }
 
             effectiveMcpRegistry = mcpRegistry;

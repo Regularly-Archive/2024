@@ -195,7 +195,8 @@ public sealed class CliAgentRuntime
             return null;
 
         var oauthStore = McpOAuthStoreFactory.CreateDefault();
-        var registry = new McpRegistry(new SimpleMcpConnectionPool(oauthStore, oauthStore));
+        // loggerFactory 让 OAuth 预注册回退原因可观察（可空：无 logger 时 registrar 落 NullLogger）。
+        var registry = new McpRegistry(new SimpleMcpConnectionPool(oauthStore, oauthStore, loggerFactory: _loggerFactory));
         if (File.Exists(globalConfigPath))
             registry.RegisterProvider(new JsonMcpServerProvider(globalConfigPath, "global"));
         if (File.Exists(projectConfigPath))
