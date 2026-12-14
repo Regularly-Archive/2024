@@ -104,6 +104,11 @@ public sealed class McpAuthProbeHandler : DelegatingHandler
             // 未替换成功时保留原 Content（不 dispose——SDK 仍要消费它）。
         }
 
+        // 保真度边界（pi review 2026-12-14 N7，有意为之不补齐）：重装的 Content 只保留
+        // Media Type（charset 归一 utf-8），其余 content headers（Content-Encoding 等）不复制。
+        // 401 响应以明文 JSON/HTML 为主，gzip 压缩的 401 极罕见且 handler 无自动解压——
+        // 若未来出现，ReadAsStringAsync 的产物本就不可读，SDK 侧拿到重装正文不会更糟。
+
         return response;
     }
 }

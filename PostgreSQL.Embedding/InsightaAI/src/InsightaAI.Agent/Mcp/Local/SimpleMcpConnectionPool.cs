@@ -237,6 +237,7 @@ public class SimpleMcpConnectionPool : IMcpConnectionPool
                 await DisposeEntryAsync(entry);
             }
             _toolCache.TryRemove(kvp.Key, out _);
+            _authProbes.TryRemove(kvp.Key, out _);
         }
     }
 
@@ -250,6 +251,7 @@ public class SimpleMcpConnectionPool : IMcpConnectionPool
             }
         }
         _toolCache.Clear();
+        _authProbes.Clear();
     }
 
     public async ValueTask DisposeAsync()
