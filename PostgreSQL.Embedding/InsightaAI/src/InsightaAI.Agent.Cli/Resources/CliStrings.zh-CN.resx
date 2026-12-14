@@ -965,14 +965,11 @@
   <data name="McpTestTimeoutInvalid" xml:space="preserve">
     <value>--timeout 必须为正整数</value>
   </data>
-  <data name="McpAuthOptionDescription" xml:space="preserve">
-    <value>认证方式：oauth（授权码 + PKCE）。省略表示非认证服务。</value>
-  </data>
   <data name="McpOauthScopesOptionDescription" xml:space="preserve">
     <value>OAuth scope（可重复，如 --oauth-scopes mcp_all）。省略则使用服务器声明的 scope。</value>
   </data>
-  <data name="McpClearAuthOptionDescription" xml:space="preserve">
-    <value>清除认证方式（回退到非认证/静态 Headers）。</value>
+  <data name="McpClearOauthScopesOptionDescription" xml:space="preserve">
+    <value>清除 OAuth scope。</value>
   </data>
   <data name="McpLoginDescription" xml:space="preserve">
     <value>通过浏览器授权 OAuth MCP 服务（loopback 回调）。</value>
@@ -984,13 +981,19 @@
     <value>授权等待超时秒数（默认 180）。</value>
   </data>
   <data name="McpAuthStdioInvalid" xml:space="preserve">
-    <value>OAuth 仅支持 http 传输。</value>
+    <value>oauthScopes 仅支持 http 传输。</value>
   </data>
-  <data name="McpAuthInvalid" xml:space="preserve">
-    <value>无效的 --auth 值。支持：oauth。</value>
+  <data name="McpStdioScopesIgnored" xml:space="preserve">
+    <value>已清除 oauthScopes：仅 http 传输支持。</value>
+  </data>
+  <data name="McpSwitchedToStdioCleared" xml:space="preserve">
+    <value>已切换到 stdio：清除 http 专属字段（endpoint、headers、oauthScopes）。</value>
+  </data>
+  <data name="McpSwitchedToHttpCleared" xml:space="preserve">
+    <value>已切换到 http：清除 stdio 专属字段（command、args、env）。</value>
   </data>
   <data name="McpNotOAuth" xml:space="preserve">
-    <value>服务 &apos;{0}&apos; 未配置 auth=oauth。</value>
+    <value>服务 &apos;{0}&apos; 未使用 OAuth（stdio 传输），无需登录/登出。</value>
   </data>
   <data name="McpLoginStartingFormat" xml:space="preserve">
     <value>正在验证 MCP 服务 &apos;{0}&apos; 的授权（仅在需要时打开浏览器）...</value>
@@ -1009,6 +1012,9 @@
   </data>
   <data name="McpListFieldAuth" xml:space="preserve">
     <value>认证</value>
+  </data>
+  <data name="McpListAuthAuto" xml:space="preserve">
+    <value>auto</value>
   </data>
   <data name="McpListAuthHeaders" xml:space="preserve">
     <value>headers</value>

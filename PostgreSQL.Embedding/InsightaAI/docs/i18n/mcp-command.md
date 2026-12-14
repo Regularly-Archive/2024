@@ -27,9 +27,8 @@
 | McpEnvOptionDescription | Environment variable KEY=VALUE (repeatable) | 环境变量 KEY=VALUE（可重复） |
 | McpHeaderOptionDescription | HTTP header KEY=VALUE (repeatable; http transport only) | HTTP 请求头 KEY=VALUE（可重复；仅 http 模式） |
 | McpForceOptionDescription | Overwrite the existing server without confirmation | 重名时直接覆盖，不询问 |
-| McpAuthOptionDescription | Authentication mode: oauth (authorization code + PKCE). Omit for unauthenticated servers. | 认证方式：oauth（授权码 + PKCE）。省略表示非认证服务。 |
 | McpOauthScopesOptionDescription | OAuth scopes (repeatable, e.g. --oauth-scopes mcp_all). Omit to use server-advertised scopes. | OAuth scope（可重复，如 --oauth-scopes mcp_all）。省略则使用服务器声明的 scope。 |
-| McpClearAuthOptionDescription | Clear auth mode (revert to unauthenticated/static headers). | 清除认证方式（回退到非认证/静态 Headers）。 |
+| McpClearOauthScopesOptionDescription | Clear OAuth scopes. | 清除 OAuth scope。 |
 
 Shared keys (not `Mcp*`-prefixed, live in the same resx files):
 `ScopeOptionDescription` / `ScopeOptionDescriptionWithDefault` (`--scope`),
@@ -67,16 +66,18 @@ Shared keys (not `Mcp*`-prefixed, live in the same resx files):
 | McpTestFailedFormat | Connection failed: {0} — {1} | 连接失败：{0} — {1} |
 | McpTestTimeoutInvalid | --timeout must be a positive integer | --timeout 必须为正整数 |
 | McpLoginTimeoutOptionDescription | Authorization wait timeout in seconds (default: 180). | 授权等待超时秒数（默认 180）。 |
-| McpAuthStdioInvalid | OAuth is only supported for http transport. | OAuth 仅支持 http 传输。 |
-| McpAuthInvalid | Invalid --auth value. Supported: oauth. | 无效的 --auth 值。支持：oauth。 |
-| McpNotOAuth | Server '{0}' is not configured with auth=oauth. | 服务 '{0}' 未配置 auth=oauth。 |
+| McpAuthStdioInvalid | The oauthScopes field only applies to http transport. | oauthScopes 仅支持 http 传输。 |
+| McpStdioScopesIgnored | Cleared oauthScopes: it only applies to http transport. | 已清除 oauthScopes：仅 http 传输支持。 |
+| McpSwitchedToStdioCleared | Switched to stdio: cleared http-only fields (endpoint, headers, oauthScopes). | 已切换到 stdio：清除 http 专属字段（endpoint、headers、oauthScopes）。 |
+| McpSwitchedToHttpCleared | Switched to http: cleared stdio-only fields (command, args, env). | 已切换到 http：清除 stdio 专属字段（command、args、env）。 |
+| McpNotOAuth | Server '{0}' does not use OAuth (stdio transport); nothing to log in or out. | 服务 '{0}' 未使用 OAuth（stdio 传输），无需登录/登出。 |
 | McpLoginStartingFormat | Verifying MCP server '{0}' authorization (browser opens only if required)... | 正在验证 MCP 服务 '{0}' 的授权（仅在需要时打开浏览器）... |
 | McpLoginSuccessFormat | Authorization succeeded for '{0}' ({1} tools available). | 服务 '{0}' 授权成功（可用 {1} 个工具）。 |
 | McpLoginFailedFormat | Authorization failed for '{0}': {1} | 服务 '{0}' 授权失败：{1} |
 | McpLogoutSuccessFormat | Cleared local tokens for '{0}'. | 已清除 '{0}' 的本地 token。 |
 | McpLogoutNoTokenFormat | No local tokens found for '{0}'. | 未找到 '{0}' 的本地 token。 |
 | McpListFieldAuth | Auth | 认证 |
-| McpListAuthHeaders | headers | headers |
+| McpListAuthAuto | auto | auto |
 | McpListAuthNone | - | - |
 
 NOTE: keys declared in this checklist but absent from resx: McpTimeoutOptionDescription, McpJsonOptionDescription, ScopeOptionDescription, ScopeOptionDescriptionWithDefault

@@ -249,7 +249,7 @@ internal class JsonFileTokenCache(string filePath) : ITokenCache
 
 ### 6.5 未落地（进 TODO.md）
 
-- **§3.4 表格第 3 行（run IPC / 非交互通道）未实现**：当前 run 下遇到未授权 server 仍会弹浏览器并挂 3 分钟超时；设计目标是不弹浏览器、该 server 工具注册失败并给引导信息（不影响其他 server）。需要 pool 感知通道交互性，是独立后续项
+- **§3.4 表格第 3 行（run IPC / 非交互通道）未实现**：当前 run 下遇到未授权 server 仍会弹浏览器并挂 3 分钟超时；设计目标是不弹浏览器、该 server 工具注册失败并给引导信息（不影响其他 server）。需要 pool 感知通道交互性，是独立后续项。**→ 2026-12-14 拍板关闭（§7.3）**："弹浏览器 + 超时失败"确认为预期行为，通道分流方案否决；本条不再是待办。
 - chat 中自动授权（§3.4 第 2 行）依赖连接时序，实弹只验证了 `mcp login` 主路径；chat 场景待回归
 - `mcp` 成功输出此前显示为 `?` 并非 U+2713 字形缺失，而是源码误写了 ASCII `?`（`[green]?[/]`）。2026-12-09 已纠正为 `[green]✓[/]`，覆盖 add/update/login/logout/remove/test 六条成功路径；实弹 `mcp test` 输出 `✓ MCP server ... connected (...)`
 
@@ -269,3 +269,63 @@ internal class JsonFileTokenCache(string filePath) : ITokenCache
 **已知限制**：SDK 的认证方法选择无法从 options 指定（#1611），门控靠「只在 First() = none 时预注册」规避；升级 SDK 是长期解。池级接线（预注册 → newState → SaveState → ClientOAuthOptions）无单测——5 行决策逻辑不值得抽取，靠实弹验收兜底。
 
 **测试**：`PublicClientPreRegistrarTests`（stub handler 覆盖发现链 + 全部回退契约 + 取消传播）已过；**实弹验收待执行**：`mcp test atlassian` 弹浏览器完成授权 → token 落库 → 二次连接零授权。
+
+## 7. OAuth 自动协商（auto auth）与配置简化（2026-12-14 立项）
+
+> 状态：已实施（CLI 侧），待实弹验收。目标：接 OAuth 服务器不再需要任何认证配置——配置一条 endpoint 即可，连接时自动协商（`auth` 字段整体移除，§7.1 第二次拍板）；§6.5 第 1 条遗留项（run 弹浏览器挂 3 分钟）随 §7.3 拍板关闭（弹浏览器 + 超时失败确认为预期行为）。
+> 核心事实（本立项的调查产出）：SDK 1.3.0 `ClientOAuthProvider` 在 `options.OAuth != null` 时内建完整的 401 协商（`HandleUnauthorizedResponseAsync`：解析 `WWW-Authenticate` → resource metadata → authorization server → DCR/授权码 → 重试）；空 `ClientId` 自动走 DCR（§2.3-4 实弹结论）。自动协商无需预探测——401 就是规范定义的协商信号，SDK 已代劳。
+
+### 7.1 `auth` 字段移除（2026-12-14 元培第二次拍板，替代原三态方案）
+
+> 拍板记录：设计稿原提"三态语义矩阵（auto/oauth/headers + headers 门控）"，元培否决——**行为已经是 auto，再定义一个显式 auto 值很奇怪**；不用显式区分 headers 还是 oauth。`auth` 配置字段整体移除，`oauthScopes` 保留为唯一认证配置项（可选）。
+
+- 语义：HTTP 传输（http/sse）一律装配 OAuth provider——缓存 token 命中直连（SDK 自动附加）；401 → SDK 内建协商（发现 → DCR/预注册 → 授权码 → 重试）。stdio 与 OAuth 无关。
+- `McpServerConfig.Auth` 属性删除；存量配置 JSON 中的 `auth:"oauth"` 由反序列化忽略（无对应属性），零迁移。`mcp add/update` 的 `--auth` / `--clear-auth` 参数删除。
+- **已知代价**（接受）：API key 服务器 key 错误的 401 会尝试 OAuth 协商 → discovery 失败 → 错误信息为"OAuth 协商失败"而非 401 原因（错误文案补"若使用静态 API key 请检查 headers"指引）；此类服务器首连多 1-4 个探测往返（秒级）。无"永不 OAuth"退出口（原 headers 门控方案否决的连带结果）——token 过期场景用 `mcp logout` 清凭据。
+- `McpOAuthValidation`：`Validate` 只校验 stdio + oauthScopes（非法组合）；`IsOAuthCapable` = HTTP 传输（连接池装配 + login/logout/remove/test 共用判据）；`IsOAuth` / `IsPureStatic` 删除。
+
+### 7.2 装配层改动（`SimpleMcpConnectionPool`）
+
+- `CreateClientAsync` 的 lease 判据：`IsOAuth(config)` → `IsOAuthCapable(config)`（即 HTTP 传输）。stdio 路径零改动。授权 delegate / lease 生命周期零改动（§7.3 拍板）。
+- `CreateHttpTransport`：lease 非空即 `options.OAuth = lease.Options`（不变）；`Headers` 附加逻辑不变。
+- **预注册门控**（`PublicClientPreRegistrar`）：现有 `state.ClientId` 存在即跳过的逻辑天然适配 auto——发现链与 DCR 成本只发生在首连（state 落库后为零）。首连多 1-4 个 HTTP 往返（匿名 GET + 元数据 + 可能的 DCR），秒级，可接受。
+- 端口与 lease 策略完全不变（§6.4：提前绑定 + lease 化生命周期 + 冲突换端口重 DCR）。每 HTTP server 连接期间占用 1 个 loopback 端口的成本，v1 接受；"缓存命中时懒绑定"列为后续优化方向（涉及 SDK token 判定重写，不进本次）。
+
+### 7.3 统一授权行为（2026-12-14 元培拍板，连接池保持宿主中立）
+
+> 拍板记录：设计稿原提"按通道分流（chat/run 传 OAuthInteractionMode）"，元培否决——**chat/run 不是"屏幕前有没有人"的判定依据**：run 手动执行时人就在场（弹浏览器授权成立），chat 也可能无人值守；用通道猜"有没有人"是拿不准的代理指标。OAuth 授权码流程天然是用户在场的交互式流程，规范无非交互模式；无人值守的正解是 token 缓存（授权一次长期免交互），超时失败是兜底。
+
+- 连接池**不感知宿主通道**，不加 `OAuthInteractionMode` 类参数，所有通道统一行为：授权需要人时打开浏览器（现状 `AuthorizeViaBrowserAsync` 流程），3 分钟超时 → 该 server 建连失败，错误信息含 `insighta mcp login <name>` 引导（现状文案已有），不影响其他 server。
+- token 缓存命中时浏览器不被打开，所有通道无感直连（§3.4 既有语义）。
+- **§6.5 第 1 条遗留项就此拍板关闭**：原设计目标"run 不弹浏览器、fail fast"作废；"弹浏览器 + 超时失败"即预期行为（现状统一化，非新增语义）。无人值守场景（desktop 定时任务 / CI）弹出无人点击的浏览器、3 分钟后失败——频率低（首连授权后 token 长期缓存），接受。
+- desktop 场景零改动获益：run 子进程弹浏览器 → 用户在电脑前点确认 → 授权完成 → 任务继续。
+
+### 7.4 管理命令面（`mcp-cli-contract.md` §9 同步增补）
+
+- `mcp add/update`：`--auth` / `--clear-auth` 参数删除；`--oauth-scopes` 保留（可选，仅 http）。接 OAuth 服务器零认证参数。
+- **update 的 transport 切换整体一致性**（2026-12-14 元培拍板）：参数族按形态整体处理——http 形态 = endpoint/headers/oauthScopes，stdio 形态 = command/args/env。切换时对方形态字段自动清空（yellow 提示）；新形态必备参数缺失报错（切 stdio 需 `--command`，切 http 需 `--url`），不允许残缺配置落盘；显式给的对方形态参数沿用 add 先例（stdio + `--header` 警告丢弃、stdio + `--oauth-scopes` 报错）。
+- `mcp login` 目标判据：`IsOAuthCapable`（HTTP 即登录目标）；stdio 报"无需登录"。
+- `mcp list` 认证列（遵守 2026-12-09 拍板：list 是配置视图，不打开凭据库）：`auto`（HTTP server）/ `-`（stdio）。`--json` 不再输出 auth 字段（`McpServerJsonItem` 已删，desktop 按缺字段处理）。token 运行时状态仍由 `mcp test` 承担。
+- `mcp logout`：对 auto server 同样可用（清 token 列，保留 DCR client）。
+
+### 7.5 错误面（统一行为，无通道差异）
+
+| 场景 | 行为 |
+|---|---|
+| 未授权（401 可协商） | 打开浏览器，用户点确认后继续；3 分钟无人操作 → 超时失败 + `mcp login` 引导 |
+| discovery 失败（非 OAuth 服务器 401，如 key 错误） | 报"OAuth 协商失败——若该服务使用静态 API key 请检查 headers" |
+| refresh 失败（授权过期） | 重新走浏览器授权（同第一行） |
+
+### 7.6 实施清单与验收
+
+1. ✅ `McpServerConfig`：`Auth` 属性删除（存量 JSON 反序列化忽略，零迁移）
+2. ✅ `McpOAuthValidation`：极简化（`Validate` = stdio+scopes 校验；`IsOAuthCapable` = HTTP；`IsOAuth`/`IsPureStatic` 删除）
+3. ✅ `SimpleMcpConnectionPool`：lease 判据换轴（`IsOAuthCapable`）；授权 delegate 流程零改动（§7.3 拍板）
+4. ✅ CLI：`--auth`/`--clear-auth` 参数删除；update transport 切换参数族一致性（§7.4）；login/logout/remove/test 判据换 `IsOAuthCapable`；list 认证列 `auto`/`-`；`McpServerJsonItem` 删 auth 字段；双语文案
+5. 验收：① Datadog 以**零认证配置**首连（auto）→ 浏览器授权 → 工具可用 → 二连缓存直连；② Atlassian auto 模式 public client 预注册链路；③ chat / run 下 auto server 行为一致（未授权弹浏览器或超时引导失败、已授权缓存直连）；④ update 切换 transport 的清空提示与必备参数报错；⑤ desktop 侧（另库，CLI 落地后）
+
+### 7.7 不做的事
+
+- 不做 token 缓存命中时的 listener 懒绑定（涉及 SDK token 判定重写，每 server 1 端口成本可接受）
+- 不做 desktop 侧授权 UI（§7.3 拍板下 desktop 无需任何改动即获得 auto：浏览器弹出 + 用户点确认；"在桌面端内嵌授权流程"留待后续立项）
+- 不做 OAuth 探测结果与 config 的回写（`auth` 字段不自动补 `"oauth"`——展示层从凭据状态推导，配置保持用户所写）

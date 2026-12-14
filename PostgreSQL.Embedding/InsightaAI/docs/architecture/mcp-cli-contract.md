@@ -238,29 +238,36 @@ DCR 实际形态（2026-12-11 增补，§6.6）：login/test 触发建连时，�
 Atlassian 等拒绝 confidential 注册的服务器）；预注册失败静默回退 SDK 内置 DCR（Datadog 形态不变）。
 对命令面透明——命令形态、退出码、JSON 输出零变化。
 
-### 9.1 配置字段（McpServerConfig 增补）
+### 9.1 配置字段（McpServerConfig）
 
-- `auth`：`"oauth"` = 授权码 + PKCE；缺省/null = 静态 headers（存量配置零迁移）
-- `oauthScopes`：字符串数组（`--oauth-scopes`，可重复），缺省不传
-- 严格校验（`McpOAuthValidation`，纯函数）：auth 只认 `oauth`；OAuth 只属 http/sse；stdio+oauth 是配置错误。
-  add/update 在**合并后配置**上重跑矩阵校验——覆盖「保留旧 auth 但 transport 改 stdio」路径
+- `auth` 字段已移除（2026-12-14 auto 协商第二次拍板，设计见 `mcp-oauth-auth-design.md` §7.1）：HTTP 服务器（http/sse）一律自动协商 OAuth（缓存直连 / 401 协商升级），无显式开关；存量配置 JSON 中的 `auth` 值由反序列化忽略，零迁移。
+- `oauthScopes`：字符串数组（`--oauth-scopes`，可重复），可选，仅 http 传输有意义；stdio + oauthScopes 是配置错误（`McpOAuthValidation.Validate`）。
+- `mcp add/update` 不再有 `--auth` / `--clear-auth`（§9.2）。
 
 ### 9.2 命令
 
 | 命令 | 形态 | 语义 |
 |------|------|------|
-| `mcp login <name> [--scope] [--timeout s] [--json]` | DCR → 浏览器授权 → loopback 收 code → token 交换 → `tools/list` 确认 | 成功 exit 0；`--json` 成功输出 `{"ok":true,"server":"<name>"}`，失败输出 `{"ok":false,"error":...}` 到 **stderr** |
+| `mcp login <name> [--scope] [--timeout s] [--json]` | DCR → 浏览器授权 → loopback 收 code → token 交换 → `tools/list` 确认 | 目标判据 = HTTP 传输（auto 缺省能力）；stdio 报「无需登录」。成功 exit 0；`--json` 成功输出 `{"ok":true,"server":"<name>"}`，失败输出 `{"ok":false,"error":...}` 到 **stderr** |
 | `mcp logout <name> [--scope] [--json]` | 清本地 token，保留 DCR client/端口（下次免重注册） | 不做服务端 revoke；无 token 时人类可读提示「无 token」、`--json` 仍 `ok:true` |
-| `mcp list` | 认证列显示配置原值：`headers`（有静态 headers）/ `oauth`（auth=oauth）/ `-`（无 auth）。不查询 token 运行时状态（2026-12-09 元培拍板简化：list 是配置视图，不再打开凭据库） | `--json` 的 auth 字段同样透传配置原值；未指定 `--scope` 时项目段在前（nearest-first，与 login/logout/test/remove 一致） |
-| `mcp add/update` | 新增 `--auth` / `--oauth-scopes` / `--clear-auth`（update 专有，恢复静态 headers） | 失败 = exit code 非 0 + stderr；**无 `--json`**（§7.2 否决，写后确认走 exit code + `list --json` 复查） |
+| `mcp list` | 认证列显示 `auto`（HTTP server）/ `-`（stdio）。配置视图，不查询 token 运行时状态（2026-12-09 元培拍板：不再打开凭据库；token 状态由 `mcp test` 承担） | `--json` **不再输出 auth 字段**（`McpServerJsonItem` 已删；desktop 按缺字段处理，HTTP=auto 可推导）；未指定 `--scope` 时项目段在前（nearest-first，与 login/logout/test/remove 一致） |
+| `mcp add/update` | 新增 `--oauth-scopes`（可重复）；接 OAuth 服务器**零认证参数** | 失败 = exit code 非 0 + stderr；**无 `--json`**（§7.2 否决，写后确认走 exit code + `list --json` 复查） |
+
+**update 的 transport 切换参数族一致性**（2026-12-14 元培拍板）：http 形态 = endpoint/headers/oauthScopes，stdio 形态 = command/args/env。切换时对方形态字段自动清空（yellow 提示：`McpSwitchedToStdioCleared` / `McpSwitchedToHttpCleared`）；新形态必备参数缺失报错（切 stdio 需 `--command` → `McpStdioCommandRequired`，切 http 需 `--url` → `McpHttpUrlRequired`）；显式给的对方形态参数沿用 add 先例（stdio + `--header` → `McpStdioHeaderIgnored` 警告丢弃，stdio + `--oauth-scopes` → `McpAuthStdioInvalid` 报错）；transport 改 stdio 时旧 oauthScopes 自动清空。
+
+### 9.2.1 授权行为（2026-12-14 auto 协商配套）
+
+连接池**不感知宿主通道**（mcp-oauth-auth-design.md §7.3 元培拍板：chat/run 不是"屏幕前有没有人"的判定依据，OAuth 授权天然是用户在场的交互式流程）。所有通道统一：未授权 server → 打开浏览器授权，3 分钟超时 → 该 server 建连失败 + `mcp login` 引导文案，不影响其他 server；token 缓存命中 → 全通道无感直连。原"通道分流（run fail fast）"方案否决；`mcp-oauth-auth-design.md` §6.5 第 1 条遗留项随之拍板关闭。
 
 ### 9.3 数据契约扩展（§5 JSON 的增量）
 
-server 条目新增两个可选字段（null 省略，向后兼容 desktop 旧读取方）：
+server 条目新增可选字段（null 省略，向后兼容 desktop 旧读取方）：
 
 ```json
-{ "name": "datadog", "auth": "oauth", "oauthScopes": ["mcp_all"] }
+{ "name": "datadog", "oauthScopes": ["mcp_all"] }
 ```
+
+`auth` 字段已从序列化中移除（§9.1）；存量文件里的 `auth` 值由反序列化忽略，下次写盘自然消失。
 
 ### 9.4 凭据存储（desktop 侧只需知道的事实）
 

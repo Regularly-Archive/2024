@@ -289,7 +289,9 @@ public class SimpleMcpConnectionPool : IMcpConnectionPool
 
         // Loopback listener 的生命周期必须覆盖全部退出路径：
         // 缓存 token 有效（委托不被调用）/ 构造中途失败 / 授权完成后，监听器都要释放。
-        var isOAuth = McpOAuthValidation.IsOAuth(config);
+        // auto 协商（mcp-oauth-auth-design.md §7）：HTTP 传输一律装配 OAuth provider——
+        // 缓存命中直连、401 由 SDK 内建协商升级；auth 配置字段已移除（元培拍板 2026-12-14）。
+        var isOAuth = McpOAuthValidation.IsOAuthCapable(config);
         OAuthListenerLease? lease = isOAuth ? await AcquireOAuthLeaseAsync(config, cancellationToken).ConfigureAwait(false) : null;
         try
         {
@@ -356,7 +358,7 @@ public class SimpleMcpConnectionPool : IMcpConnectionPool
         if (_tokenCacheFactory is null || _oauthStateStore is null)
         {
             throw new InvalidOperationException(
-                $"Server '{config.Name}' is configured with auth=oauth, but no OAuth support is registered " +
+                $"Server '{config.Name}' requires OAuth support (auto negotiation), but no OAuth support is registered " +
                 "(IMcpTokenCacheFactory / IMcpOAuthStateStore). Register them at the host layer.");
         }
 

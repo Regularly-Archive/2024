@@ -335,7 +335,7 @@ Default IPC run 派生的任何子进程都不得继承宿主 stdin：spawn 必�
 
 - MCP OAuth 全链路已落地并合入：`McpServerConfig.Auth`/`OauthScopes`、`IMcpOAuthCredentialStore` + `SqliteMcpOAuthCredentialStore`（`insighta.db` 表 `mcp_oauth_credentials`，敏感值不落明文文件）、`McpOAuthValidation` 严格校验、连接池 OAuth 分支、`mcp login/logout` + `mcp list` 认证列。设计与落地差异的权威记录是 `docs/architecture/mcp-oauth-auth-design.md` §6；命令面契约是 `docs/architecture/mcp-cli-contract.md` §9；i18n 清单 `docs/i18n/mcp-command.md` 已重建为中英双语表（从两个 resx 生成，不再手工维护行号）。
 - `mcp` 六条成功路径（add/update/login/logout/remove/test）的输出前缀原为 **ASCII `?`（U+003F）**，是源码误写而非终端字形缺失。2026-12-09 纠正为 `[green]✓[/]`（commit `11fceb7`）。**教训：遇到终端显示异常先查源码字面量，不要先归因字形/编码。** 同类状态前缀在 `config`（13 处）、`project`（1 处）、`skills`（3 处）、`subagents`（3 处）与 chat 压缩资源（2 处）统一为 `[green]✓[/]`，本次未改动，保持既有视觉语言。
-- 仍未落地：run IPC / 非交互通道遇未授权 server 仍会弹浏览器并挂 3 分钟超时（设计目标是不弹窗、该 server 注册失败并给引导）；chat 自动授权场景待回归。
+- 2026-12-12/14 更新：`McpServerConfig.Auth` 字段整体移除（元培拍板：行为已是 auto，再定义显式值很奇怪），HTTP 服务器一律自动协商 OAuth——SDK 1.3.0 `ClientOAuthProvider` 内建 401 协商（WWW-Authenticate → 发现链 → DCR/预注册 → 授权码 → 重试），`SimpleMcpConnectionPool` 判据换 `IsOAuthCapable`（= HTTP 传输），`IsOAuth`/`IsPureStatic`/headers 门控删除；`mcp add/update` 删 `--auth`/`--clear-auth`；存量 JSON 的 auth 值反序列化忽略零迁移。**update 的 transport 切换参数族一致性**（元培拍板）：http 形态（endpoint/headers/oauthScopes）与 stdio 形态（command/args/env）随切换整体清空 + yellow 提示，新形态必备参数缺失报错，不落残缺配置。通道分流方案（chat/run 传 OAuthInteractionMode）被元培否决——chat/run 不是"屏幕前有没有人"的判定依据，OAuth 授权天然是用户在场流程，无人值守的正解是 token 缓存；§6.5 第 1 条遗留项（run 弹浏览器挂 3 分钟）随拍板关闭：弹浏览器 + 3 分钟超时失败即预期行为。实弹 verify-mcp-oauth.ps1 全过（零认证参数 add → auto 首连授权 → 缓存直连 → logout）。desktop 侧（auth 字段可选化 + auto 值消费）另库待做。
 
 ### 千问模型推理能力条目（2026-11-13，方案 A 落地）
 

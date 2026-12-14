@@ -11,8 +11,8 @@ namespace InsightaAI.Agent.Cli.Tests;
 
 /// <summary>
 /// MCP OAuth 命令面契约：
-/// - 子命令/选项、auth/oauthScopes 投影
-/// - transport × auth 矩阵校验（纯函数）
+/// - 子命令/选项、oauthScopes 投影（auth 字段已随 auto 协商移除，2026-12-14）
+/// - transport × oauthScopes 校验（纯函数）
 /// 存储行为（往返/隔离/清理/损坏 fail-closed）由 Agent.Tests 的 SqliteMcpOAuthCredentialStoreTests 覆盖。
 /// </summary>
 public class McpOAuthCommandTests : IDisposable
@@ -41,11 +41,9 @@ public class McpOAuthCommandTests : IDisposable
         Assert.NotNull(update);
         Assert.NotNull(login);
         Assert.NotNull(logout);
-        Assert.Contains(add!.Options, o => HasAlias(o, "--auth"));
-        Assert.Contains(add.Options, o => HasAlias(o, "--oauth-scopes"));
-        Assert.Contains(update!.Options, o => HasAlias(o, "--auth"));
-        Assert.Contains(update.Options, o => HasAlias(o, "--oauth-scopes"));
-        Assert.Contains(update.Options, o => HasAlias(o, "--clear-auth"));
+        Assert.Contains(add!.Options, o => HasAlias(o, "--oauth-scopes"));
+        Assert.Contains(update!.Options, o => HasAlias(o, "--oauth-scopes"));
+        Assert.Contains(update.Options, o => HasAlias(o, "--clear-oauth-scopes"));
         Assert.Contains(login!.Options, o => HasAlias(o, "--timeout"));
         Assert.Contains(login.Options, o => HasAlias(o, "--json"));
         Assert.Contains(logout!.Options, o => HasAlias(o, "--scope"));
@@ -55,17 +53,20 @@ public class McpOAuthCommandTests : IDisposable
     [Fact]
     public void Validate_Matrix_RejectsInvalidCombinations()
     {
-        Assert.Null(McpOAuthValidation.Validate(new McpServerConfig { Name = "s", Transport = "http", Auth = "oauth" }));
-        Assert.Null(McpOAuthValidation.Validate(new McpServerConfig { Name = "s", Transport = "sse", Auth = "oauth" }));
-        Assert.Null(McpOAuthValidation.Validate(new McpServerConfig { Name = "s", Transport = "stdio", Auth = null }));
-        Assert.NotNull(McpOAuthValidation.Validate(new McpServerConfig { Name = "s", Transport = "stdio", Auth = "oauth" }));
-        Assert.NotNull(McpOAuthValidation.Validate(new McpServerConfig { Name = "s", Transport = "http", Auth = "basic" }));
+        Assert.Null(McpOAuthValidation.Validate(new McpServerConfig { Name = "s", Transport = "http", OauthScopes = ["mcp_all"] }));
+        Assert.Null(McpOAuthValidation.Validate(new McpServerConfig { Name = "s", Transport = "sse", OauthScopes = ["mcp_all"] }));
+        Assert.Null(McpOAuthValidation.Validate(new McpServerConfig { Name = "s", Transport = "stdio" }));
+        Assert.Null(McpOAuthValidation.Validate(new McpServerConfig { Name = "s", Transport = "stdio", OauthScopes = null }));
+        Assert.NotNull(McpOAuthValidation.Validate(new McpServerConfig { Name = "s", Transport = "stdio", OauthScopes = ["mcp_all"] }));
     }
 
     [Fact]
-    public void Validate_OAuthAuthValue_IsCaseInsensitive()
+    public void IsOAuthCapable_IsTransportOnly()
     {
-        Assert.Null(McpOAuthValidation.Validate(new McpServerConfig { Name = "s", Transport = "http", Auth = "OAuth" }));
+        // auto 协商：HTTP 即能力，无配置开关；stdio 恒否。
+        Assert.True(McpOAuthValidation.IsOAuthCapable(new McpServerConfig { Name = "s", Transport = "http" }));
+        Assert.True(McpOAuthValidation.IsOAuthCapable(new McpServerConfig { Name = "s", Transport = "SSE" }));
+        Assert.False(McpOAuthValidation.IsOAuthCapable(new McpServerConfig { Name = "s", Transport = "stdio" }));
     }
 
     [Fact]
@@ -79,18 +80,20 @@ public class McpOAuthCommandTests : IDisposable
     }
 
     [Fact]
-    public void ToServerJsonItem_IncludesOAuthFields()
+    public void ToServerJsonItem_IncludesOAuthScopes_NoAuthField()
     {
         var config = new McpServerConfig
         {
-            Name = "datadog", Transport = "http", Endpoint = "https://mcp.datadoghq.com",
-            Auth = "oauth", OauthScopes = ["mcp_all"],
+            Name = "datadog",
+            Transport = "http",
+            Endpoint = "https://mcp.datadoghq.com",
+            OauthScopes = ["mcp_all"],
         };
         var json = JsonSerializer.Serialize(McpCommand.ToServerJsonItem(config),
             new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase });
         using var doc = JsonDocument.Parse(json);
-        Assert.Equal("oauth", doc.RootElement.GetProperty("auth").GetString());
         Assert.Equal("mcp_all", doc.RootElement.GetProperty("oauthScopes")[0].GetString());
+        Assert.False(doc.RootElement.TryGetProperty("auth", out _));
     }
 
     [Fact]
@@ -98,9 +101,10 @@ public class McpOAuthCommandTests : IDisposable
     {
         var item = McpCommand.ToServerJsonItem(new McpServerConfig
         {
-            Name = "legacy", Transport = "http", Endpoint = "https://example.com",
+            Name = "legacy",
+            Transport = "http",
+            Endpoint = "https://example.com",
         });
-        Assert.Null(item.Auth);
         Assert.Null(item.OauthScopes);
         Assert.True(item.Enabled);
     }

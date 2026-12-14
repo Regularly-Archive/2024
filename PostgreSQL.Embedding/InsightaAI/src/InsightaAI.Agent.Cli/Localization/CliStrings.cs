@@ -85,6 +85,9 @@ public static class CliStrings
     public static string McpServerExistsNonInteractiveFormat => Get(nameof(McpServerExistsNonInteractiveFormat));
     public static string McpUpdatedFormat => Get(nameof(McpUpdatedFormat));
     public static string McpStdioHeaderIgnored => Get(nameof(McpStdioHeaderIgnored));
+    public static string McpStdioScopesIgnored => Get(nameof(McpStdioScopesIgnored));
+    public static string McpSwitchedToStdioCleared => Get(nameof(McpSwitchedToStdioCleared));
+    public static string McpSwitchedToHttpCleared => Get(nameof(McpSwitchedToHttpCleared));
     public static string McpListDisabledTag => Get(nameof(McpListDisabledTag));
     public static string McpInvalidTransport => Get(nameof(McpInvalidTransport));
     public static string McpInvalidKeyValuePairFormat => Get(nameof(McpInvalidKeyValuePairFormat));
@@ -94,14 +97,12 @@ public static class CliStrings
     public static string McpTestCapabilitiesFormat => Get(nameof(McpTestCapabilitiesFormat));
     public static string McpTestTimeoutFormat => Get(nameof(McpTestTimeoutFormat));
     public static string McpTestFailedFormat => Get(nameof(McpTestFailedFormat));
-    public static string McpAuthOptionDescription => Get(nameof(McpAuthOptionDescription));
     public static string McpOauthScopesOptionDescription => Get(nameof(McpOauthScopesOptionDescription));
-    public static string McpClearAuthOptionDescription => Get(nameof(McpClearAuthOptionDescription));
+    public static string McpClearOauthScopesOptionDescription => Get(nameof(McpClearOauthScopesOptionDescription));
     public static string McpLoginDescription => Get(nameof(McpLoginDescription));
     public static string McpLogoutDescription => Get(nameof(McpLogoutDescription));
     public static string McpLoginTimeoutOptionDescription => Get(nameof(McpLoginTimeoutOptionDescription));
     public static string McpAuthStdioInvalid => Get(nameof(McpAuthStdioInvalid));
-    public static string McpAuthInvalid => Get(nameof(McpAuthInvalid));
     public static string McpNotOAuth => Get(nameof(McpNotOAuth));
     public static string McpLoginStartingFormat => Get(nameof(McpLoginStartingFormat));
     public static string McpLoginSuccessFormat => Get(nameof(McpLoginSuccessFormat));
@@ -109,7 +110,7 @@ public static class CliStrings
     public static string McpLogoutSuccessFormat => Get(nameof(McpLogoutSuccessFormat));
     public static string McpLogoutNoTokenFormat => Get(nameof(McpLogoutNoTokenFormat));
     public static string McpListFieldAuth => Get(nameof(McpListFieldAuth));
-    public static string McpListAuthHeaders => Get(nameof(McpListAuthHeaders));
+    public static string McpListAuthAuto => Get(nameof(McpListAuthAuto));
     public static string McpListAuthNone => Get(nameof(McpListAuthNone));
     public static string McpTestTimeoutInvalid => Get(nameof(McpTestTimeoutInvalid));
     public static string SkillsDescription => Get(nameof(SkillsDescription));

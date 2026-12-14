@@ -13,47 +13,43 @@ using ModelContextProtocol.Client;
 namespace InsightaAI.Agent.Cli.Tests;
 
 /// <summary>
-/// login/logout 的 auth 门禁：非 OAuth server（headers / stdio）必须拒绝，绝不建连、绝不假成功。
+/// login/logout 的 auth 门禁：stdio 必须拒绝，绝不建连、绝不假成功。
 /// 这是 code review 认定「假成功」缺陷的回归锁定。
+/// auto 协商（2026-12-14）：auth 配置字段已移除，HTTP 传输一律是登录目标。
 /// </summary>
 public class McpLoginGateTests
 {
     [Theory]
-    [InlineData("http", null)]   // 静态 headers：Validate 放行，但不是登录目标
-    [InlineData("stdio", null)]  // stdio 无 auth
-    public void IsOAuth_Rejects_Targets_That_Validate_Allows(string transport, string? auth)
+    [InlineData("http")]
+    [InlineData("HTTP")]
+    [InlineData("Http")]
+    [InlineData("sse")]
+    [InlineData("SSE")]
+    public void IsOAuthCapable_Accepts_Http_Transport_CaseInsensitive(string transport)
     {
-        var config = new McpServerConfig { Name = "s", Transport = transport, Auth = auth };
-
-        // 正是「假成功」缺陷的根源：Validate 对空 auth 让步（合法非 OAuth 配置），
-        // 所以登录判据必须用 IsOAuth，不能复用 Validate == null。
+        var config = new McpServerConfig { Name = "s", Transport = transport };
+        Assert.True(McpOAuthValidation.IsOAuthCapable(config));
         Assert.Null(McpOAuthValidation.Validate(config));
-        Assert.False(McpOAuthValidation.IsOAuth(config));
     }
 
     [Fact]
-    public void IsOAuth_Rejects_Unknown_Auth_Value()
+    public void IsOAuthCapable_Rejects_Stdio()
     {
-        var config = new McpServerConfig { Name = "s", Transport = "http", Auth = "none" };
+        var config = new McpServerConfig { Name = "s", Transport = "stdio" };
 
-        Assert.False(McpOAuthValidation.IsOAuth(config));
+        // 正是「假成功」缺陷的根源：Validate 对无 scopes 的 stdio 让步（合法非 OAuth 配置），
+        // 所以登录判据必须用 IsOAuthCapable，不能复用 Validate == null。
+        Assert.Null(McpOAuthValidation.Validate(config));
+        Assert.False(McpOAuthValidation.IsOAuthCapable(config));
+    }
+
+    [Fact]
+    public void Validate_Rejects_Stdio_With_Scopes()
+    {
+        var config = new McpServerConfig { Name = "s", Transport = "stdio", OauthScopes = ["mcp_all"] };
+
         Assert.NotNull(McpOAuthValidation.Validate(config));
-    }
-
-    [Theory]
-    [InlineData("oauth")]
-    [InlineData("OAuth")]
-    [InlineData("OAUTH")]
-    public void IsOAuth_Accepts_CaseInsensitive(string auth)
-    {
-        var config = new McpServerConfig { Name = "s", Transport = "http", Auth = auth };
-        Assert.True(McpOAuthValidation.IsOAuth(config));
-    }
-
-    [Fact]
-    public void IsOAuth_Is_False_For_Whitespace()
-    {
-        Assert.False(McpOAuthValidation.IsOAuth(new McpServerConfig { Name = "s", Transport = "http", Auth = "  " }));
+        Assert.False(McpOAuthValidation.IsOAuthCapable(config));
     }
 
     [Fact]
@@ -67,6 +63,20 @@ public class McpLoginGateTests
         Assert.Contains(login.Options, o => HasAlias(o, "--timeout"));
         Assert.Contains(login.Options, o => HasAlias(o, "--scope"));
         Assert.Contains(login.Options, o => HasAlias(o, "--json"));
+    }
+
+    [Fact]
+    public void Add_Update_Commands_Do_Not_Expose_Auth_Options()
+    {
+        var root = new McpCommand().Create();
+
+        foreach (var name in new[] { "add", "update" })
+        {
+            var sub = root.Subcommands.First(c => c.Name == name);
+            Assert.DoesNotContain(sub.Options, o => o.Aliases.Contains("--auth") || o.Name == "auth");
+            Assert.DoesNotContain(sub.Options, o => o.Aliases.Contains("--clear-auth") || o.Name == "clear-auth");
+            Assert.Contains(sub.Options, o => o.Aliases.Contains("--oauth-scopes") || o.Name == "oauth-scopes");
+        }
     }
 }
 
@@ -160,8 +170,9 @@ public class McpLoginBehaviorTests : IDisposable
     }
 
     [Fact]
-    public async Task Login_HeadersServer_IsRejected_BeforeConnectionFlow()
+    public async Task Login_AutoHttpServer_RunsFlow_WithoutAuthConfig()
     {
+        // auto 协商（2026-12-14）：HTTP server 无需任何认证配置即是登录目标。
         WriteServer(_globalPath, "svc", HttpServer("https://x.example/mcp"));
         var cmd = CreateCommand();
         var flowStarted = false;
@@ -171,15 +182,17 @@ public class McpLoginBehaviorTests : IDisposable
             return Task.FromResult<IList<McpClientTool>>([]);
         };
 
-        var (_, stderr) = await InvokeAsync(cmd, "mcp login svc --json");
+        var (stdout, _) = await InvokeAsync(cmd, "mcp login svc --json");
 
-        Assert.False(flowStarted);
-        Assert.Contains("\"ok\":false", stderr);
+        Assert.True(flowStarted);
+        Assert.Contains("\"ok\":true", stdout);
     }
 
     [Fact]
     public async Task Login_OAuthServer_RunsFlow_AndReportsSuccess()
     {
+        // 存量配置兼容：auth 字段已从 McpServerConfig 移除，但存量 JSON 中的 auth:"oauth"
+        // 由反序列化忽略，server 行为与 auto 一致。
         WriteServer(_globalPath, "svc", HttpServer("https://x.example/mcp", auth: "oauth"));
         var cmd = CreateCommand();
         McpServerConfig? received = null;
@@ -192,14 +205,14 @@ public class McpLoginBehaviorTests : IDisposable
         var (stdout, _) = await InvokeAsync(cmd, "mcp login svc --json");
 
         Assert.NotNull(received);
-        Assert.Equal("oauth", received!.Auth, ignoreCase: true);
-        Assert.Equal("https://x.example/mcp", received.Endpoint);
+        Assert.Equal("https://x.example/mcp", received!.Endpoint);
         Assert.Contains("\"ok\":true", stdout);
     }
 
     [Fact]
     public async Task Login_StdioWithOAuth_FailsValidation_WithoutFlow()
     {
+        // auth 字段已移除（反序列化忽略），stdio 被拒的原因是 transport 判据而非 auth 校验。
         WriteServer(_globalPath, "svc", new Dictionary<string, object>
         {
             ["transport"] = "stdio",
@@ -268,9 +281,15 @@ public class McpLoginBehaviorTests : IDisposable
     }
 
     [Fact]
-    public async Task Logout_HeadersServer_IsRejected_BeforeStoreAccess()
+    public async Task Logout_StdioServer_IsRejected_BeforeStoreAccess()
     {
-        WriteServer(_globalPath, "svc", HttpServer("https://x.example/mcp"));
+        // auto 协商（2026-12-14）：HTTP server 一律是 logout 目标（auth 字段已移除），
+        // 拒绝路径只剩 stdio——且必须在碰凭据库之前拒绝。
+        WriteServer(_globalPath, "svc", new Dictionary<string, object>
+        {
+            ["transport"] = "stdio",
+            ["command"] = "echo",
+        });
         var cmd = CreateCommand();
         cmd.OAuthStoreFactoryOverride = () => throw new InvalidOperationException("store must not be touched");
 
@@ -306,6 +325,25 @@ public class McpLoginBehaviorTests : IDisposable
         Assert.False((await store.GetTokenStatusAsync(identity)).HasToken);
         Assert.Null(store.LoadState(identity)); // 整行删除：不留无主 DCR client_secret
         Assert.DoesNotContain("svc", File.ReadAllText(_globalPath));
+    }
+
+    [Fact]
+    public async Task Update_ClearOauthScopes_RemovesScopesFromConfig()
+    {
+        // --clear-auth 删除后 scopes 的清空能力由 --clear-oauth-scopes 承接（CLI 侧行为测试）。
+        WriteServer(_globalPath, "svc", new Dictionary<string, object>
+        {
+            ["transport"] = "http",
+            ["endpoint"] = "https://x.example/mcp",
+            ["oauthScopes"] = new[] { "mcp_all" },
+        });
+        var cmd = CreateCommand();
+
+        await InvokeAsync(cmd, "mcp update svc --clear-oauth-scopes");
+
+        var json = File.ReadAllText(_globalPath);
+        Assert.DoesNotContain("mcp_all", json);
+        Assert.Contains("https://x.example/mcp", json); // 其余字段不受影响
     }
 
     private static async Task SeedTokenAsync(

@@ -61,7 +61,9 @@ public class SqliteMcpOAuthCredentialStoreTests : IDisposable
     {
         await _store.CreateTokenCache(Identity).StoreTokensAsync(new TokenContainer
         {
-            TokenType = "Bearer", AccessToken = "access-global", ObtainedAt = DateTimeOffset.UtcNow,
+            TokenType = "Bearer",
+            AccessToken = "access-global",
+            ObtainedAt = DateTimeOffset.UtcNow,
         }, CancellationToken.None);
         _store.SaveState(Identity, new McpOAuthServerState { ClientId = "global-id" });
 
@@ -78,7 +80,9 @@ public class SqliteMcpOAuthCredentialStoreTests : IDisposable
     {
         await _store.CreateTokenCache(Identity).StoreTokensAsync(new TokenContainer
         {
-            TokenType = "Bearer", AccessToken = "access-secret", ObtainedAt = DateTimeOffset.UtcNow,
+            TokenType = "Bearer",
+            AccessToken = "access-secret",
+            ObtainedAt = DateTimeOffset.UtcNow,
         }, CancellationToken.None);
         _store.SaveState(Identity, new McpOAuthServerState { ClientId = "client-id", RedirectPort = 53002 });
 

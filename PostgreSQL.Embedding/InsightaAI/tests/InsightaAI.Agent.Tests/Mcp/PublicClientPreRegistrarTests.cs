@@ -39,7 +39,6 @@ public sealed class PublicClientPreRegistrarTests
             Name = "atlassian",
             Transport = "http",
             Endpoint = "https://mcp.test/v2/mcp",
-            Auth = "oauth",
         };
 
         var state = await registrar.TryRegisterAsync(config, 53747, CancellationToken.None);
@@ -298,7 +297,6 @@ public sealed class PublicClientPreRegistrarTests
         Name = "probe-server",
         Transport = "http",
         Endpoint = "https://mcp.test/v2/mcp",
-        Auth = "oauth",
     };
 
     private static HttpResponseMessage Challenge(string resourceMetadataUri)

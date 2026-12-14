@@ -59,14 +59,15 @@ try {
     if (-not $ready) { Write-Fail "mock not ready" }
     Write-Pass 'mock ready'
 
-    Write-Step 'mcp add --auth oauth'
+    Write-Step 'mcp add (zero auth params - auto negotiation)'
     $r = Invoke-Cli @('mcp', 'add', $serverName, '--transport', 'http',
-        '--url', 'http://127.0.0.1:5402/mcp', '--auth', 'oauth', '--oauth-scopes', 'mcp_all')
+        '--url', 'http://127.0.0.1:5402/mcp', '--oauth-scopes', 'mcp_all')
     if ($r.Code -ne 0) { Write-Fail "mcp add failed" }
     $config = Get-Content $mcpConfig -Raw | ConvertFrom-Json
-    if ($config.servers.$serverName.auth -ne 'oauth') { Write-Fail "auth field missing" }
+    # auth 字段已移除（auto 协商缺省）：add 不再产生 auth 键，oauthScopes 保留。
+    if ($null -ne $config.servers.$serverName.auth) { Write-Fail "auth field should not exist (removed)" }
     if ($config.servers.$serverName.oauthScopes -ne 'mcp_all') { Write-Fail "oauthScopes missing" }
-    Write-Pass 'mcp.json auth/oauthScopes persisted'
+    Write-Pass 'mcp.json persisted (no auth field, oauthScopes kept)'
 
     Write-Step 'mcp login (first: DCR + PKCE + token)'
     $r = Invoke-Cli @('mcp', 'login', $serverName, '--timeout', '60')
@@ -94,10 +95,10 @@ try {
     if ($r.Code -ne 0 -or $r.Text.Trim() -ne ('{"ok":true,"server":"' + $serverName + '"}')) { Write-Fail "login --json shape" }
     Write-Pass 'login --json shape'
 
-    Write-Step 'mcp list auth column'
+    Write-Step 'mcp list auth column (auto)'
     $r = Invoke-Cli @('mcp', 'list')
-    if ($r.Code -ne 0 -or $r.Text -notmatch 'oauth') { Write-Fail "mcp list failed" }
-    Write-Pass 'mcp list shows oauth'
+    if ($r.Code -ne 0 -or $r.Text -notmatch 'auto') { Write-Fail "mcp list failed" }
+    Write-Pass 'mcp list shows auto'
 
     Write-Step 'mcp logout (tokens cleared, state kept)'
     $r = Invoke-Cli @('mcp', 'logout', $serverName)

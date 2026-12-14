@@ -73,7 +73,6 @@ public class McpCommand
         headerOption.AllowMultipleArgumentsPerToken = true;
         var forceOption = new Option<bool>("--force", CliStrings.McpForceOptionDescription);
 
-        var addAuthOption = new Option<string?>("--auth", CliStrings.McpAuthOptionDescription);
         var addOauthScopesOption = new Option<string[]>("--oauth-scopes", () => Array.Empty<string>(), CliStrings.McpOauthScopesOptionDescription);
         addOauthScopesOption.AllowMultipleArgumentsPerToken = true;
 
@@ -87,7 +86,6 @@ public class McpCommand
         addCommand.AddOption(envOption);
         addCommand.AddOption(headerOption);
         addCommand.AddOption(forceOption);
-        addCommand.AddOption(addAuthOption);
         addCommand.AddOption(addOauthScopesOption);
 
         addCommand.SetHandler(async ctx =>
@@ -104,7 +102,6 @@ public class McpCommand
                 parse.GetValueForOption(headerOption) ?? [],
                 parse.GetValueForOption(forceOption),
                 parse.GetValueForOption(addScopeOption),
-                parse.GetValueForOption(addAuthOption),
                 parse.GetValueForOption(addOauthScopesOption) ?? []);
             if (Environment.ExitCode != 0) ctx.ExitCode = Environment.ExitCode;
         });
@@ -140,10 +137,9 @@ public class McpCommand
         var updateClearHeaderOption = new Option<bool>("--clear-header", CliStrings.McpClearHeaderOptionDescription);
         var updateEnabledOption = new Option<bool?>("--enabled", CliStrings.McpEnabledOptionDescription);
         var updateScopeOption = new Option<string?>("--scope", CliStrings.ScopeOptionDescriptionWithDefault);
-        var updateAuthOption = new Option<string?>("--auth", CliStrings.McpAuthOptionDescription);
         var updateOauthScopesOption = new Option<string[]>("--oauth-scopes", () => Array.Empty<string>(), CliStrings.McpOauthScopesOptionDescription);
         updateOauthScopesOption.AllowMultipleArgumentsPerToken = true;
-        var updateClearAuthOption = new Option<bool>("--clear-auth", CliStrings.McpClearAuthOptionDescription);
+        var updateClearOauthScopesOption = new Option<bool>("--clear-oauth-scopes", CliStrings.McpClearOauthScopesOptionDescription);
 
         updateCommand.AddArgument(updateNameArgument);
         updateCommand.AddOption(updateTransportOption);
@@ -157,9 +153,8 @@ public class McpCommand
         updateCommand.AddOption(updateClearHeaderOption);
         updateCommand.AddOption(updateEnabledOption);
         updateCommand.AddOption(updateScopeOption);
-        updateCommand.AddOption(updateAuthOption);
         updateCommand.AddOption(updateOauthScopesOption);
-        updateCommand.AddOption(updateClearAuthOption);
+        updateCommand.AddOption(updateClearOauthScopesOption);
 
         updateCommand.SetHandler(async ctx =>
         {
@@ -177,9 +172,8 @@ public class McpCommand
                 parse.GetValueForOption(updateClearHeaderOption),
                 parse.GetValueForOption(updateEnabledOption),
                 parse.GetValueForOption(updateScopeOption),
-                parse.GetValueForOption(updateAuthOption),
                 parse.GetValueForOption(updateOauthScopesOption) ?? [],
-                parse.GetValueForOption(updateClearAuthOption));
+                parse.GetValueForOption(updateClearOauthScopesOption));
             if (Environment.ExitCode != 0) ctx.ExitCode = Environment.ExitCode;
         });
 
@@ -336,13 +330,10 @@ public class McpCommand
                             .Where(part => !string.IsNullOrWhiteSpace(part)))
                     : server.Endpoint ?? "";
 
-                // Auth 列只显示配置原值（当前取值仅 oauth），不查询 token 运行时状态：
-                // 过期/可刷新是凭据库细节，list 是配置视图，额外开库只为一列提示不值得。
-                var authText = !string.IsNullOrWhiteSpace(server.Auth)
-                    ? server.Auth
-                    : server.Headers is { Count: > 0 }
-                        ? CliStrings.McpListAuthHeaders
-                        : CliStrings.McpListAuthNone;
+                // Auth 列按三态语义显示（mcp-oauth-auth-design.md §7.4）：oauth/headers 显示配置原值，
+                // auth 缺省的 HTTP server 显示 auto（自动协商是缺省能力），其余（stdio）显示 -。
+                // 不查询 token 运行时状态：过期/可刷新是凭据库细节，list 是配置视图，额外开库只为一列提示不值得。
+                var authText = ResolveAuthDisplay(server) ?? CliStrings.McpListAuthNone;
 
                 table.AddRow(
                     new Text(server.Enabled == false
@@ -374,7 +365,6 @@ public class McpCommand
         string[] headers,
         bool force,
         string? scope,
-        string? auth,
         string[] oauthScopes)
     {
         var targetScope = scope ?? "global";
@@ -412,14 +402,9 @@ public class McpCommand
             return;
         }
 
-        // OAuth requires the http transport; the only accepted value is "oauth".
-        var authValue = NormalizeAuth(auth);
-        if (authValue == "invalid")
-        {
-            WriteError(CliStrings.McpAuthInvalid);
-            return;
-        }
-        if (authValue == "oauth" && transportValue != "http")
+        // OAuth 协商是 HTTP 服务器的缺省行为（mcp-oauth-auth-design.md §7.1，auth 字段已移除）；
+        // oauthScopes 是唯一残留的认证配置，仅对 http 有意义。
+        if (transportValue != "http" && oauthScopes.Length > 0)
         {
             WriteError(CliStrings.McpAuthStdioInvalid);
             return;
@@ -454,8 +439,7 @@ public class McpCommand
                 : null,
             Endpoint = transportValue == "http" ? url : null,
             Headers = transportValue == "http" && headerDict.Count > 0 ? headerDict : null,
-            Auth = authValue == "oauth" ? "oauth" : null,
-            OauthScopes = authValue == "oauth" && oauthScopes.Length > 0 ? oauthScopes : null,
+            OauthScopes = transportValue == "http" && oauthScopes.Length > 0 ? oauthScopes : null,
             Env = envDict.Count > 0 ? envDict : null,
             Description = description
         };
@@ -484,9 +468,8 @@ public class McpCommand
         bool clearHeaders,
         bool? enabled,
         string? scope,
-        string? auth,
         string[] oauthScopes,
-        bool clearAuth)
+        bool clearOauthScopes)
     {
         var targetScope = scope ?? "global";
         var provider = new JsonMcpServerProvider(
@@ -510,41 +493,60 @@ public class McpCommand
             }
         }
 
-        // OAuth merge: --clear-auth wins, then explicit --auth, otherwise keep the old value; stdio forbids oauth.
-        string? authValue;
-        string[]? oauthScopesValue;
-        if (clearAuth)
+        // Transport 参数族整体一致性（2026-12-14 元培拍板）：切换 transport 时对方形态的专属字段
+        // 自动清空，新形态的必备参数缺失则报错——不允许残缺配置（无 command 的 stdio /
+        // 无 endpoint 的 http）落盘。http 形态 = endpoint/headers/oauthScopes；stdio 形态 = command/args/env。
+        var transportChanged = !string.Equals(transportValue, existing.Transport, StringComparison.Ordinal);
+        if (transportChanged)
         {
-            authValue = null;
-            oauthScopesValue = null;
+            var missingRequirement = transportValue == "stdio"
+                ? string.IsNullOrWhiteSpace(command) ? CliStrings.McpStdioCommandRequired : null
+                : string.IsNullOrWhiteSpace(url) ? CliStrings.McpHttpUrlRequired : null;
+            if (missingRequirement is not null)
+            {
+                WriteError(missingRequirement);
+                return;
+            }
+
+            var clearedFields = transportValue == "stdio"
+                ? CliStrings.McpSwitchedToStdioCleared
+                : CliStrings.McpSwitchedToHttpCleared;
+            AnsiConsole.MarkupLine($"[yellow]{clearedFields}[/]");
         }
-        else if (auth != null)
+
+        // 显式给的 --oauth-scopes 只对 http 有意义（对齐 add：stdio + scopes 直接报错）。
+        if (transportValue != "http" && oauthScopes.Length > 0)
         {
-            authValue = NormalizeAuth(auth);
-            if (authValue == "invalid")
+            WriteError(CliStrings.McpAuthStdioInvalid);
+            return;
+        }
+
+        // Scopes merge：--clear-oauth-scopes 优先（对齐 clear-env 先例：clear 时显式 --oauth-scopes 被忽略），
+        // 否则显式 --oauth-scopes 覆盖，再否则保留旧值；stdio 下清空（含切换场景的旧值残留）。
+        string[]? oauthScopesValue;
+        if (transportValue != "http")
+        {
+            oauthScopesValue = null;
+            if (existing.OauthScopes is { Length: > 0 } && !transportChanged)
             {
-                WriteError(CliStrings.McpAuthInvalid);
-                return;
+                AnsiConsole.MarkupLine($"[yellow]{CliStrings.McpStdioScopesIgnored}[/]");
             }
-            if (authValue == "oauth" && transportValue != "http")
-            {
-                WriteError(CliStrings.McpAuthStdioInvalid);
-                return;
-            }
-            oauthScopesValue = oauthScopes.Length > 0 ? oauthScopes : existing.OauthScopes;
+        }
+        else if (clearOauthScopes)
+        {
+            oauthScopesValue = null;
         }
         else
         {
-            authValue = existing.Auth;
             oauthScopesValue = oauthScopes.Length > 0 ? oauthScopes : existing.OauthScopes;
         }
 
-        // Post-merge matrix validation: covers the "keep old auth but switch transport to stdio" path.
+        // Post-merge matrix validation: covers the "keep old scopes but switch transport to stdio" path.
         var mergedValidation = McpOAuthValidation.Validate(new McpServerConfig
         {
             Name = name,
             Transport = transportValue,
-            Auth = authValue,
+            OauthScopes = oauthScopesValue,
         });
         if (mergedValidation is not null)
         {
@@ -587,16 +589,19 @@ public class McpCommand
         var config = existing with
         {
             Transport = transportValue,
-            Command = command ?? existing.Command,
-            Args = args != null
-                ? args.Split(' ', StringSplitOptions.RemoveEmptyEntries)
-                : existing.Args,
-            Endpoint = url ?? existing.Endpoint,
+            // 对方形态专属字段随 transport 清空（提示见 transportChanged 分支）：
+            // stdio 形态 = command/args/env；http 形态 = endpoint/headers/oauthScopes。
+            Command = transportValue == "stdio" ? (command ?? existing.Command) : null,
+            Args = transportValue == "stdio"
+                ? (args != null
+                    ? args.Split(' ', StringSplitOptions.RemoveEmptyEntries)
+                    : existing.Args)
+                : null,
+            Endpoint = transportValue == "http" ? (url ?? existing.Endpoint) : null,
             Description = description ?? existing.Description,
-            Env = envValue,
+            Env = transportValue == "http" && transportChanged ? null : envValue,
             Headers = transportValue == "http" ? headerValue : null,
-            Auth = authValue,
-            OauthScopes = authValue == "oauth" ? oauthScopesValue : null,
+            OauthScopes = oauthScopesValue,
             Enabled = enabled ?? existing.Enabled
         };
 
@@ -626,14 +631,6 @@ public class McpCommand
         {
             AnsiConsole.MarkupLine($"[red]{CliStrings.ErrorPrefix}: {message}[/]");
         }
-    }
-
-    /// <summary>Normalizes auth input: null/empty = no auth, "oauth" = OAuth, anything else = "invalid" for the caller to report.</summary>
-    private static string? NormalizeAuth(string? auth)
-    {
-        if (string.IsNullOrWhiteSpace(auth)) return null;
-        var value = auth.Trim().ToLowerInvariant();
-        return value is "oauth" or "none" or "" ? (value == "oauth" ? "oauth" : null) : "invalid";
     }
 
     private static string NormalizeTransport(string transport) => transport.ToLowerInvariant() switch
@@ -695,7 +692,7 @@ public class McpCommand
     }
 
     /// <summary>
-    /// OAuth authorization entry: locate config, require auth=oauth, then run the flow until tools/list succeeds.
+    /// OAuth authorization entry: locate config, require OAuth-capable (auto or auth=oauth), then run the flow until tools/list succeeds.
     /// </summary>
     private async Task LoginAsync(string name, string? scope, int timeoutSeconds, bool json)
     {
@@ -708,10 +705,11 @@ public class McpCommand
 
         var config = resolved.Value.Config;
 
-        // Two separate gates: IsOAuth answers "is this an OAuth target" (blank auth = static headers,
-        // not a login target), Validate answers "is the transport x auth combination legal".
-        // Reusing Validate alone would treat headers/stdio servers as loginable and fake success.
-        if (!McpOAuthValidation.IsOAuth(config))
+        // Two separate gates: IsOAuthCapable answers "would this server ever run an OAuth flow"
+        // (auto servers are loginable; static/stdio are not), Validate answers "is the transport
+        // x auth combination legal". Reusing Validate alone would treat stdio servers as
+        // loginable and fake success. (auto semantics: mcp-oauth-auth-design.md §7.4)
+        if (!McpOAuthValidation.IsOAuthCapable(config))
         {
             WriteError(CliStrings.Format("McpNotOAuth", Markup.Escape(name)), json);
             return;
@@ -764,7 +762,7 @@ public class McpCommand
         }
 
         var config = resolved.Value.Config;
-        if (!McpOAuthValidation.IsOAuth(config))
+        if (!McpOAuthValidation.IsOAuthCapable(config))
         {
             WriteError(CliStrings.Format("McpNotOAuth", Markup.Escape(name)), json);
             return;
@@ -803,10 +801,10 @@ public class McpCommand
 
             // 配置即将消失：按身份键整行删除（token + 端口 + DCR client_secret）。
             // 只清 token 会把 client_secret 留成无主凭据；删除后 logout 也再无从派生身份键。
-            // 判据比 logout（仅 IsOAuth）多一道 Validate null：remove 必须以完整配置派生精确身份键
+            // 判据比 logout（仅 IsOAuthCapable）多一道 Validate null：remove 必须以完整配置派生精确身份键
             // 才动手清凭据；logout 无此要求——stdio+oauth 残缺组合仍按同一身份算法清除，
             // 语义无害。两处判据差异是有意为之，勿「统一」（防分叉注释）。
-            if (McpOAuthValidation.IsOAuth(existing) && McpOAuthValidation.Validate(existing) is null)
+            if (McpOAuthValidation.IsOAuthCapable(existing) && McpOAuthValidation.Validate(existing) is null)
             {
                 // 循环内懒构造并复用：无 OAuth server 不开库，多 scope 同时命中只建一次。
                 oauthStore ??= ResolveOAuthStore();
@@ -851,8 +849,8 @@ public class McpCommand
         var stopwatch = Stopwatch.StartNew();
         try
         {
-            // 非 OAuth 服务器不需要凭据库：避免只为一次握手就打开 insighta.db 并写 WAL。
-            var oauthStore = McpOAuthValidation.IsOAuth(config) ? ResolveOAuthStore() : null;
+            // 非 OAuth-capable 服务器（stdio / 纯静态）不需要凭据库：避免只为一次握手就打开 insighta.db 并写 WAL。
+            var oauthStore = McpOAuthValidation.IsOAuthCapable(config) ? ResolveOAuthStore() : null;
             await using var pool = oauthStore is null
                 ? new SimpleMcpConnectionPool()
                 : new SimpleMcpConnectionPool(oauthStore, oauthStore);
@@ -949,7 +947,20 @@ public class McpCommand
     }
 
     /// <summary>
+    /// Auth display value shared by the list table and the JSON projection (mcp-oauth-auth-design.md §7.4):
+    /// "auto" for HTTP servers (OAuth negotiation is the unconditional default capability since the auth
+    /// field was removed), null for stdio. Configuration view only — token state lives in <c>mcp test</c>.
+    /// </summary>
+    public static string? ResolveAuthDisplay(McpServerConfig server)
+    {
+        var isHttp = string.Equals(server.Transport, "http", StringComparison.OrdinalIgnoreCase) ||
+                     string.Equals(server.Transport, "sse", StringComparison.OrdinalIgnoreCase);
+        return isHttp ? "auto" : null;
+    }
+
+    /// <summary>
     /// Projects McpServerConfig to its JSON shape (Env/Headers pass through verbatim; redaction stays with the result pipeline/UI).
+    /// auth 字段已移除（auto 协商缺省，mcp-oauth-auth-design.md §7.1），不再出现在 JSON 契约中。
     /// </summary>
     public static McpServerJsonItem ToServerJsonItem(McpServerConfig server) => new(
         server.Name,
@@ -961,7 +972,6 @@ public class McpCommand
         server.Endpoint,
         server.Headers,
         server.Enabled ?? true,
-        server.Auth,
         server.OauthScopes);
 
     private static void WriteSimpleJsonResult(bool ok, string name)
@@ -977,6 +987,8 @@ public sealed record McpScopeJson(string Scope, string Path, IReadOnlyList<McpSe
 
 /// <summary>
 /// Server item contract of the mcp list --json output.
+/// auth 字段已随 auto 协商移除（mcp-oauth-auth-design.md §7.1）：desktop 按缺少该字段处理，
+/// 认证形态可由 ResolveAuthDisplay 同款规则（http = auto）推导。
 /// </summary>
 public sealed record McpServerJsonItem(
     string Name,
@@ -988,7 +1000,6 @@ public sealed record McpServerJsonItem(
     string? Endpoint,
     IReadOnlyDictionary<string, string>? Headers,
     bool Enabled = true,
-    string? Auth = null,
     string[]? OauthScopes = null);
 
 /// <summary>

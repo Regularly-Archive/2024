@@ -32,12 +32,9 @@ public record McpServerConfig
     public Dictionary<string, string>? Headers { get; init; }
 
     /// <summary>
-    /// HTTP 模式：认证方式（null/缺省 = 非认证场景，走静态 Headers；"oauth" = 显式 OAuth 授权码 + PKCE）
-    /// </summary>
-    public string? Auth { get; init; }
-
-    /// <summary>
-    /// HTTP OAuth 模式：请求的 scope 列表（null/空 = 不传 scope，由授权服务器默认决定）。
+    /// HTTP 模式：可选 scope 列表（null/空 = 不传 scope，由授权服务器默认决定）。
+    /// OAuth 协商本身无需配置——HTTP 服务器缺省自动协商（mcp-oauth-auth-design.md §7.1，
+    /// auth 字段已于 2026-12-14 移除，存量配置中的 auth 值由 JSON 反序列化忽略，零迁移）。
     /// JSON 键显式钉为 oauthScopes：全局 SnakeCaseLower 策略会把 OAuthScopes 拆成 o_auth_scopes。
     /// </summary>
     [JsonPropertyName("oauthScopes")]

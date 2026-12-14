@@ -965,14 +965,11 @@
   <data name="McpTestTimeoutInvalid" xml:space="preserve">
     <value>--timeout must be a positive integer</value>
   </data>
-  <data name="McpAuthOptionDescription" xml:space="preserve">
-    <value>Authentication mode: oauth (authorization code + PKCE). Omit for unauthenticated servers.</value>
-  </data>
   <data name="McpOauthScopesOptionDescription" xml:space="preserve">
     <value>OAuth scopes (repeatable, e.g. --oauth-scopes mcp_all). Omit to use server-advertised scopes.</value>
   </data>
-  <data name="McpClearAuthOptionDescription" xml:space="preserve">
-    <value>Clear auth mode (revert to unauthenticated/static headers).</value>
+  <data name="McpClearOauthScopesOptionDescription" xml:space="preserve">
+    <value>Clear OAuth scopes.</value>
   </data>
   <data name="McpLoginDescription" xml:space="preserve">
     <value>Authorize an OAuth MCP server via browser (loopback callback).</value>
@@ -984,13 +981,19 @@
     <value>Authorization wait timeout in seconds (default: 180).</value>
   </data>
   <data name="McpAuthStdioInvalid" xml:space="preserve">
-    <value>OAuth is only supported for http transport.</value>
+    <value>The oauthScopes field only applies to http transport.</value>
   </data>
-  <data name="McpAuthInvalid" xml:space="preserve">
-    <value>Invalid --auth value. Supported: oauth.</value>
+  <data name="McpStdioScopesIgnored" xml:space="preserve">
+    <value>Cleared oauthScopes: it only applies to http transport.</value>
+  </data>
+  <data name="McpSwitchedToStdioCleared" xml:space="preserve">
+    <value>Switched to stdio: cleared http-only fields (endpoint, headers, oauthScopes).</value>
+  </data>
+  <data name="McpSwitchedToHttpCleared" xml:space="preserve">
+    <value>Switched to http: cleared stdio-only fields (command, args, env).</value>
   </data>
   <data name="McpNotOAuth" xml:space="preserve">
-    <value>Server &apos;{0}&apos; is not configured with auth=oauth.</value>
+    <value>Server &apos;{0}&apos; does not use OAuth (stdio transport); nothing to log in or out.</value>
   </data>
   <data name="McpLoginStartingFormat" xml:space="preserve">
     <value>Verifying MCP server &apos;{0}&apos; authorization (browser opens only if required)...</value>
@@ -1010,8 +1013,8 @@
   <data name="McpListFieldAuth" xml:space="preserve">
     <value>Auth</value>
   </data>
-  <data name="McpListAuthHeaders" xml:space="preserve">
-    <value>headers</value>
+  <data name="McpListAuthAuto" xml:space="preserve">
+    <value>auto</value>
   </data>
   <data name="McpListAuthNone" xml:space="preserve">
     <value>-</value>
