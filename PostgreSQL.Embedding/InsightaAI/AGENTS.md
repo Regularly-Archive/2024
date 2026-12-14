@@ -461,6 +461,10 @@ Default IPC run 派生的任何子进程都不得继承宿主 stdin：spawn 必�
 
 Agent 服务生命周期已明确：当前 Agent 私有 Provider 只支持 Singleton 和 Transient，不支持 Scoped；约定见 `docs/architecture/agent-service-lifetime.md`。
 
+## 并行开发约定：git worktree 自动隔离（2026-12 实验，元培拍板）
+
+同一仓库检测到多个会话 / agent 同时工作时，若环境支持 git，**自动切换到一个新的 worktree 再动工**（新工作树 + 新分支），以目录级隔离减少冲突、支持并行处理——每个会话在各自工作树内改动、验证、提交，互不覆盖对方的未提交状态。**适用边界：仅当多个会话 / agent 的任务相互独立时**；任务有依赖或需要共享未提交状态时，仍应在同一工作区串行协作，不强行拆 worktree。该约定是现有分支纪律（新功能一律开新分支）在多会话并行场景下的目录级延伸，也是 inbox / 多智能体编排方向（agent 间并行作业）在文件系统层的先导实验。
+
 ## 最近验证
 
 - 2026-12-04：Memory P5 项目内化收口——构建 0 错误 / 全量 636 全绿（Agent.Tests，含 M1/M2 回归 4 项）/ lint EXIT=0。pi 三路并行 review（memory 存储 / 注入链 / 测试文档）4 Major 全修：ApplyProfile 继承 ProjectId、绑定决策挪进 SaveMemoryAsync（分类后）、get_user_profile 去参、孤儿 Team 行清理（1 删 2 转 User）。实弹三链路独立进程验证：save 中文 tags 原样落库 / 新会话 search_memory 命中（score 0.89）/ update_memory 按 id 原地更新无重复。存量库手动迁移（DROP COLUMN + idx_memory_team 重建）完成。**教训记录**：①「测试全绿 ≠ 设计正确」——M1 属性传递缺失在绿测试下藏了一天；②SQLite DROP COLUMN 遇索引引用直接报错（我先判断反了，被元培实跑纠正）；③`git add -A` 在父仓多嵌入仓库环境会误 stage gitlink。
