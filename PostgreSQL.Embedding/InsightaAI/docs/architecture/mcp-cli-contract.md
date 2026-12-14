@@ -216,9 +216,9 @@ insighta mcp test <name> [--scope global|project] [--timeout <seconds>] [--json]
 
 - **复用现有设施**：`IMcpConnectionPool.GetConnectionAsync(config, ct)`（src/InsightaAI.Agent/Mcp/，底层 ModelContextProtocol SDK）——连接/握手全在池内，CLI 侧零协议代码；命令结束 dispose 池即断开连接。
 - **scope 缺省语义**：双 scope 检索，project 命中优先（与内核"就近生效"一致）；`--scope` 显式限定单 scope；两 scope 均未命中 = WriteError 非零退出。
-- **超时**：`--timeout` 秒数，缺省 15（stdio server 冷启动如 npx 拉包较慢）；超时/连接失败/协议异常均 WriteError + 非零退出，错误原文回传。
+- **超时**：`--timeout` 秒数，缺省 15（stdio server 冷启动如 npx 拉包较慢）；超时/连接失败/协议异常均非零退出并回传错误原文（`--json` 时的输出形态见 §8.4）。
 - **成功语义**：exit 0；验证深度 = initialize 握手（不做 tools/list）；人类可读输出 ✓ + 能力域一行，`--json` 输出 `{name, scope, transport, capabilities:[域], state:"connected", elapsedMs}`。
-- **失败形态**：沿用退出码约定（非零 + stderr），不在 JSON 里表达失败——desktop 靠 exit code 判断（对齐 §7.2）。
+- **失败形态**（旧契约，已被 §8.4 取代）：原为「非零退出 + stderr 纯文本，不在 JSON 里表达失败」——desktop 拿不到结构化错误原因（insighta-model-test.md §7 拍板回头改，2026-12-14 落地）。
 - **消费方**：desktop McpPanel 行级"测试连接"按钮（已随 M2 落地），与 provider 侧 `config model test` 同构。
 
 ### 8.3 实现落定（2026-10-26）
@@ -227,6 +227,28 @@ insighta mcp test <name> [--scope global|project] [--timeout <seconds>] [--json]
 - **输出形态**（轻量化定稿）：`--json` = `{name, scope, transport, capabilities, state:"connected", elapsedMs}`；人类可读 = ✓ 连接成功（scope）+ 能力域一行
 - **进程清理**：`await using` dispose 连接池，SDK 关停 stdio 进程；超时实弹（npx 冷启动）未见进程残留
 - **实弹覆盖（2026-10-26，轻量版复验）**：http 成功（amap，capabilities ["tools","logging"]，elapsedMs 423）、stdio 成功（antv，capabilities ["tools"]）、连接失败（错误原文含 stderr tail，exit 1）、超时（npx 冷启动，exit 1）、未命中（exit 1）、`--timeout 0` 校验（exit 1）；`dotnet test` CLI.Tests 141/141 通过
+
+### 8.4 失败 JSON 契约（2026-12-14，feat/mcp-test-failure-json）
+
+`--json` 时失败与成功**共用同一 schema、同一 stdout 通道**（对齐 `config model test` 先例，元培拍板「state + message 作为失败的最小 schema」）：
+
+```json
+{
+  "name": "luckin_coffee",
+  "scope": "global",
+  "transport": "http",
+  "capabilities": [],
+  "state": "failed",
+  "elapsedMs": 312,
+  "message": "initial HTTP 401: {\"message\":\"访问令牌无效或已过期\"}; then: Response status code does not indicate success: 403 (Forbidden) ..."
+}
+```
+
+- **state 三态**：`connected`（exit 0，message 为空串）/ `timeout` / `failed`（exit 1）
+- **前置校验失败同契约**：`--timeout` 非法 / server 未命中也输出失败 JSON（exit 1）；config 未 resolve，`transport` 填 `"unknown"`（desktop 投影兜底归 stdio）、`elapsedMs` 0
+- **message**：失败时为错误原文。auto 协商路径下发现链失败会遮蔽根因（瑞幸事件：token 过期的 401 被 openresty 对 `/.well-known/*` 探测的 403 遮蔽），捕获到原始 401 时 message 以 `initial HTTP 401: {响应正文截断500字符}; then: {SDK异常}` 形态前置真实根因（元培拍板：原始 401 直接拼进 message，不做结构化 attempts 数组）
+- **实现**：`McpAuthProbeHandler`（透传型 DelegatingHandler，只观察不拦截）挂在 OAuth 路径（http 传输）的传输 HttpClient 上（SDK `HttpClientTransport` 4 参构造 `ownsHttpClient: true`）；连接池按连接键留存探测记录（`SimpleMcpConnectionPool.TryGetInitialAuthFailure`），下次建连成功即清除；stdio 路径零改动
+- **非 JSON 模式**：保持红字输出不变（超时/失败文案同旧契约）
 
 ## 9. OAuth 命令面增补（2026-12-08 实施）
 

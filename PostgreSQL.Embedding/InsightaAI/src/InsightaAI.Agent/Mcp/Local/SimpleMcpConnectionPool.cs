@@ -16,6 +16,10 @@ public class SimpleMcpConnectionPool : IMcpConnectionPool
 
     private readonly ConcurrentDictionary<string, ConnectionEntry> _connections = new();
     private readonly ConcurrentDictionary<string, IList<McpClientTool>> _toolCache = new();
+
+    // 建连失败时若捕获到原始 401（auto 协商发现链遮蔽根因，见 McpAuthProbe），按连接键留存
+    // 供 mcp test 等诊断方读取；下次建连成功时移除。上限 = 失败过的 server 数，无需额外清理。
+    private readonly ConcurrentDictionary<string, McpAuthProbe> _authProbes = new();
     private readonly IMcpTokenCacheFactory? _tokenCacheFactory;
     private readonly IMcpOAuthStateStore? _oauthStateStore;
     private readonly ILoggerFactory? _loggerFactory;
@@ -293,16 +297,42 @@ public class SimpleMcpConnectionPool : IMcpConnectionPool
         // 缓存命中直连、401 由 SDK 内建协商升级；auth 配置字段已移除（元培拍板 2026-12-14）。
         var isOAuth = McpOAuthValidation.IsOAuthCapable(config);
         OAuthListenerLease? lease = isOAuth ? await AcquireOAuthLeaseAsync(config, cancellationToken).ConfigureAwait(false) : null;
+        HttpClient? probeHttpClient = null;
+        var probe = new McpAuthProbe();
         try
         {
-            IClientTransport transport = config.Transport.ToLower() switch
+            IClientTransport transport;
+            if (isOAuth)
             {
-                "stdio" => CreateStdioTransport(config),
-                "http" or "sse" => CreateHttpTransport(config, lease),
-                _ => throw new ArgumentException($"Unsupported transport type: {config.Transport}")
-            };
+                // 401 探测 handler 只挂在 OAuth 路径：auto 协商下发现链失败会遮蔽原始 401，
+                // stdio / 无 OAuth 路径没有 401 语义，保持 SDK 默认行为零开销。
+                probeHttpClient = new HttpClient(new McpAuthProbeHandler(probe));
+                transport = CreateHttpTransport(config, lease, probeHttpClient);
+            }
+            else
+            {
+                transport = config.Transport.ToLower() switch
+                {
+                    "stdio" => CreateStdioTransport(config),
+                    "http" or "sse" => CreateHttpTransport(config, lease, probeHttpClient),
+                    _ => throw new ArgumentException($"Unsupported transport type: {config.Transport}")
+                };
+            }
 
-            return await McpClient.CreateAsync(transport, options, cancellationToken: cancellationToken);
+            var client = await McpClient.CreateAsync(transport, options, cancellationToken: cancellationToken);
+            _authProbes.TryRemove(ConnectionKey(config), out _);
+            return client;
+        }
+        catch
+        {
+            if (probe.HasUnauthorizedFailure)
+            {
+                _authProbes[ConnectionKey(config)] = probe;
+            }
+
+            // 建连失败时 SDK 尚未接管 ownsHttpClient:true 的实例；显式释放（幂等）。
+            probeHttpClient?.Dispose();
+            throw;
         }
         finally
         {
@@ -326,7 +356,8 @@ public class SimpleMcpConnectionPool : IMcpConnectionPool
         });
     }
 
-    private IClientTransport CreateHttpTransport(McpServerConfig config, OAuthListenerLease? lease)
+    private IClientTransport CreateHttpTransport(
+        McpServerConfig config, OAuthListenerLease? lease, HttpClient? httpClient)
     {
         if (string.IsNullOrEmpty(config.Endpoint))
         {
@@ -346,7 +377,27 @@ public class SimpleMcpConnectionPool : IMcpConnectionPool
             options.OAuth = lease.Options;
         }
 
-        return new HttpClientTransport(options);
+        // ownsHttpClient:true：连接成功后由 SDK 随 transport 释放；建连失败的释放由 CreateClientAsync 兜底。
+        // httpClient 为 null 时保持 SDK 默认构造（无 401 探测路径不经过此参数）。
+        return httpClient is not null
+            ? new HttpClientTransport(options, httpClient, loggerFactory: null, ownsHttpClient: true)
+            : new HttpClientTransport(options);
+    }
+
+    /// <summary>
+    /// 读取建连失败时捕获的原始 401 上下文（auto 协商发现链会遮蔽根因，见 <see cref="McpAuthProbe"/>）。
+    /// 供 mcp test 等诊断方在 catch 中调用；连接成功后记录即被清除。
+    /// </summary>
+    public bool TryGetInitialAuthFailure(McpServerConfig config, out string? initial401Body)
+    {
+        initial401Body = null;
+        if (_authProbes.TryGetValue(ConnectionKey(config), out var probe) && probe.HasUnauthorizedFailure)
+        {
+            initial401Body = probe.InitialUnauthorizedBody;
+            return true;
+        }
+
+        return false;
     }
 
     /// <summary>

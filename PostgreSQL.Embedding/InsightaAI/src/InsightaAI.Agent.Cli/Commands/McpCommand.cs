@@ -833,62 +833,128 @@ public class McpCommand
     {
         if (timeoutSeconds <= 0)
         {
-            WriteError(CliStrings.McpTestTimeoutInvalid);
+            if (json)
+            {
+                WriteTestFailureJson(name, scope, CliStrings.McpTestTimeoutInvalid);
+            }
+            else
+            {
+                WriteError(CliStrings.McpTestTimeoutInvalid);
+            }
             return;
         }
 
         var resolved = await ResolveServerWithScopeAsync(name, scope);
         if (resolved is null)
         {
-            WriteError(CliStrings.Format("McpNotFoundFormat", Markup.Escape(name)));
+            // JSON 路径不走 Markup.Escape（那是 AnsiConsole 转义，不进数据）。
+            if (json)
+            {
+                WriteTestFailureJson(name, scope, CliStrings.Format("McpNotFoundFormat", name));
+            }
+            else
+            {
+                WriteError(CliStrings.Format("McpNotFoundFormat", Markup.Escape(name)));
+            }
             return;
         }
 
         var (foundScope, config) = resolved.Value;
 
+        // pool 提到 try 外：失败 catch 需要读取 401 探测记录（TryGetInitialAuthFailure）。
+        // 非 OAuth-capable 服务器（stdio / 纯静态）不需要凭据库：避免只为一次握手就打开 insighta.db 并写 WAL。
+        var oauthStore = McpOAuthValidation.IsOAuthCapable(config) ? ResolveOAuthStore() : null;
+        await using var pool = oauthStore is null
+            ? new SimpleMcpConnectionPool()
+            : new SimpleMcpConnectionPool(oauthStore, oauthStore);
+
         var stopwatch = Stopwatch.StartNew();
+        string state;
+        var message = string.Empty;
+        IReadOnlyList<string> capabilities = [];
         try
         {
-            // 非 OAuth-capable 服务器（stdio / 纯静态）不需要凭据库：避免只为一次握手就打开 insighta.db 并写 WAL。
-            var oauthStore = McpOAuthValidation.IsOAuthCapable(config) ? ResolveOAuthStore() : null;
-            await using var pool = oauthStore is null
-                ? new SimpleMcpConnectionPool()
-                : new SimpleMcpConnectionPool(oauthStore, oauthStore);
             using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(timeoutSeconds));
             var connection = await pool.GetConnectionAsync(config, cts.Token);
             stopwatch.Stop();
 
-            var capabilities = ReadCapabilityDomains(connection);
-
-            if (json)
-            {
-                var payload = new McpTestResultJson(
-                    config.Name,
-                    foundScope.ToLowerInvariant(),
-                    config.Transport,
-                    capabilities,
-                    "connected",
-                    (int)stopwatch.ElapsedMilliseconds);
-                Console.Out.WriteLine(JsonSerializer.Serialize(payload, new JsonSerializerOptions
-                {
-                    PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-                    WriteIndented = true,
-                    Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping
-                }));
-                return;
-            }
-
-            AnsiConsole.MarkupLine($"[green]✓[/] {CliStrings.Format("McpTestOkFormat", Markup.Escape(name), GetScopeDisplayName(foundScope))}");
-            AnsiConsole.MarkupLine(CliStrings.Format("McpTestCapabilitiesFormat", capabilities.Count == 0 ? "-" : string.Join(", ", capabilities)));
+            capabilities = ReadCapabilityDomains(connection);
+            state = "connected";
         }
         catch (OperationCanceledException)
         {
-            WriteError(CliStrings.Format("McpTestTimeoutFormat", Markup.Escape(name), timeoutSeconds));
+            stopwatch.Stop();
+            state = "timeout";
+            message = CliStrings.Format("McpTestTimeoutFormat", Markup.Escape(name), timeoutSeconds);
         }
         catch (Exception ex)
         {
-            WriteError(CliStrings.Format("McpTestFailedFormat", Markup.Escape(name), Markup.Escape(ex.Message)));
+            stopwatch.Stop();
+            state = "failed";
+            // auto 协商的发现链失败（如 WAF 对 /.well-known 的 403）会遮蔽原始 401；
+            // 捕获到时把服务器关于认证失败的原始答复拼回 message（元培拍板 2026-12-14）。
+            message = pool.TryGetInitialAuthFailure(config, out var initial401)
+                ? $"initial HTTP 401: {initial401}; then: {ex.Message}"
+                : ex.Message;
         }
+
+        if (json)
+        {
+            var payload = state == "connected"
+                ? new McpTestResultJson(
+                    config.Name, foundScope.ToLowerInvariant(), config.Transport, capabilities, state,
+                    (int)stopwatch.ElapsedMilliseconds)
+                : new McpTestResultJson(
+                    config.Name, foundScope.ToLowerInvariant(), config.Transport, capabilities, state,
+                    (int)stopwatch.ElapsedMilliseconds, message);
+            WriteTestJson(payload);
+            return;
+        }
+
+        if (state == "connected")
+        {
+            AnsiConsole.MarkupLine($"[green]✓[/] {CliStrings.Format("McpTestOkFormat", Markup.Escape(name), GetScopeDisplayName(foundScope))}");
+            AnsiConsole.MarkupLine(CliStrings.Format("McpTestCapabilitiesFormat", capabilities.Count == 0 ? "-" : string.Join(", ", capabilities)));
+            return;
+        }
+
+        WriteError(state == "timeout"
+            ? CliStrings.Format("McpTestTimeoutFormat", Markup.Escape(name), timeoutSeconds)
+            : CliStrings.Format("McpTestFailedFormat", Markup.Escape(name), Markup.Escape(message)));
+    }
+
+    /// <summary>mcp test --json 序列化选项（camelCase + indented，契约 §8.4）。</summary>
+    private static readonly JsonSerializerOptions TestJsonOptions = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        WriteIndented = true,
+        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+    };
+
+    /// <summary>mcp test --json 统一输出（成功与失败同 schema）；state 非 connected 时置 exit 1。</summary>
+    private static void WriteTestJson(McpTestResultJson payload)
+    {
+        Console.Out.WriteLine(JsonSerializer.Serialize(payload, TestJsonOptions));
+        if (!string.Equals(payload.State, "connected", StringComparison.Ordinal))
+        {
+            Environment.ExitCode = 1;
+        }
+    }
+
+    /// <summary>
+    /// 前置校验失败（server 未命中 / --timeout 非法）的 --json 输出：transport 未知填 "unknown"
+    /// （desktop 投影兜底归 stdio）；scope 用显式传入值（未命中场景双 scope 都找不到）。
+    /// </summary>
+    private static void WriteTestFailureJson(string name, string? scope, string message)
+    {
+        WriteTestJson(new McpTestResultJson(
+            name,
+            string.Equals(scope, "project", StringComparison.OrdinalIgnoreCase) ? "project" : "global",
+            "unknown",
+            [],
+            "failed",
+            0,
+            message));
     }
 
     /// <summary>Reads server capability domains (tools/resources/prompts/logging/completions).</summary>
@@ -1004,6 +1070,10 @@ public sealed record McpServerJsonItem(
 
 /// <summary>
 /// mcp test --json contract: initialize state, exit codes and stderr handling (design section 8.2).
+/// 失败与成功共用同一 schema（对齐 config model test 先例）：state 三态
+/// connected / timeout / failed；失败时 <paramref name="message"/> 承载错误原文
+/// （auto 协商路径含原始 401 响应体，见 SimpleMcpConnectionPool.TryGetInitialAuthFailure），
+/// capabilities 为空数组；exit code 1。
 /// </summary>
 public sealed record McpTestResultJson(
     string Name,
@@ -1011,4 +1081,5 @@ public sealed record McpTestResultJson(
     string Transport,
     IReadOnlyList<string> Capabilities,
     string State,
-    int ElapsedMs);
+    int ElapsedMs,
+    string Message = "");
