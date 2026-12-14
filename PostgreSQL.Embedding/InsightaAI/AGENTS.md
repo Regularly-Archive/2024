@@ -369,7 +369,7 @@ Default IPC run 派生的任何子进程都不得继承宿主 stdin：spawn 必�
   - **BOM 修复误报（最重要）**：pi 一轮 Minor#8 称"todos.json 带 BOM 静默回落"——实际 #48 的 `ReadAllBytesSafe` 早在 2026-11-25 就剥离 BOM，pi 没追调用链，我没查既有落地就"修复"了不存在的问题（不可达死代码 + 虚构 Bug 场景注释），二轮复审也没抓到，直到收尾查 TODO.md 时才对出冲突。**教训：接受外部 review 发现前必须核实调用链与既有实现；review 结论里"某行为缺失"要区分"没实现"和"在更底层实现了"**。
 - **实弹验证**：三场景闭环（8017191d5c7c）——停 → 注入（jsonl source=system_injection）→ 轻推继续 → StoppedAfterNudge 放行日志；全清零注入；纯聊天零干预。验证脚本 `tools/verify-stop-decision.py`（注意：CLI 日志按进程分文件 `YYYYMMDD_NNN.log`，脚本曾按单文件匹配漏检；日志行带 `[sessionId]` 前缀可过滤）。assembled 每 turn 一行（每轮重建管线的实现使然）。
 - **开关**：config `enable_stop_check`（默认 false）+ `INSIGHTA_STOP_CHECK=1` 环境变量覆盖。
-- **遗留**：Step 2 Hard 档（裸 run/FullAccess + MaxStopHookBlocks + StopCheckGaveUp）；desktop 消费 `Result.Reason`（"继续跑？"弹窗依据已就绪，文案勿据滞后 summary 声称 pending）；TODO #49 chat ask_user 卡住（Live/SelectionPrompt 时序嫌疑，与 2026-08-21 串行边界"未完成实机回归"同族）；max-rounds 收尾 prompt 迁移统一管线（Step 1 切割项）。
+- **遗留（2026-12-14 更新）**：desktop 消费 `Result.Reason`（"继续跑？"弹窗依据已就绪，文案勿据滞后 summary 声称 pending）；~~Step 2 Hard 档~~ 已落地合入主线（b8946f7，2026-12-01，实弹 verify-stop-hard.py 5/5）；~~TODO #49 chat ask_user 卡住~~ 已闭环（2026-11-27 串行 clamp 修复）；~~max-rounds 收尾 prompt 迁移统一管线~~ **2026-12-14 定稿取消**——收尾 prompt 是"最终请求"而非机制注入，与 SystemInjection（系统提醒继续工作）语义相反，永久保持裸 `FromUser`（`stopPipeline` 参数保留，收尾路径尾部区分 `MaxRounds`/`MaxRoundsUnfinished` 在用），见 stop-decision-design.md §4.10 定稿记录。
 
 ### BashTool 危险命令过滤：声明式规则引擎与 reviewer 加固轮（2026-11-25）
 

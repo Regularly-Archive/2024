@@ -31,7 +31,7 @@ todo 是模型自己写、自己标的。stop 判定若读 todos.json，天然�
 
 ### 2.3 注入机制缺失
 
-现状"机制性消息"都是 ad-hoc 的伪装用户消息，至少三处：`HandleMaxRoundsExceededAsync` 手动构建投影快照注入收尾 prompt（不入历史）；输出收尾管线的截断续写/空文本重试指令（`FinalizeTextResponseAsync` 内 `Message.FromUser` 请求级投影）；未来 inbox 消息、steer 指令也将需要同类能力。缺一个统一的"注入管线"：来源标记、投影规则、渲染规则。
+现状"机制性消息"都是 ad-hoc 的伪装用户消息，至少两处：输出收尾管线的截断续写/空文本重试指令（`FinalizeTextResponseAsync` 内 `Message.FromUser` 请求级投影）；未来 inbox 消息、steer 指令也将需要同类能力。缺一个统一的"注入管线"：来源标记、投影规则、渲染规则。**收尾 prompt 不在此列（2026-12-14 定稿）**：`HandleMaxRoundsExceededAsync` 的收尾 prompt 语义是框架的"最终请求"而非机制注入，保持裸 `FromUser` 是正确形态（见 §4.10 Step 1 定稿记录）。
 
 ### 2.4 护栏不对称
 
@@ -42,7 +42,7 @@ AgentConfig 只有 turn 级护栏（MaxToolRounds、单次 MaxTokens）。模型
 ### 3.1 终止判定（AgentLoop.cs）
 
 - 主循环 `for (round = 1..MaxToolRounds)`；`toolCalls.Length == 0` 且有可见文本 → `CreateCompletedTurnEndEvent` + `yield break`（`AgentLoop.cs:248-291`）。**该分支没有任何干预点**，是本设计的植入位置。
-- 撞上限 → `HandleMaxRoundsExceededAsync`（`AgentLoop.cs:337-436`）：`Tools=[]` + `Temperature=0` 强制生成总结；收尾 prompt 以 `snapshot.Add(Message.FromUser(prompt))` 注入**请求级投影**，不入历史——伪装用户消息、无源头标记的实例。
+- 撞上限 → `HandleMaxRoundsExceededAsync`（`AgentLoop.cs:337-436`）：`Tools=[]` + `Temperature=0` 强制生成总结；收尾 prompt 以 `snapshot.Add(Message.FromUser(prompt))` 注入**请求级投影**，不入历史——2026-12-14 定稿：这是"最终请求"的正确形态而非待治理的伪装（语义边界见 §4.10 定稿记录）。
 - 空文本止损（收尾管线后仍无正文 → Completed）与 LLM 错误路径与本研究正交，不动。
 - `AgentTurnEndEvent` 携带 `Result: AgentResult`，`Status`（Completed/Failed）位于 AgentResult 上，无收束原因字段，宿主无法区分"自然完成"与"撞上限腰斩"。
 
@@ -169,16 +169,16 @@ If actionable work remains and nothing needs the user, continue working on it no
 
 | 模式 | 入历史 | 落 MessageRecord | 归属实例 |
 |---|---|---|---|
-| `RequestProjection` | ❌ 仅请求投影 | ❌ | max-rounds 收尾 prompt（现状行为不变）、收尾管线指令 |
+| `RequestProjection` | ❌ 仅请求投影 | ❌ | 收尾管线指令（截断续写 / 空文本重试） |
 | `History` | ✅ | ✅ | stop 轻推（本设计）、未来 inbox 消息 / steer |
 
-stop 轻推必须是 `History` 模式（模型要在后续轮次看到它，渲染层要分流显示）；max-rounds 收尾 prompt 迁移时选 `RequestProjection` 保持现状语义不变。
+stop 轻推必须是 `History` 模式（模型要在后续轮次看到它，渲染层要分流显示）。max-rounds 收尾 prompt **不迁移进任何模式（2026-12-14 定稿）**：它是最终请求而非机制注入，见 §4.10 定稿记录。
 
 **交替约束**：stop 判定注入时机在 assistant 消息入历史之后（`AgentLoop.cs:246` 已 `AddMessageAsync`），末尾是 assistant，插入 user 消息交替天然正确。未来 steer/round 边界注入时末尾可能是 tool result（Anthropic 协议中 tool result 属于 user 消息）→ 投影层遇末尾同 role 时**合并 content blocks 而非新开消息**，此原则现在锁定，实现在 inbox 线。
 
 **成本与压缩**：轻推请求的 prompt 前缀 = 上一轮请求前缀 + 刚产生的 assistant 输出，prefix cache 命中到 assistant 边界，增量只有 assistant 消息 + 标签文本；注入消息是普通 user 消息，三级压缩一视同仁，无需特判。残余风险（已知并接受）：SessionMemoryCompact 的 Anchored Summary 与会话记忆会把注入文本当普通 user 内容纳入摘要——**管线对单条 Feedback 设长度上限（300 字符，超出截断）**，把污染面压到最小。
 
-**统一注入管线**：`HandleMaxRoundsExceededAsync` 的手动快照注入（`snapshot.Add(Message.FromUser(prompt))`）迁移到同一管线（`RequestProjection` 模式）——机制消息统一走 Source 标记 + 投影规则，消灭 ad-hoc 伪装。**范围切割**：输出收尾管线（`FinalizeTextResponseAsync` 的续写/重试指令）与收尾循环强耦合且生命周期极短，Step 1 **不迁移**，留待后续顺手正规化。
+**统一注入管线**：原计划把 `HandleMaxRoundsExceededAsync` 的手动快照注入（`snapshot.Add(Message.FromUser(prompt))`）迁移进同一管线（`RequestProjection` 模式），**2026-12-14 定稿取消**——收尾 prompt 是"最终请求"而非机制注入（见 §4.10 定稿记录），裸 `FromUser` 即正确形态。**范围切割**：输出收尾管线（`FinalizeTextResponseAsync` 的续写/重试指令）与收尾循环强耦合且生命周期极短，Step 1 **不迁移**，留待后续顺手正规化。
 
 **desktop / LAN 发布时序**：内核落地后 messages.jsonl 即会出现 `Source=SystemInjection` 的 user 消息，而 desktop 回放与 LAN 种子**直读 messages.jsonl**。约束：desktop 渲染分流（按 Source 或 content 前缀兜底）必须与内核同批或先行上线；窗口期内旧版 desktop 的容错预期 = 不崩溃（未知字段忽略）但注入消息会被误渲染为用户气泡——验收清单含此项核对。
 
@@ -242,13 +242,16 @@ stop 轻推必须是 `History` 模式（模型要在后续轮次看到它，渲�
 **Step 1：骨架 + TodoStopPolicy（Soft 档）——✅ 已落地（76890b4，2026-11-27）**
 
 落地偏差记录（pi 二轮复审 + 文档同步）：装配判据按 §4.5 补段落地为权限策略代理指标；**第 5 项（HandleMaxRoundsExceededAsync 迁移统一管线）切割到后续**——收尾 prompt 仍走裸 FromUser，`CreateProjectionInjection` 注释不得超前实现；其余 5 项全部落地，Agent.Tests 593 / Cli.Tests 254 全绿。
+
+**第 5 项定稿（2026-12-14，元培拍板）：取消迁移，收尾 prompt 永久保持裸 `FromUser`**。理由：收尾 prompt 语义是框架的"最终请求"（步数用完 → 停止干活、总结现状），与 `SystemInjection` 注入（系统提醒**继续工作**）方向相反；套上 system-reminder 轻推形态会让模型在"系统在催我干活"的语境里把收尾误读为又一次轻推，偏向进展汇报而非干净收尾。`Tools=[] + ToolChoice=None` 兜底硬约束，但消息形态不应与硬约束语义打架。`stopPipeline` 参数保留——Step 2 在收尾路径尾部用它区分 `MaxRounds` / `MaxRoundsUnfinished`。实施：fix/max-rounds-final-request 分支（代码对齐 + 本节定稿 + Step 1 清单第 5 项标注取消）。
+
 **Step 1：骨架 + TodoStopPolicy（Soft 档）——本设计主体**
 
 1. `IStopDecisionPolicy` / `StopDecision` / `StopEvaluationContext`（含 SessionId）+ 管线（合并、上限、模式、fail-open），默认策略空集合 = 行为零变化；
 2. `TodoStopPolicy`（Soft 措辞）+ todo 存储抽象注入；
 3. `Message.Source` 领域扩展 + 存储投影 + LLM 投影丢弃规则 + CLI 渲染分流（desktop 渲染分流为 desktop 仓同步项，见 §4.6 发布时序）；`<system-reminder>` 包裹规则；`core-instructions.txt` 防模仿补丁；
 4. `AgentResult` 收束原因 + `UnfinishedSummary`；
-5. `HandleMaxRoundsExceededAsync` 手动快照注入迁移到统一管线（`RequestProjection` 模式，行为不变）；
+5. ~~`HandleMaxRoundsExceededAsync` 手动快照注入迁移到统一管线（`RequestProjection` 模式，行为不变）~~——**2026-12-14 定稿取消**，收尾 prompt 永久保持裸 `FromUser`，见上方定稿记录；
 6. `AgentConfig.EnableStopCheck` + `AgentFactory` 装配（chat / desktop IPC → Soft；裸 run 在 Step 2 前不装配策略，见 §4.5 过渡态）+ 计数埋点。
 
 **Step 2：Hard 档（无人值守）**

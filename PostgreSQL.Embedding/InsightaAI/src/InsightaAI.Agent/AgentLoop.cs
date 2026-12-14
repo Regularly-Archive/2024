@@ -390,12 +390,11 @@ public sealed class AgentLoop
 
         var snapshot = context.Messages.ToList();
         var prompt = await PromptTemplate.RenderAsync("reached-max-rounds");
-        // 统一注入管线（RequestProjection 模式，stop-decision-design.md §4.6）：
-        // SystemInjection 标记 + system-reminder 包裹，仅进请求快照、不入历史。
-        // stopPipeline 未装配时退回裸 FromUser（保持旧会话/旧测试行为零变化）。
-        snapshot.Add(stopPipeline is not null
-            ? stopPipeline.CreateProjectionInjection(prompt)
-            : Message.FromUser(prompt));
+        // 收尾 prompt 以裸 user 消息进请求快照（不入历史）。语义边界：收尾是"最终
+        // 请求"（步数用完，停止干活、总结现状），与 SystemInjection 注入（系统提醒
+        // 继续工作，stop-decision-design.md §4.6）方向相反，不得走投影注入管线，
+        // 防止模型把收尾误读为又一次轻推（Step 1 曾顺手迁移进管线，已定稿退回）。
+        snapshot.Add(Message.FromUser(prompt));
 
         // 最后一次调用 LLM 获取总结
         var finalRequest = new LlmRequest
