@@ -47,8 +47,9 @@ public sealed class McpAuthProbeTests
     }
 
     [Fact]
-    public async Task Multiple_Unauthorized_Responses_Keep_Last()
+    public async Task Multiple_Unauthorized_Responses_Keep_First()
     {
+        // keep-first：首个 401 来自受保护资源（根因答复），发现链后续 401 不得覆盖（pi review M2）。
         var probe = new McpAuthProbe();
         using var client = ProbedClient(probe, path => JsonUnauthorized(
             path.Contains("second")
@@ -65,7 +66,7 @@ public sealed class McpAuthProbeTests
             Assert.Equal("""{"error":"second"}""", (await second.Content.ReadAsStringAsync()).Trim());
         }
 
-        Assert.Equal("""{"error":"second"}""", probe.InitialUnauthorizedBody);
+        Assert.Equal("""{"error":"first"}""", probe.InitialUnauthorizedBody);
     }
 
     [Fact]

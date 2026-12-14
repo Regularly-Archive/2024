@@ -863,64 +863,88 @@ public class McpCommand
 
         // pool 提到 try 外：失败 catch 需要读取 401 探测记录（TryGetInitialAuthFailure）。
         // 非 OAuth-capable 服务器（stdio / 纯静态）不需要凭据库：避免只为一次握手就打开 insighta.db 并写 WAL。
-        var oauthStore = McpOAuthValidation.IsOAuthCapable(config) ? ResolveOAuthStore() : null;
-        await using var pool = oauthStore is null
-            ? new SimpleMcpConnectionPool()
-            : new SimpleMcpConnectionPool(oauthStore, oauthStore);
-
-        var stopwatch = Stopwatch.StartNew();
-        string state;
-        var message = string.Empty;
-        IReadOnlyList<string> capabilities = [];
+        // ResolveOAuthStore 失败（sqlite 打不开/文件锁等）也要走失败契约，不裸抛（pi review 2026-12-14 M3）。
+        SimpleMcpConnectionPool pool;
         try
         {
-            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(timeoutSeconds));
-            var connection = await pool.GetConnectionAsync(config, cts.Token);
-            stopwatch.Stop();
-
-            capabilities = ReadCapabilityDomains(connection);
-            state = "connected";
-        }
-        catch (OperationCanceledException)
-        {
-            stopwatch.Stop();
-            state = "timeout";
-            message = CliStrings.Format("McpTestTimeoutFormat", Markup.Escape(name), timeoutSeconds);
+            var oauthStore = McpOAuthValidation.IsOAuthCapable(config) ? ResolveOAuthStore() : null;
+            pool = oauthStore is null
+                ? new SimpleMcpConnectionPool()
+                : new SimpleMcpConnectionPool(oauthStore, oauthStore);
         }
         catch (Exception ex)
         {
-            stopwatch.Stop();
-            state = "failed";
-            // auto 协商的发现链失败（如 WAF 对 /.well-known 的 403）会遮蔽原始 401；
-            // 捕获到时把服务器关于认证失败的原始答复拼回 message（元培拍板 2026-12-14）。
-            message = pool.TryGetInitialAuthFailure(config, out var initial401)
-                ? $"initial HTTP 401: {initial401}; then: {ex.Message}"
-                : ex.Message;
-        }
-
-        if (json)
-        {
-            var payload = state == "connected"
-                ? new McpTestResultJson(
-                    config.Name, foundScope.ToLowerInvariant(), config.Transport, capabilities, state,
-                    (int)stopwatch.ElapsedMilliseconds)
-                : new McpTestResultJson(
-                    config.Name, foundScope.ToLowerInvariant(), config.Transport, capabilities, state,
-                    (int)stopwatch.ElapsedMilliseconds, message);
-            WriteTestJson(payload);
+            if (json)
+            {
+                WriteTestFailureJson(name, scope, ex.Message);
+            }
+            else
+            {
+                WriteError(CliStrings.Format("McpTestFailedFormat", Markup.Escape(name), Markup.Escape(ex.Message)));
+            }
             return;
         }
 
-        if (state == "connected")
+        await using (pool)
         {
-            AnsiConsole.MarkupLine($"[green]✓[/] {CliStrings.Format("McpTestOkFormat", Markup.Escape(name), GetScopeDisplayName(foundScope))}");
-            AnsiConsole.MarkupLine(CliStrings.Format("McpTestCapabilitiesFormat", capabilities.Count == 0 ? "-" : string.Join(", ", capabilities)));
-            return;
-        }
+            var stopwatch = Stopwatch.StartNew();
+            string state;
+            var message = string.Empty;
+            IReadOnlyList<string> capabilities = [];
+            try
+            {
+                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(timeoutSeconds));
+                var connection = await pool.GetConnectionAsync(config, cts.Token);
+                stopwatch.Stop();
 
-        WriteError(state == "timeout"
-            ? CliStrings.Format("McpTestTimeoutFormat", Markup.Escape(name), timeoutSeconds)
-            : CliStrings.Format("McpTestFailedFormat", Markup.Escape(name), Markup.Escape(message)));
+                capabilities = ReadCapabilityDomains(connection);
+                state = "connected";
+            }
+            catch (OperationCanceledException)
+            {
+                stopwatch.Stop();
+                state = "timeout";
+                // JSON message 不走 Markup.Escape（数据通道，非 AnsiConsole 渲染）——pi review M1。
+                message = json
+                    ? CliStrings.Format("McpTestTimeoutFormat", name, timeoutSeconds)
+                    : CliStrings.Format("McpTestTimeoutFormat", Markup.Escape(name), timeoutSeconds);
+            }
+            catch (Exception ex)
+            {
+                stopwatch.Stop();
+                state = "failed";
+                // auto 协商的发现链失败（如 WAF 对 /.well-known 的 403）会遮蔽原始 401；
+                // 捕获到时把服务器关于认证失败的原始答复拼回 message（元培拍板 2026-12-14）。
+                // 格式串与 McpAuthProbe.Initial401MessageFormat 单点共享（pi review M5）。
+                message = pool.TryGetInitialAuthFailure(config, out var initial401)
+                    ? string.Format(McpAuthProbe.Initial401MessageFormat, initial401, ex.Message)
+                    : ex.Message;
+            }
+
+            if (json)
+            {
+                var payload = state == "connected"
+                    ? new McpTestResultJson(
+                        config.Name, foundScope.ToLowerInvariant(), config.Transport, capabilities, state,
+                        (int)stopwatch.ElapsedMilliseconds)
+                    : new McpTestResultJson(
+                        config.Name, foundScope.ToLowerInvariant(), config.Transport, capabilities, state,
+                        (int)stopwatch.ElapsedMilliseconds, message);
+                WriteTestJson(payload);
+                return;
+            }
+
+            if (state == "connected")
+            {
+                AnsiConsole.MarkupLine($"[green]✓[/] {CliStrings.Format("McpTestOkFormat", Markup.Escape(name), GetScopeDisplayName(foundScope))}");
+                AnsiConsole.MarkupLine(CliStrings.Format("McpTestCapabilitiesFormat", capabilities.Count == 0 ? "-" : string.Join(", ", capabilities)));
+                return;
+            }
+
+            WriteError(state == "timeout"
+                ? CliStrings.Format("McpTestTimeoutFormat", Markup.Escape(name), timeoutSeconds)
+                : CliStrings.Format("McpTestFailedFormat", Markup.Escape(name), Markup.Escape(message)));
+        }
     }
 
     /// <summary>mcp test --json 序列化选项（camelCase + indented，契约 §8.4）。</summary>

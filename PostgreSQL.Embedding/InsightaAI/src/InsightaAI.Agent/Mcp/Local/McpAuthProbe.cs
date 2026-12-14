@@ -13,23 +13,38 @@ public sealed class McpAuthProbe
 {
     private const int MaxBodyLength = 500;
 
+    /// <summary>
+    /// 失败 message 的拼接格式（契约 mcp-cli-contract.md §8.4）。
+    /// 生产（McpCommand.TestAsync）与测试共用此常量，杜绝格式串双写漂移（pi review 2026-12-14 M5）。
+    /// </summary>
+    public const string Initial401MessageFormat = "initial HTTP 401: {0}; then: {1}";
+
     private volatile string? _initial401Body;
 
-    /// <summary>最近一次 401 响应正文（截断到 <see cref="MaxBodyLength"/>）；多次 401 取最后一次。</summary>
+    /// <summary>
+    /// 第一次 401 的响应正文（截断到 <see cref="MaxBodyLength"/>）。取 FIRST 而非 LAST：
+    /// 首个 401 来自受保护资源本身（如 /mcp），是「令牌无效」的根因答复；发现链后续跳
+    /// （/.well-known/*、token endpoint）若也返回 401 属于协商过程噪音，不得覆盖根因
+    /// （pi review 2026-12-14 M2）。
+    /// </summary>
     public string? InitialUnauthorizedBody => _initial401Body;
 
     public bool HasUnauthorizedFailure => _initial401Body is not null;
 
     internal void RecordUnauthorized(string body)
     {
-        _initial401Body = Truncate(body);
+        // keep-first：根因语义，见 InitialUnauthorizedBody 注释。
+        if (_initial401Body is null)
+        {
+            _initial401Body = Truncate(body);
+        }
     }
 
     /// <summary>把捕获的原始 401 拼进最终异常消息；未捕获到 401 时原样返回。</summary>
     public string RenderFailureMessage(string fallbackMessage)
     {
         return HasUnauthorizedFailure
-            ? $"initial HTTP 401: {_initial401Body}; then: {fallbackMessage}"
+            ? string.Format(Initial401MessageFormat, _initial401Body, fallbackMessage)
             : fallbackMessage;
     }
 
@@ -71,18 +86,22 @@ public sealed class McpAuthProbeHandler : DelegatingHandler
             return response;
         }
 
+        var originalContent = response.Content;
         try
         {
-            var body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+            var body = await originalContent.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
             response.Content = new StringContent(
                 body,
                 Encoding.UTF8,
-                response.Content.Headers.ContentType?.MediaType ?? "text/plain");
+                originalContent.Headers.ContentType?.MediaType ?? "text/plain");
+            // 原引用 dispose：归还底层连接流，避免悬挂到 GC（pi review 2026-12-14 M4）。
+            originalContent.Dispose();
             _probe.RecordUnauthorized(body);
         }
         catch
         {
             // 读取失败不干扰响应透传；诊断信息缺失可接受。
+            // 未替换成功时保留原 Content（不 dispose——SDK 仍要消费它）。
         }
 
         return response;
