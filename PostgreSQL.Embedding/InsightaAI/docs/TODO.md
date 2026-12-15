@@ -953,6 +953,21 @@ P5 项目内化主体已合入（87d3f1c + a8fdf76），pi 三路 review 的 4 M
 - [ ] 实弹验证：真实限流或 magpie 模拟 429，观察宽退避等待序列与恢复（待排期）
 - [ ] 明确不做（中立性边界，见设计文档 §4/§7）：业务码分流、事件字段扩展、SSE finish_reason 识别、跨模型 fallback、主动节流；另有 409 白名单**暂缓**（端点实测未出现、语义未知，与中立性无关）与配额耗尽的**不重试分流**不做（无法识别厂商码，照常走满 5 次重试后 Failed）
 
+### 59. write_file 大内容 JSON 参数绑定失败（2026-12-15 元培报告，bug 线索待查）
+
+**现象**：`write_file` 工具的 `content` 特别大时，JSON 绑定似乎拿不到参数（工具参数反序列化失败/为空）。复现阈值未知。
+
+**排查方向**（不锁死，按嫌疑排序）：
+1. **LLM 输出截断**：模型生成超大文件内容时逼近 max_tokens → tool call arguments JSON 被截断 → 反序列化失败（WasTruncated 语义可能相关，见 #24）；嫌疑最大，因为大 content 与输出上限天然相关。
+2. **流式聚合器丢片段**：`ToolCallStartEvent`/`ToolCallEndEvent` 的 arguments delta 拼接在大 payload / 多 chunk 下丢失片段（参考 #55 Gemini 单 chunk 多 functionCall 的 adapter 差异先例）。
+3. **System.Text.Json 绑定限制**：MaxDepth / 大字符串处理的隐性上限。
+4. **adapter 特定**：单一模型/协议复现还是全 adapter？（智谱 / magpie / Anthropic 对比）
+5. **IPC/事件流通道**：若 desktop 场景复现，检查 run JSONL 通道对大 payload 的处理。
+
+**排查入口**：抓一次现场（复现时的 CLI 日志 + tool call 原始 arguments 长度 vs 绑定后参数）、写复现脚本（构造大 content 的工具调用）、对比同一 content 在小/大两种尺寸下的行为差异。
+
+**优先级**：待排期（先挂账；下次实际遇到时抓现场，不要凭空复现浪费排查时间）。
+
 ## 当前优先级
 
 已完成（近期）：**Memory P5 项目内化（2026-12-03/04，一天半）**——save_memory 去 project 参数、宿主经 AgentCreationOptions→ToolExecutionContext 注入 ProjectId/ProjectName、绑定决策在 SaveMemoryAsync 分类后做、get_user_profile 纯 user 维度、tags 中文原样落库、legacy project 列下线（手动脚本 tools/migrate-drop-legacy-project-column.py）；pi 三路 review 4 Major 全修（ApplyProfile 继承、绑定时序、孤儿行清理、get_user_profile 去参），实弹三链路（写入/召回/更新）验收过；详见 memory-system-design.md §16 与提交 87d3f1c/a8fdf76。**会话索引 SQLite 化（2026-12-03/04，P1-P5 全部完成，2026-12-07 与元培确认收口）**——接口三分（ISessionStore/IMessageStore/ISessionDirectoryProvider）+ SessionManager 窄门面、SqliteSessionStore/SqliteProjectStore（insighta.db，手写 Microsoft.Data.Sqlite，SqlSugar 移除）、Storage.Migrator 实弹迁 596 会话 + 28 projects、CLI 装配切换（run PONG 落 SQLite / list 对账 / resume 迁移前 fail-fast）；P5 由 Memory 项目内化覆盖（模型零感知 + 宿主注入，实现强于原验收标准「不一致覆盖提示」）；desktop sessions list/rename/delete 回归元培人工验证通过（2026-12-07）；后续收尾提交：8dac2ed storage 命名空间重组、3c5c19e UserId 经 ToolExecutionContext 注入、a6cc76e pi 会话目录改名 pi_sessions；设计见 session-storage-sqlite-design.md。更早：stop 判定 Step 1 + AgentFactory 通道无关化合入并完成自主实弹验证（2026-11-27）；#49 chat ask_user 卡住闭环；#38 sessions delete 文件锁（b280d2）；#51 run 进程健壮性（2026-12-01，三轮 review）。
