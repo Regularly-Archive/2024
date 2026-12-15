@@ -1,6 +1,6 @@
 # Insighta Inbox 消息总线设计
 
-> 状态：**v1.1（2026-12-14/15 R3 交叉评审修订 + 方案 A 装配判据定稿 #14；v1 于 2026-12-11 元培拍板全部决策项）**——评审前史：pi 两轮（R1/R2，编号见正文）+ ChatGPT/Astra 一轮（R3，26 项：12 Major / 9 Minor / 5 Nit，全文见 [inbox-message-bus-review-r3.md](inbox-message-bus-review-r3.md)，抽查 4/4 引用核实准确）；**全部 R3 发现已按 patch 落盘，验收补充 T01-T14 见 §10 尾部；施工前置 = P0 六条（R3-M01-M06）对应的实现约束，三份规范性产物（完整状态迁移表 / 统一准入裁决表 / 投递确认契约）待独立成节**。核心输入：[cross-session-collaboration-survey.md](../references/cross-session-collaboration-survey.md)（下称 survey，引用记 §x.x）与 [agent-invocation-design.md](agent-invocation-design.md)。desktop 证据行号于 2026-12-10 重新核实（desktop 仓 `packages/backend/src`）。
+> 状态：**v1.2（2026-12-15 R4 交叉评审修订 16 项全落盘，处置记录见 §12；v1.1 = 2026-12-14/15 R3 交叉评审修订 + 方案 A 装配判据定稿 #14；v1 于 2026-12-11 元培拍板全部决策项）**——评审前史：pi 两轮（R1/R2，编号见正文）+ ChatGPT/Astra 一轮（R3，26 项：12 Major / 9 Minor / 5 Nit，全文见 [inbox-message-bus-review-r3.md](inbox-message-bus-review-r3.md)，抽查 4/4 引用核实准确）+ ChatGPT/Astra 二轮（R4，16 项：10 Major / 4 Minor / 2 Nit，全文见 [inbox-message-bus-review-r4.md](inbox-message-bus-review-r4.md)，**含 Windows NTFS + Node 22.19 文件锁实测，锁文件族选型被实验否决**）；**R3+R4 发现已全部落盘，伪代码推演姊妹篇同步修复（v1.2）；施工前置 = P0 拍板项（W2 系统锁跨运行时崩溃恢复实验）+ 三份规范性产物（完整状态迁移表 / 统一准入裁决表 / 投递确认契约）独立成节**。核心输入：[cross-session-collaboration-survey.md](../references/cross-session-collaboration-survey.md)（下称 survey，引用记 §x.x）与 [agent-invocation-design.md](agent-invocation-design.md)。desktop 证据行号于 2026-12-10 重新核实（desktop 仓 `packages/backend/src`）。
 > 标记约定：已定决策直接陈述；正文中保留的 **【建议，待拍板】** 标记为草稿期历史——全部结构决策已于 2026-12-11 经元培拍板（见 §11 拍板状态表）；**参数类标记 = 已采纳建议默认值，实施可调**（租期 10 分钟、积压上限 32、done 保留 7 天、归档 30 天、tmp 清扫 1 天、GC 每小时、乒乓/速率上限 10 分钟 6 次）。
 
 ## 1. 背景与目标
@@ -27,7 +27,7 @@
 - **上下文搬运**：消息 = 文本 + 指针，绝不搬发送方历史（不变量 1，survey §3）。
 - **agent 间加密**：明文落盘可审计（不变量 6；Codex 加密是反面教材，survey §2.2）。
 - 跨机器协作、嵌套 spawn、共享任务列表 / teams 编排（本期，survey §6）。
-- **interactive chat 通道排空**（评审 B-M9；**2026-12-14 方案 A 拍板修订边界，决策 #14**）：**turn 边界排空维持不做**——chat 是 Agent 直连、无 run 子进程 turn 边界可供挂排空钩子（B-M9 技术理由不变），pending 信封依赖 desktop 传话员或未来 CLI 命令处置（§7.1）。**stop 边界排空从「明确不做」调整为 per-session 可选（默认关）**：常驻 chat 等待外部事件（pi 完成通知、handoff）的场景下，人在场恰是最佳消费条件——stop 边界注入全程可见、透明度高于无人值守 run；`StopDecisionPipeline` 在 chat 已装配（TodoStopPolicy 先例），机制零新增。默认关的理由：普通对话中自动注入未读摘要是注意力污染 + 外部内容未经确认进入人在环会话；常驻等事件的会话显式开启（与 #8 mounted 开关同构，存 ui-prefs）。长期不在 desktop 场景的 chat 会话靠积压上限兜底（§3.4）。
+- **interactive chat 通道排空**（评审 B-M9；**2026-12-14 方案 A 拍板修订边界，决策 #14；R4-m01/M01 边界补强**）：**turn 边界排空维持不做**——chat 是 Agent 直连、无 run 子进程 turn 边界可供挂排空钩子（B-M9 技术理由不变），pending 信封依赖 desktop 传话员或未来 CLI 命令处置（§7.1）。**stop 边界排空从「明确不做」调整为 per-session 可选（默认关）**：常驻 chat 等待外部事件（pi 完成通知、handoff）的场景下，人在场恰是最佳消费条件；`StopDecisionPipeline` 在 chat 已装配（TodoStopPolicy 先例），机制零新增。默认关的理由：普通对话中自动注入未读摘要是注意力污染 + 外部内容未经确认进入人在环会话；常驻等事件的会话显式开启。**开关与身份判定边界（R4-m01/R4-M01）**：① **#8 与 #14 是两把独立开关**——#8 控制 desktop 自动开轮（spawn 门），#14 控制 chat 活跃回合的 stop 消费，**按 kernelId 分开保存**（存 ui-prefs 的只是 #8 的编辑端视图；独立 chat 无 desktop 在场时须能从中立策略源读取自己的开关与有效准入，缺失/损坏/无法确认时不开启）；开关变更的生效边界必须明确——初建与 `/model` 重建均重新读取；② **装配判据按本次调用的宿主身份与执行角色判定，不按宿主类推断**——普通主 run（desktop IPC 与直接 CLI）默认允许 stop 消费、其 resume 才执行 turn-start 读取；`run --profile` 虽走 RunApplication 但具备静态预授权，**默认不参与两个消费点**（profile 是受限调用，不得把目标会话的其他未读任务带入本次执行）；内部委派从父模板构造时**显式清除** Inbox 策略、开关与已绑定收件地址（不得继承父会话的任何 Inbox 能力，防止 `with` 复制把父策略带给子代理）；外部 pi 与未声明身份默认无消费能力（#12 不变）。**可见性承诺降级（R4-m02）**：原「注入全程可见、透明度高于无人值守」**降级为条件承诺**——`AgentLoop` 当前只追加历史并继续（`AgentLoop.cs:310-315`），现有渲染面只有回放灰条（`ChatRenderer`），无实时注入通知；v1 若不新增「注入后、下一轮模型调用前」的实时显示（来源 + 条数 + 受控摘要，未准入内容只显示占位），则如实承诺「回放可见、实时静默」，不得宣称全程可见。长期不在 desktop 场景的 chat 会话靠积压上限兜底（§3.4）。
 - **父→子信箱投递**（评审 R2-F4；#12 拍板后分层收口）：「一切皆 session-to-session」只对**子→父**方向成立（子会话有 kernelId，完成通知回父信箱）。**外部子代理：模型上不存在**（决策 #12）——一次性会话无持续收件身份，追加指令 = 新 delegate = 新 pi 会话，此条不设 P3 备忘。**内部子代理：v1 不做**——子会话无排空点（两个内核挂载点都不覆盖子会话执行路径）、`run --session <childKernelId>` 被既有 `GetMainSessionAsync` 过滤拒绝（`SqliteSessionStore.cs:109`，同时天然封死「把子会话当主代理拉起」的提权面）、子会话不出现在 desktop 列表（三态门恒 cold）；P3 备忘：若未来需要，路径是激活子会话复用分支（`GetOrCreateSessionAsync` 现为死代码）+ 子代理调用前信箱扫描，而非新建 endpoint 类型。
 
 ## 2. Endpoint 抽象
@@ -67,7 +67,7 @@
     {role?}/                       # 预留段；session endpoint v1 不出现
     {type}/                        # handoff | subagent | scheduler | im | ...
       {id}.json                    # pending（唯一入队形态）
-      {id}.json.claim-{c}-{ts}     # claimed
+      {id}.json.claim-{c}-{ts}-{epoch}     # claimed
       {id}.json.done               # consumed（终态）
       {id}.json.failed             # failed（终态，含 _failure 注记）
       {id}.json.dead               # dead（终态）
@@ -243,17 +243,24 @@
 ### 3.7 写方原子性纪律（已定：tmp + 同目录 rename）
 
 1. 写 `{id}.json.tmp-{writer}-{ts}`（同目录、同卷——**这是原子性的前提**；ts = epoch 毫秒十进制，writer 词法 `[a-z]+`，评审 m2）。
-2. 落位 = 无覆盖语义的 move-to-if-absent：目标已存在 → **视为已发送，跳过**并返回「已存在」事实（v1 写死跳过，比对留 P3——OpenClaw sentBeforeError 的文件总线等价，survey §4.9.2 第 3 条；评审 m8）。
-3. **幂等预检覆盖全状态族**（评审 M1）：同 id 的任意状态文件 `{id}.json` / `{id}.json.claim-*` / `{id}.json.done` / `{id}.json.failed` / `{id}.json.dead` 任一存在即视为已发送——消息被 claim 后源名已变，只查精确名 `{id}.json` 会让重发落出第二份 pending。
-4. **幂等键作用域与发布互斥（评审 R3-M02，P0 阻塞）**：幂等键 = 信封 `id`，作用域为全局；但状态族查找天然局限于 `{endpoint}/{type}/`，同 id 跨 type / 跨 endpoint 重发时的结果 v1 必须显式定义（拒绝并返回「已存在」事实，不产生第二份信封）。**检查与提交之间存在竞态窗口**（R3 时序：两写方先后预检均空 → 期间第三方将首份 claim → 后者无覆盖发布仍成功 → 同 id 一份 claim + 一份 pending 并存）——单步无覆盖移动只保护单个目标文件名，而协议在多个文件名之间迁移。因此：对同一幂等键，发布方须在**跨进程互斥保护**下完成「全状态族复查 → 发布」临界区，并与可能改变复查结果的状态迁移（claim/回收/终态化）协调；重复发送不得产生第二份可消费实例；该保证持续至幂等记录被 GC 清理为止。
-4. 发送前校验（尺寸/必填/ULID 生成）全部发生在 tmp 写出之前；**写成功才算发送**（磁盘满 → 发送端收到错误，什么都没发——Claude 纪律，survey §4.9.1）。
-5. 禁止：先建空文件再填内容、跨目录写入后移动、直接覆写已存在的信封。
+2. 落位 = 无覆盖语义的 move-to-if-absent：目标已存在 → **跳过并返回「目标已存在」事实**（v1 写死跳过，比对留 P3——OpenClaw sentBeforeError 的文件总线等价，survey §4.9.2 第 3 条；评审 m8）。**发布结果必须区分四态（R4-M07）**：`published`（成功）/ `target_exists`（查实同 id 发布记录，返回已发送事实）/ `source_vanished`（tmp 在发布前消失**且无任何同 id 发布记录**——不得谎报「已发送」，按发送失败处理）/ `io_failed`（文件系统错误）。「源消失」与「已发送」混同会让发送方以为送达，而实际没有任何信封存在。
+3. **幂等预检覆盖全状态族**（评审 M1）：同 id 的任意状态文件 `{id}.json` / `{id}.json.claim-{c}-{ts}-{epoch}` / `{id}.json.done` / `{id}.json.failed` / `{id}.json.dead` 任一存在即视为已发送——消息被 claim 后源名已变，只查精确名 `{id}.json` 会让重发落出第二份 pending。
+4. **幂等键作用域与全局查找（评审 R3-M02 → R4-M07 修订，P0 阻塞）**：幂等键 = 信封 `id`，作用域为**全局**；但状态族文件天然散落在 `{endpoint}/{type}/` 目录树下——**全局作用域必须落实到查找实现**：或维护**可恢复的全局 id 索引**（独立于状态族文件，GC 随终态清理），或在幂等临界区内做**明确的全域查询**（遍历全部受保护 endpoint/type 的状态族）。walkthrough 曾以「目标目录局部查找」展示此步（R4-M07 指正），语义漂移不许可：同 id 先发 B 后发 C，局部查找会两次放行，产生第二份信封。所有影响查找结果的状态迁移（claim/回收/终态化/GC）与查询**共享同一互斥保护**协调。只有**查实已有同 id 发布记录**才返回「已发送」事实。
+5. **检查与提交之间的竞态窗口（R3 时序）**：两写方先后预检均空 → 期间第三方将首份 claim → 后者无覆盖发布仍成功 → 同 id 一份 claim + 一份 pending 并存。单步无覆盖移动只保护单个目标文件名，而协议在多个文件名之间迁移——对同一幂等键，发布方须在**跨进程互斥保护**（§3.7 互斥原语，id 键）下完成「全域复查 → 发布」临界区，并与可能改变复查结果的状态迁移协调；重复发送不得产生第二份可消费实例；该保证持续至幂等记录被 GC 清理为止。
+6. 发送前校验（尺寸/必填/ULID 生成）全部发生在 tmp 写出之前；**写成功才算发送**（磁盘满 → 发送端收到错误，什么都没发——Claude 纪律，survey §4.9.1）。
+7. 禁止：先建空文件再填内容、跨目录写入后移动、直接覆写已存在的信封。
 
 **落位原语与既有资产**（评审 M5；M4 修订）：CLI 侧**不得**手搓 tmp+Move（主库 `AtomicFile.cs` 类注释明令；且其 `Replace` 走 `File.Move(overwrite: true)`，静默覆盖语义与信封落位相斥，**不可复用**）——新增 `AtomicFile.MoveIfAbsent` 原语：复用 `FileIoRetry` + finally 清理 + BOM/编码纪律，仅去掉 overwrite。**重试谓词必须排除 `FileNotFoundException`**（评审 B-M4：.NET 中它是 `IOException` 子类，`FileIoRetry` 现有 catch 会把竞态落败误重试 5 次；必须分流为立即返回「竞态落败/已存在」）；重试预算沿用 `FileIoRetry` 现状（§3.2 的 3×100ms 为参考上限，两处取一对齐即可）。
 
 **发布互斥协议（评审 R3-M01，P0 阻塞；取代原 wx 哨兵方案）**：任何写方**不得以 pending 最终文件名创建占位文件**——Node `wx` 会真实创建零字节文件，发布竞态时序（T2 建 `wx` 占位 → T3 消费者扫到合法名称的零字节 pending → T4 解析失败转 dead → T5 rename 落位，同一 id 同时存在 `.dead` 与 pending；写方 T2 后崩溃则合法消息永不发布，后续重发又被幂等拦截）。协议约束：① 排他协调项必须使用**扫描器明确忽略的独立名称**（不入 §4.1 状态族，独立词法前缀族）；② 完整信封仅在发布操作成功时**首次**以 pending 名称可见；③ Node 与 .NET 须共同遵守同一发布互斥协议，并定义协调项的崩溃释放机制（GC 清扫，§9）。
 
-**互斥原语（伪代码推演 W2，P0 定形）**：本设计有三处「须跨进程互斥」的要求——发布临界区（R3-M02，同上）、claim 回收/重建临界区（R3-M04/§4.3）、会话历史写权（R3-M06/§7.2）——v1 必须定形**一个统一的跨进程互斥原语**，三处指向同一实现，禁止各自手搓（漂移即竞态）。**键分两轴**：信封级操作（发布/认领/回收/终态化/GC）以**信封 id** 为键；会话历史写权以 **kernelId** 为键（轴不同但原语同一）。形态候选二选一，P0 拍板：① **锁文件族**（`{id}.json.lock-{holder}` 或独立 locks 目录）——与总线文件形态一致，崩溃残留由 GC 清扫兜底（tmp 同族纪律），但锁获取/释放本身也要原子（MoveIfAbsent/删除即释放，毒性测试防误删他人锁）；② **命名互斥**（Windows named mutex，`abandoned` 语义进程死亡自动释放）——无残留问题，但 .NET/Node 双端要各自绑定同一名字且语义对齐（Node 侧无原生 named mutex，需 elemtree/wml 借位实现），跨运行时一致性弱。倾向 ①（双端一致、语义与总线同族），实弹验证后定。
+**互斥原语（伪代码推演 W2 → R4-M04 实测重写，P0 定形）**：本设计有三处「须跨进程互斥」的要求——发布临界区（R3-M02，同上）、claim 回收/重建临界区（R3-M04/§4.3）、会话历史写权（R3-M06/§7.2）——v1 必须定形**一个统一的跨进程互斥原语**，三处指向同一实现，禁止各自手搓（漂移即竞态）。**键分两轴**：信封级操作（发布/认领/回收/终态化/GC）以**信封 id** 为键；会话历史写权以 **kernelId** 为键（轴不同但原语同一）。
+
+**锁文件族形态已被实测否决（R4-M04）**：原倾向「`{id}.json.lock-{holder}` + 存在性互斥 + 超龄 GC」在 Windows NTFS + Node 22.19.0（libuv 1.51.0）上探测失败——① 6 进程对同名路径 `wx`：1 成功 5 EEXIST（**只解决首次创建竞争**）；② 同 6 进程改用不同 holder 后缀：**6 个全部成功（后缀变体直接击穿互斥——锁名含持有者身份的设计在此形态下不成立）**；③ A 保持 `wx` 句柄打开，锁路径被移走后 B 以原名创建：**B 成功、A 句柄仍有效（文件句柄与路径名解耦，「存在即持有」不成立）**；④ .NET 以 `FileShare.None` 持有期间 Node 尝试 `wx`/`r+` 打开：EEXIST/EBUSY，释放后恢复（**OS 级句柄锁的跨运行时互斥有效**，见 libuv win/fs.c 的共享删除语义）。结论：**文件存在性 + 超龄 GC 不能作为统一互斥原语**——长时间等待的合法持有者与崩溃残留无法只靠年龄区分，且「先核对后删除」的两步释放会误删新持有者的锁。
+
+**P0 选型（修订后）**：① **首选：固定协调文件 + OS 级独占句柄/字节区间锁**——每个规范键一个固定竞争文件，互斥所有权由 OS 管理（Windows `LockFileEx` 字节区间锁或等价句柄独占），持有者显式释放或进程退出由 OS 兜底释放；**禁止运行中按路径替换协调文件**；两端统一同一语义（.NET `LockFileEx`/`FileShare.None`，Node 需合适的原生绑定或以「打开失败即未获锁」协议对齐——探测④证明 `FileShare.None` ↔ Node 打开互斥有效；**注意：普通 `wx` 不是该锁**）。**跨运行时崩溃恢复语义尚未验证，是 P0 实验项**（强杀持有者后重取、旧释放动作迟到的行为须实测）。② **备选：Windows 命名互斥**——`abandoned` 语义进程死亡自动释放，但所有权属于线程，跨异步等待不能假定同线程释放，Node 同样需要原生绑定。若 P0 实验证明两者跨运行时崩溃恢复都不可靠，回退为「单消费者进程模型」（同一时刻只允许一个消费进程，牺牲并发换正确性）——**P0 拍板项，未拍板前不施工**。
+
+**持有纪律（R4-M04）**：① holder 标识仅作诊断，**不参与互斥裁决**——所有权由 OS 管理，持有者显式释放或退出后接管；② 禁止按年龄删除活锁（活锁保护 = OS 句柄 + 持有者心跳，非文件年龄）；③ 禁止「先核对、后删除」两步释放他人锁；④ **锁顺序固定**：kernelId 锁在前，同批多个 id 锁按 id 规范序获取；⑤ **不得持有 id 锁等待审批、子进程或 kernelId 写权**（§10.1 发布临界区只含文件操作）；⑥ 原语**不可重入**——回收类函数拆为「负责取锁的入口」与「已持锁的回收操作」两个签名，GC 调后者，防止同线程死等自己（walkthrough §4 曾犯此错，R4-M04 指正）。
 
 ## 4. 消费状态机
 
@@ -266,7 +273,7 @@
       │                     │
       │ claim rename（先到先得，唯一处置权）        │ 回收（租期过期，任一消费者可执行）
       ▼                     │◄────────────────────┘
-  {id}.json.claim-{c}-{ts}  │
+  {id}.json.claim-{c}-{ts}-{epoch}  │
       │                     │
       ├─ rename → {id}.json.done     已投递（终态）
       ├─ rename → {id}.json.failed   投递失败（终态，含 _failure）
@@ -274,20 +281,20 @@
 ```
 
 - **pending**：唯一可投递形态；目录扫描只认 `{id}.json` 精确名。
-- **claimed**：`{id}.json.claim-{consumer}-{ts}`。consumer ∈ {`desktop`, `cli`}（未来 `daemon`/`imgw`），词法 `[a-z]+`；ts = epoch 毫秒十进制，为认领时刻（消费器本地时钟，同机共享时钟，无跨机问题）——租期解析只依赖文件名，不依赖 mtime（评审 m2）。**认领令牌（评审 R3-M04，P0 阻塞）**：`{c}-{ts}` 整体即认领令牌，claim 之间必须可区分（时间戳仅承担租期计算，不承诺代次唯一——同毫秒并发认领的消费者名不同，令牌仍互异）。**独占性来自源文件唯一**：所有 claim 竞争者 rename 的都是同一个 `{id}.json`，先到者得，其余见 ENOENT 即落败——destination 名不同不影响裁决（§3.2 方向映射表）。
+- **claimed**：`{id}.json.claim-{c}-{ts}-{epoch}`。consumer ∈ {`desktop`, `cli`}（未来 `daemon`/`imgw`），词法 `[a-z]+`；ts = epoch 毫秒十进制，为认领时刻（消费器本地时钟，同机共享时钟，无跨机问题）——租期解析只依赖文件名，不依赖 mtime（评审 m2）。**认领令牌与代次（评审 R3-M04 → R4-M05 修订，P0 阻塞）**：认领名 = `{c}-{ts}-{epoch}`——consumer、**只采样一次**的 UTC 毫秒 ts、**每次认领新生成的唯一代次**（ULID/随机后缀）；**ts 只承担计龄，不承诺代次唯一**——同毫秒内归还再认领、或时钟前跳触发回收后校回旧值，都会让 `{c}-{ts}` 重复（R4-M05 反例），epoch 消除之。**所有比较认领令牌的场合（Held 回调、回滚、确认、done 改写）都必须比较完整代次**，不得只检查同名路径存在；**回收函数必须在 id 锁内复核：当前代次 + 到期条件 + 终态 + 接收记录（§4.2 W3）**，时间异常（回拨/前跳）时**保留 claim 并告警**，不做回收——年龄只触发复核，不证明上一代没有投递。**独占性来自源文件唯一**：所有 claim 竞争者 rename 的都是同一个 `{id}.json`，先到者得，其余见 ENOENT 即落败——destination 名不同不影响裁决（§3.2 方向映射表）。
 - **done/failed/dead**：终态保留审计（不变量 6）。GC 只清 done（§9）。
 
 ### 4.2 认领与租期
 
-- **认领动作**：`rename({id}.json → {id}.json.claim-{c}-{ts})`，成功者获唯一处置权；带短退避重试（§3.2 Windows 短时锁），ENOENT/NotFound 不重试（已被别人拿走）。
+- **认领动作**：`rename({id}.json → {id}.json.claim-{c}-{ts}-{epoch})`，成功者获唯一处置权；带短退避重试（§3.2 Windows 短时锁），ENOENT/NotFound 不重试（已被别人拿走）。
 - **租期**：**【建议，待拍板】10 分钟**。判定依据 = 文件名内嵌 ts（不依赖 mtime，免杀软 touch 干扰）。**时钟源纪律（评审 R3-m06；伪代码推演 W1 修订表述）**：ts 使用 UTC epoch（毫秒，同机消费者共享同一时钟域，无跨机问题）；**跨进程租期判定唯一权威 = 文件名内嵌 wall clock ts**——单调时钟锚点仅作消费者本地补偿（防本机 wall clock 回拨导致持有者误判自身租期），**不构成第二判定器**：本地持有者与回收方对同一 claim 判定不一致时，以 wall clock ts 为准。写入信封的 `createdAt` 等时间戳仍为 UTC wall clock（含时区偏移，人类可读优先）。过期后任一消费者可 `rename(claim → {id}.json)` 回收回 pending——同样先到先得。
-- **丢失处置权**：原持有者完成投递时其 claim 名已不存在（被回收）→ rename 落败即放弃投递。已知残余窗口（两条路径对称，评审 m11）：① desktop 路径——持有者被回收后仍可能 spawn 唤醒 run（已过 spawn 前复查点）→ 双执行；② CLI 注入路径——注入已完成但 done 落败/持有者崩溃 → 租期回收 → 下轮 resume 双注入（投递≠执行的重复注入，低害）。缓解：租期（10 分钟）≫ 单次投递动作时长（裁决 + spawn/注入组装秒级）。**done 确认点 = 目标会话已成功接收该消息（评审 R3-M05，P0 阻塞；修订原「spawn 成功且 run.started 观测 / 注入组装完成」）**：原时机存在不可恢复的消息丢失窗口——desktop 观察 `run.started` 即改 done 后进程被杀、或本轮输入落盘失败；CLI 注入文本组装完成即改 done 但在 `AddMessageAsync` 前崩溃——两种情况都产生终态审计记录而目标历史无对应内容，租期回收无从恢复（实证锚点：`RunApplication.cs` 的 `run.started` 发出先于 LLM 历史获取与 `RunStreamAsync`；`Agent.cs` 的持久化回调与 `AgentUserPromptEvent` 在输入追加完成后才发）。新契约：① desktop 以**关联本批信封 id 的输入持久化成功**为确认点，CLI 以**对应 SystemInjection 实际追加并持久化成功**为确认点；组装完成与 run.started 仅表示投递进行中（不标 done，标 in-flight 视图态）；② 确认结果未知时**先核对接收记录**，明确未接收才重投；③ 批量投递的信封 id ↔ 目标 `Message.Id` 关联方式须明确定义，允许使用独立投递记录（不修改 §11 #4 的会话记录契约）；④ **批量原子性（伪代码推演 W3）**：批量投递以**批为原子确认单位**——部分成员持久化失败则整批不确认（保持 claim/pending，不耗 `_attempts`），禁止「半批 done」；投递记录中的信封集合与接收记录实际写入的集合必须一致（审计可对账），这也是 M12「保留消息边界」在消费侧的必然推论。
+- **丢失处置权**：原持有者完成投递时其 claim 名已不存在（被回收）→ rename 落败即放弃投递。已知残余窗口（两条路径对称，评审 m11）：① desktop 路径——持有者被回收后仍可能 spawn 唤醒 run（已过 spawn 前复查点）→ 双执行；② CLI 注入路径——注入已完成但 done 落败/持有者崩溃 → 租期回收 → 下轮 resume 双注入（投递≠执行的重复注入，低害）。缓解：租期（10 分钟）≫ 单次投递动作时长（裁决 + spawn/注入组装秒级）。**done 确认点 = 目标会话已成功接收该消息（评审 R3-M05，P0 阻塞；修订原「spawn 成功且 run.started 观测 / 注入组装完成」）**：原时机存在不可恢复的消息丢失窗口——desktop 观察 `run.started` 即改 done 后进程被杀、或本轮输入落盘失败；CLI 注入文本组装完成即改 done 但在 `AddMessageAsync` 前崩溃——两种情况都产生终态审计记录而目标历史无对应内容，租期回收无从恢复（实证锚点：`RunApplication.cs` 的 `run.started` 发出先于 LLM 历史获取与 `RunStreamAsync`；`Agent.cs` 的持久化回调与 `AgentUserPromptEvent` 在输入追加完成后才发）。新契约：① desktop 以**关联本批信封 id 的输入持久化成功**为确认点，CLI 以**对应 SystemInjection 实际追加并持久化成功**为确认点；组装完成与 run.started 仅表示投递进行中（不标 done，标 in-flight 视图态）；② 确认结果未知时**先核对接收记录**，明确未接收才重投；③ 批量投递的信封 id ↔ 目标 `Message.Id` 关联方式须明确定义，允许使用独立投递记录（不修改 §11 #4 的会话记录契约）；④ **批量原子性（伪代码推演 W3 → R4-M06 修订）**：批量投递以**批为原子确认单位**——部分成员持久化失败则整批不确认（保持 claim/pending，不耗 `_attempts`），禁止「半批 done」；投递记录中的信封集合与接收记录实际写入的集合必须一致（审计可对账），这也是 M12「保留消息边界」在消费侧的必然推论；⑤ **批次接收记录 = 逻辑提交点，各信封的 done 文件只是可恢复的状态投影（R4-M06）**——逐信封的两次独立 rename 之间存在可观察崩溃窗口（A.done 后崩溃、B 仍 claim），回收若只看 `_attempts` 会把 B 恢复成 pending 造成已持久化消息重复投递；`SessionManager` 先追加消息再更新索引的顺序（`SessionManager.cs:34-38`）进一步说明「调用失败 ≠ 未接收」。恢复纪律：投递前固定 batchId、成员信封 id、目标与预分配的 `Message.Id`，由**持有会话写权的 run 写入能核对完整成员的接收记录**（一批一个逻辑提交点）；崩溃恢复时**先查接收记录对账**——已接收成员只补齐 done 终态、确证未接收才回滚 pending、**结果未知保持待对账**（不重投、不转 failed），GC 与租约回收遵守同一顺序。
 
 ### 4.3 明确失败立即回滚 vs 崩溃靠租期（survey §4.11.2）
 
 - **明确失败**（spawn 失败、权限拒绝、裁决失败）：消费者**立即**回滚 pending，不等租期——失败是即时的，恢复也应即时。**第三方迁移保护（评审 R3-m05）**：写方在尝试期间遇到**任何意外状态迁移**（目标名意外存在/消失、内容与预期不符），放弃自身写意图 → 重新评估当前实际状态 → 明确发起新的处置；必须避免覆盖或混叠第三方的迁移，消除「到期终止场景先改写、后放弃导致状态退化」（如旧 claim 已被回收重建后，残留 tmp 落位复活旧态）的可能性。消费者产生的中间临时文件必须放置于**专用的临时词法命名空间**（独立于 §4.1 状态族与 §3.7 协调名族，扫描器/回收器明确识别）。**状态机权威定义**：完整迁移表（全状态 × 全事件 × 竞态裁决）作为规范性产物单独成节（见 §10 尾注），本节与 §4.2/§4.4 的文字描述以其为准。
 - **回滚必须携带尝试计数**（评审 M3：无记数载体的「回滚重试一次」会在多消费者下无限循环，且每次即时回滚恰好绕过租期）：回滚 = 信封改写追加 `_attempts` 注记（`{"_attempts": n}`，claim 独占态下 tmp+rename 原子改写）→ `rename(claim → {id}.json)`。`_attempts ≥ 2` 不再回滚，直接转 `failed(spawn_failed)`。
-- **失效持有者不得重建 claim（评审 R3-M04，P0 阻塞）**：原「改写 claim → rename 回 pending」的两步回滚存在复活竞态——R3 时序：消费者 A 改写好 tmp 后暂停 → 租期过期 B 回收旧 claim 并重新认领为新 claim → A 恢复，将 tmp rename 到旧 claim 名（此步的源是 tmp，旧 claim 只是目标名，**旧 claim 消失不会产生 ENOENT**，§4.2 的「旧 claim 消失即失去处置权」判据在此失效）→ A 把重新出现的旧 claim 回滚为 pending → 一份新 claim + 一份 pending 并存，超出文档已接受的租约重复执行窗口。约束：① 所有**可能重建 claim 名称的操作**必须与回收、删除共享互斥保护，并在保护范围内核验当前认领令牌；② **已失去处置权者不得创建、覆盖或恢复旧 claim**；③ 实现路径二选一：将尝试次数纳入状态名称（如 `{id}.json.claim-{c}-{ts}` 认领态回滚直接 `rename(当前claim → pending)` 单步迁移，改写动作以目标名已存在时的 ENOENT 竞态裁决保护），或 tmp 改写后先核验当前 claim 名仍为自己令牌再落位。
+- **失效持有者不得重建 claim（评审 R3-M04，P0 阻塞）**：原「改写 claim → rename 回 pending」的两步回滚存在复活竞态——R3 时序：消费者 A 改写好 tmp 后暂停 → 租期过期 B 回收旧 claim 并重新认领为新 claim → A 恢复，将 tmp rename 到旧 claim 名（此步的源是 tmp，旧 claim 只是目标名，**旧 claim 消失不会产生 ENOENT**，§4.2 的「旧 claim 消失即失去处置权」判据在此失效）→ A 把重新出现的旧 claim 回滚为 pending → 一份新 claim + 一份 pending 并存，超出文档已接受的租约重复执行窗口。约束：① 所有**可能重建 claim 名称的操作**必须与回收、删除共享互斥保护，并在保护范围内核验当前认领令牌；② **已失去处置权者不得创建、覆盖或恢复旧 claim**；③ 实现路径二选一：将尝试次数纳入状态名称（如 `{id}.json.claim-{c}-{ts}-{epoch}` 认领态回滚直接 `rename(当前claim → pending)` 单步迁移，改写动作以目标名已存在时的 ENOENT 竞态裁决保护），或 tmp 改写后先核验当前 claim 名仍为自己令牌再落位。
 - **崩溃**（消费者进程死亡，无人回滚）：只能靠租期过期后由其他消费者回收。
 - 两种路径最终都回到 pending（`_attempts < 2` 时），幂等键仍是 id（§3.4）。
 
@@ -345,6 +352,7 @@ im（外部输入，最低） < session（对等，中） < scheduler（用户�
 - **「im 来源」的判定键 = union**（评审 B-M5，防单键绕过）：`type == "im" || from.kind == "im"` 任一命中即触发 im 纪律（§5.5），fail-safe。
 - **信任假设声明**（评审 B-M5）：im 信封的唯一合法写方是受信网关（desktop/CLI 侧 im 集成）；信封的 `type`/`from.kind` 是**声明不是凭证**——明文落盘可审计的威胁模型下，直写伪造的 im 信封与伪造的 session 信封都只是「可审计的恶意输入」，防线在准入门（§5.2/§5.5）与标注（§5.5），不在字段真实性。
 - **信任锚边界（伪代码推演 H2）**：总线的信任锚是**「本机内核写出」而非「顶层会话写出」**——内部子代理与主会话共用同一内核、存储与权限链（`SecurityPolicyHook` 保留），其以 `from.kind="session"` 写出的信封（含 handoff 到任意会话）同属可信域；#13 的凭证校验约束的是 `subagent` 声明与父关系的**匹配**，不是禁止子代理使用 session 身份。该边界在跨机器场景（P3）失效——届时需引入写方签名或网关认证，v1 不做。
+- **回信可达性与收件资格（R4-M10，P1 阻塞）**：H2 的信任假设**保留**，但**可信 ≠ 可达**——**收件资格单独以「可被消费的主会话」为准**：内部子会话按 #14 无排空点、按 §1.3 不可被 `run --session` resume、不出现在 desktop 列表（三态恒 cold），其记录存在不构成回信目的地——若仅检查 SessionExists，B→C 的回信永久滞留。约束：① 内部子会话作为信封来源时是**审计信息**，**不得因此成为默认回信地址**；② v1 对无可达回程的 handoff：**只通知人**（inbox_received + 「发送方无回程」标注），或由**受信宿主在发送时明确指定已授权的父会话**为回信地址（显式授权，非推断）；③ **回信目的地逐条从原信封解析**（replyTo 引用原消息 id、收件人取原 `from`），**禁止批次级固定回信地址**——A、C 来源合并投递给 B 时，B 的回信各回各链（T14 扩展：含一个无回程的子会话来源，验证不串址）。**H2 的权限边界（R4-M10 同步澄清）**：「本机内核写出」是部署信任假设，**不能在明文文件上证明具体输入面**——即使允许内部子代理发普通 handoff，是否可发仍由宿主按工具能力与决策 #2 发前确认决定，**不能据此获得 #2 发前确认或 #10 用户身份的豁免**；受信用户输入的 `delivery` 须由宿主确认，不能依赖信封上可自行填写的字段（walkthrough 曾把原始 delivery 当动作依据，R4-M08/M08 同源指正）。若允许持有 handoff 发送能力的内部子代理申请显式 wake：#13 能保证的只是 `subagent` 类别的父子关系匹配，**不承诺阻止一切子代理触发其他会话**——此残余风险显式接受并文档化，而非隐含在「可信域」一词里。
 
 ### 5.3 payload 权限字段只收紧不扩大（已定，survey §4.10.3）
 
@@ -408,7 +416,7 @@ fail-safe 落交集：
 
 ### 7.2 claim 竞态裁决
 
-双方对同一条消息的竞争由 claim rename 独占性裁决（§4.2）：desktop 正要 spawn 时人恰好发消息触发 CLI resume 排空 → 谁先 rename 成功谁处置，落败方按 ENOENT 跳过该条。无锁、无协调进程——**但 claim 只裁决单条消息的处置权，不保证会话独占（评审 R3-M06，P0 阻塞）**：R3 时序（desktop 认领 M 准备唤醒 B → 用户同时 CLI resume B → CLI 没抢到 M 跳过 → CLI 继续执行用户任务 → desktop 也成功启动 B）→ **两个进程同时写同一份会话历史**，违反存储层并发前提（`JsonlMessageStore.cs`：「一会话一进程，不设轻量锁」）；`SessionManager` 的历史替换（先清空再逐条追加）在并发压缩下还会覆盖另一进程的新消息。desktop 进程内同样存在窗口（`bridge.ts` 检查 running 后需等待异步 spawn 才设置 running）。约束：**所有实际写入会话历史的进程须在加载历史前取得以 kernelId 为键的跨进程独占权，退出时释放**——可用随进程退出自动释放的临时互斥机制（进程内内存态即可满足，保持 Execution 不落盘的既有决策）；desktop 在首次异步启动操作前预留 starting 状态，统一协调人工输入、watch、空闲钩子及 Held 批准；会话忙时消息保留待投，**不消耗失败重试次数**。
+双方对同一条消息的竞争由 claim rename 独占性裁决（§4.2）：desktop 正要 spawn 时人恰好发消息触发 CLI resume 排空 → 谁先 rename 成功谁处置，落败方按 ENOENT 跳过该条。无锁、无协调进程——**但 claim 只裁决单条消息的处置权，不保证会话独占（评审 R3-M06，P0 阻塞）**：R3 时序（desktop 认领 M 准备唤醒 B → 用户同时 CLI resume B → CLI 没抢到 M 跳过 → CLI 继续执行用户任务 → desktop 也成功启动 B）→ **两个进程同时写同一份会话历史**，违反存储层并发前提（`JsonlMessageStore.cs`：「一会话一进程，不设轻量锁」）；`SessionManager` 的历史替换（先清空再逐条追加）在并发压缩下还会覆盖另一进程的新消息。desktop 进程内同样存在窗口（`bridge.ts` 检查 running 后需等待异步 spawn 才设置 running）。约束：**所有实际写入会话历史的进程须在加载历史前取得以 kernelId 为键的跨进程独占权，退出时释放**。**写权实现边界（R4-M02 修订）**：①「进程内内存态即可满足」**仅适用于 desktop 自身的 starting 视图**（保持 Execution 不落盘的既有决策），**不承担跨进程写权**——外部 chat 与 desktop 唤醒的 run 是不同进程，内存态互相不可见；跨进程写权必须使用 §3.7 统一互斥原语（kernelId 键）。② **写权获取时机必须早于首次历史读取**——实证锚点：`ChatSession.LoadAsync` 在会话创建时即读取历史（`ChatSession.cs:155-162`），写权不能延迟到 AgentLoop 才获取，否则加载-获取窗口内已有另一进程的历史视图，写回即覆盖。desktop 在首次异步启动操作前预留 starting 状态，统一协调人工输入、watch、空闲钩子及 Held 批准。③ **busy 是独立结果，不是投递失败（R4-M02 核心）**：目标会话写权被外部进程（常驻 chat、另一 run）持有时，desktop 唤醒路径的本批 claim **立即归还**（转回 pending/unread），**保留未读、不计失败重试次数、不计防环唤醒次数**——按投递失败处理会让合法消息两次后进 failed，立即回滚重扫会让 watcher 反复启动同一会话。④ **重新调度机制**：desktop 按 kernelId **合并自身回滚事件并限频重查**（退避重扫，不靠文件反复改名驱动）——写权释放后下一次重查重新裁决；**外部 chat 等待键盘输入期间不产生消费机会**（无 stop 判定点），其持有写权时的消息由重查兜底；chat 退出后即使无新文件事件，限频重查仍会最终重新裁决（S5b 验收点）。⑤ **M06 互斥只负责写权串行化，不是第三个接盘者（R4-M02/M08 分期澄清）**——「running 态排队等空闲钩子」的消费路径仍是 desktop 空闲钩子与 stop 边界，互斥本身不消费消息。
 
 ### 7.3 两边中立性论证（已定依据，survey §4.9）
 
@@ -422,13 +430,13 @@ fail-safe 落交集：
 
 | 状态 | 定义（desktop 视角） | 投递语义 |
 |---|---|---|
-| **cold** | kernelId 有会话记录，本 desktop 进程从未打开（runs map 无映射） | 只被动可见（列表未读标记），**不自动唤醒** |
+| **cold** | kernelId 有会话记录，**本 desktop 进程无显式激活记录**（R4-m04 修订表述：判据是激活记录而非「runs map 无映射」——已有句柄映射、真人未激活、无运行进程的预注册会话按旧表会落在三态之外；T10 验收须断言分类结果确为 cold） | 只被动可见（列表未读标记），**不自动唤醒** |
 | **mounted** | **显式用户激活记录**（评审 R3-M10，P2-① 阻塞：仅真人主动打开会话或主动提交任务可授予；列表枚举、LAN 预注册、启动恢复、反向索引建立及自动唤醒均**不授予**——原「runs map 有映射」判据失效，见下方门说明），当前无 run | 可自动唤醒（delivery×inbound 门控，且须同时满足 #8 per-session 开关） |
 | **running** | 有活 run 进程 | 排队，文件留 pending；消费优先序 = 内核 stop 边界（§8.4b）> desktop 空闲钩子（§8.2） |
 
 - **cold→mounted 必须设门**（本节最重要安全阀）：desktop 重启后激活记录清空 = 全部 cold；若「idle 即唤醒」，启动扫描会把所有带 pending 的会话挨个 spawn（「重启 = 全库自动接力」，哲学门失守）。mounted 资格只由「人在本进程打开过该会话」授予。**判据实现警示（评审 R3-M10，P2-① 阻塞）**：`runs map` 有映射 ≠ 真人打开过——desktop 的 `listAllSessions()` 遍历历史会话并为无映射者批量 `registerHandle()`（`aware-backend.ts:220-238`），而加载项目列表（`projects.ts:123-128`）即调用它：重启后单纯加载列表就会让全部历史会话进入 runs map，已开自动接力的会话被误判 mounted，冷启动安全门整体失效。因此 **mounted 资格由本进程内独立维护的显式用户激活记录决定**（与 runs map、反向索引分离的内存态），验收含专项：**重启 → 加载完整项目列表 → 不打开任何会话 → 零自动 spawn（R3-T10）**。**【建议，待拍板】**：提供 per-session 开关（默认关），存 ui-prefs（决策 #8）。
 - **running 与 awaiting-input 区分**（已定，survey §4.2）：卡在权限/ask 的 run 必须与 running 区分——唤醒消息应排队而非 spawn；判据 = bridge `pendingPermissions`/`pendingAsks`（`bridge.ts:81-87`）中**该会话的** pending 非空（评审 B-N3：两表是 requestId 键控的全局表，须按 `pending.run` 所属会话过滤，不得按表级空判）。同理，runs map 以 handle 为键（`bridge.ts:78`），kernelId 三态推导需经 §8.5 的反向索引匹配。
-- **运行态不落盘**（已定）：三态全部由 bridge 内存 runs map 推导（`bridge.ts:78`）；desktop 重启后全 cold，构造上正确（survey §4.2）。
+- **运行态不落盘**（已定；R4-m04 判据次序修正）：**三态推导次序 = 先判本进程 starting / running / awaiting-input（bridge 内存态），其余会话按显式激活记录分 mounted / cold**——句柄映射（runs map）**只用于寻址**（kernelId→handle 反查），不参与三态裁决；desktop 重启后激活记录清空 = 全部 cold，构造上正确（survey §4.2）。mounted 会话的自动启动仍须同时满足 #8 per-session 开关、§6.1 有效裁决与 §8.7 防环限制（三者是并列前提，非替代关系）。
 
 ### 8.2 desktop 投递流水线（survey §4.11.3 展开）
 
@@ -440,24 +448,31 @@ scanAll():
     ┌─ 1. 解析信封：毒丸 → 单步 rename(pending → dead)，不 claim（§4.6：id 从文件名取）
     ├─ 2. 会话记录存在性：kernelId 无记录 → 单步 failed(target_absent)（评审 B-N2）
     ├─ 3. to.endpoint 与目录段比对：不一致 → 单步 failed(target_mismatch)
-    ├─ 4. 三态门（§8.1）：
-    │     cold                     → inbox_received 点亮，跳过
-    │     running / awaiting-input → 跳过（等空闲钩子）
-    ├─ 5. 准入裁决（§6.1）：refuse → 单步 failed(refused)；
-    │     ask+wake → held 即 claim（consumer=desktop，评审 B-M6：独占待批态，
-    │     防 CLI 排空抢注；超租期自动回 pending 重新裁决）
-    ├─ 6. claim（consumer=desktop）
+    ├─ 4. 三态门（§8.1）：cold → 仅点亮 badge（inbox_received，不展示内容），跳过；
+    │     running / awaiting-input → 跳过（等空闲钩子/stop 边界）
+    ├─ 5. 准入裁决（§6.1）产出**唯一有效动作**（R4-M08）：refused（**不点亮不展示**，单步
+    │     failed(refused)）/ unread（点亮留 pending）/ held（ask+wake → claim 独占待批态，
+    │     评审 B-M6：防 CLI 排空抢注；超租期自动回 pending 重新裁决）/ allow-wake。
+    │     **原始 delivery 字段不参与任何分支判断**——凭证校验降级为 passive 的消息不因
+    │     原始 wake 意图启动（walkthrough 曾犯此错，R4-M08 指正）
+    ├─ 6. 仅对 allow-wake 集合 claim（consumer=desktop）
     ├─ 7. kernelId→handle 反查（§8.5）→ 组装 task → spawn resume（§8.3）
     │     spawn 失败 → 立即回滚 pending（附 _attempts，§4.3；_attempts ≥ 2 转 failed）
     └─ 8. **输入持久化成功 → done**（R3-M05 确认点，§4.2；run.started 观测仅 in-flight
-          视图态；批原子 W3：AppendMessage 失败整批回 pending，禁止半批 done）
+          视图态；批原子 W3）。**AppendMessage 失败 ≠ 未接收（R4-M06）**：确证未接收才
+          整批回 pending（禁止半批 done）；结果未知（异常/超时/索引更新失败）→ 保持
+          claim 转待对账，恢复时按批次接收记录对账（§4.2 ⑤）
 
 空闲钩子（run 退出 then，`bridge.ts:508-530` wireRun 内 waitForExit().then）：
-  只扫该会话 pending → 批量排空：一次 run 携带 n 条摘要（合并投递，逐条 claim、逐条 done）
-  **扫空即不 spawn**（§8.4b 优先序契约：stop 边界已消费的消息对 desktop 不可见）
+  只扫该会话 pending → **重走 §6.1 裁决**（R4-M08：到达/重扫/审批/延迟重试复用同一裁决，
+  只启动最终获准唤醒的集合）→ 批量排空：一次 run 携带 n 条摘要（合并投递，逐条 claim、逐条 done）
+  **扫空即不 spawn**（§8.4b 优先序契约：stop 边界已消费的消息对 desktop 不可见）；
+  **pending 非空 ≠ 可启动集合非空（R4-M08 S4）**——集合全为 passive/unread 时只点亮，
+  不为 passive 单独触发新回合（「在已有回合内读取」与「触发新回合」是两个动作）
 
 desktop 启动 → 全量扫描 → 只做未读点亮，不 spawn（cold 门）
-inbox_held 批准 → claim 态下重评 wake 走 §6.1 allow 分支（ claim→done 或回滚后重投）；
+inbox_held 批准 → **重走 §6.1 裁决（R4-M08：批准 ≠ 自动启动）**——最终获准唤醒的集合非空
+  才 claim→spawn；集合为空（如已被降级 passive）只补 done/unread 投影，不 spawn
 inbox_held 拒绝 → 单步 rename(claim → failed(refused))
 ```
 
@@ -483,15 +498,15 @@ inbox_held 拒绝 → 单步 rename(claim → failed(refused))
 
 **动机**：agent 还在跑时用户追加后续任务（follow-up / steer 类），不应走「run 退出 → desktop 重新 spawn」两段式。模型即将收束（stop 判定点）是内核内的天然消费点：查信箱有 pending → 注入继续跑，同进程续跑保住工具结果/工作集/记忆快照，且**不改 run 协议**（完全落在既有 AgentLoop round 循环内，`AgentLoop.cs:305-315` 拒绝即 continue）。
 
-**挂载点（代码已预留，但消费提交不能发生在策略评估内——评审 R3-M11，P2-② 阻塞）**：`IStopDecisionPolicy` 是「模型想停时询问策略，策略自己读自己的状态源」（`StopDecisionModels.cs`）——新增 `InboxStopPolicy : IStopDecisionPolicy` 读 `~/.insighta/inbox/{kernelId}/` pending，与 `TodoStopPolicy` 同构；`StopDecisionPipeline.InjectionMode.History` 的 XML 注释已写明「未来 inbox 消息 / steer」。**但实际管线调用顺序（代码实证）与「评估内完成消费」的朴素做法冲突**：`StopDecisionPipeline` 先调用全部策略 `EvaluateAsync`（L111-138）→ 再判断 Hard/Soft 预算是否放行（L149-176）→ 合并反馈生成注入消息（L178-187）→ `AgentLoop` 最后实际追加历史（L308-315）。若 `InboxStopPolicy.EvaluateAsync()` 内完成 claim、组装、done，随后管线因轻推预算用尽而放行（StoppedAfterNudge / StopCheckGaveUp），**消息就被静默消费**。契约：**InboxStopPolicy 在评估阶段仅生成候选**；管线确认允许继续并确定可完整容纳的消息后，执行认领与注入，实际持久化成功后逐条确认（对接 §4.2 R3-M05 确认点）；**未入选、被截断、预算耗尽或最终放行的消息不得完成消费**——stop 管线需要补「准备（评估）→ 确认（消费提交）→ 放弃（回滚）」三阶段契约，建议在 P0 就保留该接口形状（Store 抽象依赖它）。
+**挂载点（代码已预留，但消费提交不能发生在策略评估内——评审 R3-M11，P2-② 阻塞）**：`IStopDecisionPolicy` 是「模型想停时询问策略，策略自己读自己的状态源」（`StopDecisionModels.cs`）——新增 `InboxStopPolicy : IStopDecisionPolicy` 读 `~/.insighta/inbox/{kernelId}/` pending，与 `TodoStopPolicy` 同构；`StopDecisionPipeline.InjectionMode.History` 的 XML 注释已写明「未来 inbox 消息 / steer」。**但实际管线调用顺序（代码实证）与「评估内完成消费」的朴素做法冲突**：`StopDecisionPipeline` 先调用全部策略 `EvaluateAsync`（L111-138）→ 再判断 Hard/Soft 预算是否放行（L149-176）→ 合并反馈生成注入消息（L178-187）→ `AgentLoop` 最后实际追加历史（L308-315）。若 `InboxStopPolicy.EvaluateAsync()` 内完成 claim、组装、done，随后管线因轻推预算用尽而放行（StoppedAfterNudge / StopCheckGaveUp），**消息就被静默消费**。契约：**InboxStopPolicy 在评估阶段仅生成候选**，并应用预算过滤去除不能完整容纳的消息；**通过过滤的候选在注入之前先完成认领（取得处置权）并复核准入，仅用成功认领的成员重建注入投影（R4-M03：认领先于写入历史——desktop 抢先 claim 后 chat 不得再写该消息）**；由 AgentLoop **唯一追加一次**注入文本，**持久化成功后逐条确认（done）并继续下一轮——「继续」是注入后的模型调用，不是 Allow 放行**（`AgentLoop.cs:308-315` 的 Allow 语义 = 允许停止；伪代码曾把 done 后 `return Allow()` 写成收尾，followup 没有获得继续执行的机会，R4-M03 指正）；**没有可执行候选时才按其余策略决定是否停止**；确认结果不明转对账（§4.2 ⑤），不立即重投；**未入选、被截断、预算耗尽或最终放行的消息不得完成消费**——stop 管线需要补「准备（评估）→ 认领（处置权）→ 确认（消费提交）→ 放弃（回滚）」四阶段契约，建议在 P0 就保留该接口形状（Store 抽象依赖它）。
 
 **边界条件（机会主义消费的真实下界，防验收误解）**：
 
-- **轻推预算管线级共享**（评审 R1-m4，代码实证；R3-M11 补强）：Soft 放行判据 `_nudgeCount >= 1` 是管线级计数不分策略——todo 先触发过轻推后，followup 在同一 stop 边界**不会被消费**（再次停即放行 StoppedAfterNudge），落回 desktop 空闲钩子路径。合并反馈共享 `MaxFeedbackLength=700` 截断——且该截断发生在 `Normalize()` **逐策略**阶段（先逐策略截断、后合并），Inbox 单策略内部仍可能截掉部分信封；「合并共享上限」的旧表述与实码不符。验收断言不得按「每次 stop 都会排空」写；Inbox 上限改为**独立的一次 Soft 上限**，不与 todo 共享。
+- **轻推预算管线级共享**（评审 R1-m4，代码实证；R3-M11 补强；R4-M03 判据修正）：Soft 放行判据 `_nudgeCount >= 1` 是管线级计数不分策略——todo 先触发过轻推后，followup 在同一 stop 边界**不会被消费**（再次停即放行 StoppedAfterNudge），落回 desktop 空闲钩子路径（这是**现状代码实证**，非设计目标）。合并反馈共享 `MaxFeedbackLength=700` 截断——且该截断发生在 `Normalize()` **逐策略**阶段（先逐策略截断、后合并），Inbox 单策略内部仍可能截掉部分信封；「合并共享上限」的旧表述与实码不符。验收断言不得按「每次 stop 都会排空」写。**目标语义（R4-M03）：Inbox 与 Todo 是独立证据、独立预算、互不短路**——Todo 已轻推、Inbox 未用时，Inbox 仍应可消费一次；Inbox 预算耗尽时 Inbox **退出自身裁决**，不得改变 Todo Hard 拒绝的原判（一方预算耗尽不豁免另一方的职责）；实现上要求 `InboxStopPolicy` 使用独立 Soft 上限（管线级计数改造为按策略分账，P2-② 范围）。**截断后的确认不保证 T09（R4-M03 补充）**——文本截断后再确认也不能保证消息完整抵达，未入选消息的半段文本同样不得进模型上下文：预算过滤发生在认领之前，被过滤的消息不留任何已写投影。
 - **越界放行**（评审 R1-N1）：`round >= maxToolRounds` 时管线直接 Allow——最后一轮的 stop 边界排空不发生；awaiting-input（权限挂起中）无 stop 判定点，挂起解除后的下一个判定点恢复。
-- **装配门**【建议，待拍板】（评审 R1-m5 / 决策 #11；R3-M11 修正判据；**2026-12-14 方案 A 定稿，决策 #14**）：现有整条管线被 `ShouldAssembleStopCheck`（`AgentFactory.cs:342-350`）门控，首条件 `enableStopCheck` 默认 false——followup 投递是总线语义，不该依赖 stop-check 实验开关；建议 per-policy 装配面（`StopDecisionOptions.Policies` 按各自宿主开关组装）。**`agentConfigOverride is null` 不可用作装配判据**——其真实匹配集合是 {chat 主代理, run 主代理} 而非「非子代理」，单独使用会让 chat 也装配 InboxStopPolicy。**装配判据按方案 A 采用正向白名单，按信任轴分档**：① **无人值守 run 宿主：默认装配**（desktop 唤醒与 CLI 排空两消费点共享 run 通道，§8.3 统一投影契约）；② **chat：per-session 开关默认关**（决策 #14 / §1.3——常驻等外部事件的会话显式开启，人在场是最佳消费条件；普通对话默认安静避免注意力污染）；③ **内部子代理：形态性排除**——当前 delegate 同步执行、无 stop 边界消费场景，但技术上无障碍（同内核/同存储/同权限链），**P2-② subagent 后台化落地时作为明确扩展点纳入装配判据**（不再以「结构性排除/死代码无害」表述——死代码在信箱意外非空时会产生超出设计的消费行为）；④ **外部子代理：结构性排除**（决策 #12 单向模型，不可控输入不设消费回环）。判据落地沿用**通道差异归通道所有者**原则（2026-11-27 AgentFactory 通道无关化先例）：`RunApplication` 默认装配、`ChatApplication` 按 ui-prefs 开关装配，AgentFactory 仅提供 Policies 注入点（TODO #50 `IsInteractiveSession` 移除的依赖前置）。并使用**独立的 Soft 档**——现有 Mode 是整条管线共享的（非交互 FullAccess run 已被装配为 Hard，`AgentFactory.cs:358-364`），无法直接兑现 Inbox 固定 Soft；机会主义消费者不该有 block 预算。
+- **装配门**【建议，待拍板】（评审 R1-m5 / 决策 #11；R3-M11 修正判据；**2026-12-14 方案 A 定稿，决策 #14**）：现有整条管线被 `ShouldAssembleStopCheck`（`AgentFactory.cs:342-350`）门控，首条件 `enableStopCheck` 默认 false——followup 投递是总线语义，不该依赖 stop-check 实验开关；建议 per-policy 装配面（`StopDecisionOptions.Policies` 按各自宿主开关组装）。**`agentConfigOverride is null` 不可用作装配判据**——其真实匹配集合是 {chat 主代理, run 主代理} 而非「非子代理」，单独使用会让 chat 也装配 InboxStopPolicy。**装配判据按方案 A 采用正向白名单，按信任轴分档**：① **无人值守 run 宿主：默认装配**（desktop 唤醒与 CLI 排空两消费点共享 run 通道，§8.3 统一投影契约）；② **chat：per-session 开关默认关**（决策 #14 / §1.3——常驻等外部事件的会话显式开启，人在场是最佳消费条件；普通对话默认安静避免注意力污染）；③ **内部子代理：形态性排除**——当前 delegate 同步执行、无 stop 边界消费场景，但技术上无障碍（同内核/同存储/同权限链），**P2-② subagent 后台化落地时作为明确扩展点纳入装配判据**（不再以「结构性排除/死代码无害」表述——死代码在信箱意外非空时会产生超出设计的消费行为）；④ **外部子代理：结构性排除**（决策 #12 单向模型，不可控输入不设消费回环）。判据落地沿用**通道差异归通道所有者**原则（2026-11-27 AgentFactory 通道无关化先例），**按本次调用的宿主身份与执行角色分别装配两个消费点（R4-M01，不按宿主类推断）**：普通主 run（RunApplication，desktop 唤醒与直接 CLI）默认装配 stop 消费、**其 resume 才执行 turn-start 读取**（首轮 run 取得 kernelId 后也可能收到 followup）；**`run --profile` 默认不装配两个消费点**——profile 具备静态预授权但属受限调用，不得把目标会话的其他未读任务带入本次执行；ChatApplication 按 #14 per-session 开关装配（R4-m01：与 #8 开关分立、按 kernelId 分开保存）；AgentFactory 仅提供 Policies 注入点（TODO #50 `IsInteractiveSession` 移除的依赖前置），**内部委派从父模板构造时显式清除 Inbox 策略、开关与已绑定收件地址**——宿主模板复制（`with` 表达式）不得把父会话的 Inbox 能力带给子代理（与 ApplyProfile 漏属性同类陷阱：缺的是属性传递，测试全绿也发现不了，须专测）。验收含专项：**profile 与内部子代理的信箱存在合法消息时，两个消费点均不得误读或认领（正例）；仅以「子信箱为空」做负例无效**。并使用**独立的 Soft 档**——现有 Mode 是整条管线共享的（非交互 FullAccess run 已被装配为 Hard，`AgentFactory.cs:358-364`），无法直接兑现 Inbox 固定 Soft；机会主义消费者不该有 block 预算。
 
-**排空动作**：与 §8.4 同构——评估仅生成候选（R3-M11）→ 管线确认继续 → 逐条 claim（consumer=`cli`）→ 合并摘要注入（Reject 反馈）→ **SystemInjection 实际追加并持久化成功后逐条确认**（§4.2 R3-M05 确认点，非「组装完成」）；未入选/被截断/预算耗尽/最终放行的消息不得完成消费（回滚 pending，不消耗重试计数）。followup 类**豁免 inbound 门**（决策 #10，前提见 §6.2 矩阵行 R3-M08 修订），其余 type 沿用 §7.3 的 ask 占位规则。
+**排空动作**：与 §8.4 同构，**顺序即契约（R4-M03）**——评估仅生成候选（R3-M11）→ 预算过滤去除不能完整容纳的消息 → **逐条 claim 取得处置权（认领先于任何历史写入）** → 复核准入 → 合并摘要注入（Reject 反馈，仅含成功认领成员）→ SystemInjection 由 AgentLoop **唯一追加**并持久化成功后逐条确认 done（§4.2 R3-M05 确认点，非「组装完成」）→ **管线放行继续下一轮**；未入选/被截断/预算耗尽/最终放行的消息不得完成消费（回滚 pending，不消耗重试计数）；确认不明转对账（§4.2 ⑤），不立即重投。followup 类**豁免 inbound 门**（决策 #10，前提见 §6.2 矩阵行 R3-M08 修订），其余 type 沿用 §7.3 的 ask 占位规则。
 
 **与 desktop 空闲钩子的优先序**（评审 R1-m1，写为契约）：run 存活期内 desktop 三态门本就跳过 running（§8.2 step 4）→ stop 边界在进程内 claim → run 续跑不退出 → 最终退出时空闲钩子扫到空信箱，**扫空即不 spawn**（空闲钩子必须实现该短路）。stop 边界已消费的消息对 desktop 不可见。残余竞争窗口仅「run 退出瞬间 vs 一次 stop 判定 claim 在途」，由 claim rename + ENOENT 落败覆盖（§7.2）。
 
@@ -519,8 +534,8 @@ inbox_held 拒绝 → 单步 rename(claim → failed(refused))
 
 LoopGuard 资产内核无关可直用（`guard.ts:44`，survey §1.3），但总线场景四层收窄为**一层 + 两限**：
 
-- **乒乓上限**（保留）：计数键从 topic 换成 **contextId**（防环按链计数，同链往返计一次，survey §4.9.2 第 1 条）；10 分钟窗口 ≥6 次唤醒且无真人介入 → 暂停该链投递（`inbox_paused` UI 事件，人工恢复）。真人介入信号 = `noteUserMessage()` 同款钩子。
-- **per-endpoint 唤醒速率上限**（评审 B-M7 新增，【建议，待拍板】10 分钟 ≥6 次）：按**目标 endpoint** 全局计数（不分链）——防「每次新 contextId 绕过链级乒乓上限」；触发 → 暂停该 endpoint 的自动唤醒（passive 点亮不受影响），`inbox_paused`，人工恢复。
+- **乒乓上限**（保留）：计数键从 topic 换成 **contextId**（防环按链计数；R4-m03 修订计数口径——**按成功启动的 run 对每条关联链至多记一次**：一次 run 携带 n 条同链消息只 +1；busy、未读点亮、拒绝、spawn 失败、held 待批**均不计**）；10 分钟窗口 ≥6 次唤醒且无真人介入 → 暂停该链投递（`inbox_paused` UI 事件，人工恢复）。真人介入信号 = `noteUserMessage()` 同款钩子。**回执不再自动生成回执（R4-m03）**：完成通知是对原任务的**一次性**终结消息，其本身不触发自动回执/自动唤醒——A→B→A 的「互答」只在确有新任务时发生（续聊消息须显式表达新任务请求）；终结回执到达后该链计数即止，无新任务则返回一次即止。**计数清理的作用域**：真人介入清空该链计数（contextId 维度）；人工恢复 `inbox_paused` 清空的是**被暂停维度的计数**（链或 endpoint），两者作用域独立、不互相波及。
+- **per-endpoint 唤醒速率上限**（评审 B-M7 新增，【建议，待拍板】10 分钟 ≥6 次）：按**目标 endpoint** 全局计数（不分链；R4-m03 口径——仅**成功启动的 run** 计数，每 run 至多 +1，失败/拒绝/待批不计）——防「每次新 contextId 绕过链级乒乓上限」；触发 → 暂停该 endpoint 的自动唤醒（passive 点亮不受影响），`inbox_paused`，人工恢复。
 - **自投递拒绝**（评审 B-M7 新增）：`from.kind == "session" && from.id == to.endpoint` → `failed(refused)`——备忘录无投递价值，且堵住 A→A 新链自激。
 - **尺寸上限**（保留为发送端静态限制，§3.4）：单条即拒。
 - **积压上限**（新增，【建议，待拍板】32 条）：突发限流（Claude 同款，survey §2.1）；注意它约束的是队列长度不是 spawn 速率——唤醒 run 会即时排空信箱，真正的速率兜底是上面两道上限 + 决策 #2 发前确认 + #8 mounted 门。
@@ -530,8 +545,8 @@ LoopGuard 资产内核无关可直用（`guard.ts:44`，survey §1.3），但总
 
 - **done**：保留 7 天后清理（**【建议，待拍板】**默认值）。**起算点 = 实际状态转换时间（评审 R3-m06）**：消费者改写 done 时在信封追加 `_doneAt` 注记（UTC wall clock），GC 优先读取；缺注记时回退文件 mtime（done 文件名 `{id}.json` 无内嵌 ts，不同于 claim）。
 - **failed/dead**：保留至人工处置；超期（**【建议，待拍板】**默认 30 天，评审 C-Minor2）归档不删除（移入 `~/.insighta/inbox/_archive/`，退出活跃扫描视野——扫描器忽略 `_` 前缀族）。**归档原子性与内部布局（评审 R3-m08）**：归档目标先落**临时词法命名空间**（`_archive/` 下 tmp 名），逐文件 rename 至最终归档名；`_archive/` 内部按 `endpoint/type/` 镜像原路径，同名冲突（原文件重发后再次终态）加 `{ts}` 后缀去重；**GC 删除只允许作用于「已归档副本」或「未进入归档流程」的文件**，归档中间态（tmp 已建、最终名未落）的文件不得删除——避免归档竞争导致文件永久丢失。`_` 前缀目录不参与 active 扫描与状态族枚举，与 watcher 忽略 `.` 开头条目同纪律）。
-- **孤儿信封**：endpoint 目录无对应会话记录且全部信封为终态 → 整目录归档；有 pending/claim 的 endpoint 不清理（订阅豁免同族，survey §1.3 session-gc 先例）。**孤儿判定前置形状门**（评审 R2-F5）：仅对 `^[0-9a-f]{12}$` 形状的目录做 session 孤儿判定——非 kernelId 形状目录（未来 role/binding endpoint、`_archive/`）不在 session 扫描语义内，顺带为 P2-⑤ 预留干净命名空间分界；子会话目录（记录存在但不可达，§1.3 父→子非目标）永不归档，终态文件留存审计。
-- **会话删除/归档联动**（§2.3 死亡的执行面；评审 C-Minor1）：**删除**——desktop session-ops deleteInsightaSession 与 CLI `insighta sessions delete` 各自追加一步：该 kernelId 目录下 pending/claim → `failed(target_deleted)`（consumer 标记实际执行方），协议两边中立；**归档**——survey §4.10.5 的第二子句，依赖决策 #4 的 lifecycle=archived 落地：archived 会话的 pending 信封处置（转 `failed(target_archived)` 或保持 pending 仅停唤醒）随 #4 拍板时一并定，v1 不实现。
+- **孤儿信封**：endpoint 目录无对应会话记录且全部信封为终态 → 归档。**归档粒度 = 逐文件，整目录归档否决（R4-M09 修订）**——R3-m08 反例成立：发送方预检通过后暂停 → 目标删除完成且 GC 扫空判全终态 → 发送方恢复并发布新 id → **整目录归档会带走这条迟到发布的 pending**；归档 tmp 保护只覆盖副本写入，不覆盖目录成员变化。修订纪律：GC **逐文件**在互斥保护（§3.7 原语，目录级或逐 id）内**复核原件仍为终态**后归档；全部成员归档完成后仅**尝试非递归删除空目录**（目录非空 = 有新成员，保留并退出本轮）；有 pending/claim 的 endpoint 不清理（订阅豁免同族，survey §1.3 session-gc 先例）。**孤儿判定前置形状门**（评审 R2-F5）：仅对 `^[0-9a-f]{12}$` 形状的目录做 session 孤儿判定——非 kernelId 形状目录（未来 role/binding endpoint、`_archive/`）不在 session 扫描语义内，顺带为 P2-⑤ 预留干净命名空间分界；子会话目录（记录存在但不可达，§1.3 父→子非目标）永不归档，终态文件留存审计。
+- **会话删除/归档联动**（§2.3 死亡的执行面；评审 C-Minor1；R4-M09 协调修订）：**删除**——desktop session-ops deleteInsightaSession 与 CLI `insighta sessions delete` 各自追加一步：该 kernelId 目录下 pending/claim → `failed(target_deleted)`（consumer 标记实际执行方），协议两边中立。**删除与发布的协调（R4-M09）**：① 发送方在**发布临界区内**（互斥保护已持有，§3.7）**复核目标仍可寻址**——预检通过后暂停、删除在临界区等待期完成的交错，由临界区内的复核拦截（结果 = 明确拒发 `target_deleted` 或可核查失败）；② 删除的清扫动作与发布共享同一目标协调项——引入**目标级短锁**（目标 endpoint 维度，与会话长写权分开：运行中的会话不得因收信清扫被长时间阻塞）；③ **语义分离**：`target_deleted` = 明确命中删除联动（清扫动作实际执行）；`target_absent` = 仅观测到目标不存在（§8.2 步2 的被动观测路径）——两个码不得混用（walkthrough S6 曾把步2 写成 target_deleted，R4-M09 指正）。**归档**——survey §4.10.5 的第二子句，依赖决策 #4 的 lifecycle=archived 落地：archived 会话的 pending 信封处置（转 `failed(target_archived)` 或保持 pending 仅停唤醒）随 #4 拍板时一并定，v1 不实现。
 - **claim 清扫**：GC 顺带回收超租期 claim（等价 §4.2 租期回收路径，防 claim 文件永久滞留）。**前置检查**（评审 M4）：同 id 终态文件（done/failed/dead）已存在时只删 claim、不回收 pending——防「已终态消息经孤儿 claim 死而复生」。
 - **tmp 清扫**（评审 m7）：跨进程崩溃/磁盘满残留的 `{id}.json.tmp-{writer}-{ts}` 超过 **【建议，待拍板】1 天** → 删除（进程内 finally 清理覆盖不了跨进程崩溃）。
 - **生命周期钩子**：GC 只动终态文件、超龄 tmp 与空目录，永不触碰 pending 与未到期 claim（§4.1 唯一入队形态的完整性保障）。**GC 触发频率**【建议，待拍板】每小时一次（desktop 全量扫描时顺带执行）。
@@ -600,7 +615,7 @@ P3 前置验收（评审 C-Nit2 具体化）：① 架构检视——scan/claim/
 | T13 | 满尺寸合法信封首次回滚 | 不因 `_attempts` 增长而进入 dead（R3-m04/§3.4 内部元数据独立限额） |
 | T14 | 两个来源的 handoff 合并投递 | 回信分别保留正确的来源、replyTo 和 contextId（R3-M12/§8.3 投影契约） |
 
-## 11. 决策记录（survey §5 全部 8 条 + 评审新增 5 条；2026-12-11 全部拍板）
+## 11. 决策记录（survey §5 全部 8 条 + 评审新增 6 条；2026-12-11 拍板，2026-12-14 增补 #14，2026-12-15 R4 补边界）
 
 ### 拍板状态（2026-12-11，元培）
 
@@ -712,3 +727,28 @@ P3 前置验收（评审 C-Nit2 具体化）：① 架构检视——scan/claim/
 - **【理由】**「父授权传递」「用户预授权」目前只是叙事——`from.kind` 是声明不是凭证（§5.2 自己承认），对等会话 A 可向 mounted 的会话 B 直写伪 `subagent/` 信封 → 省略 delivery → 矩阵默认 wake → B 自动开轮执行注入内容。现有唯一承重防线是决策 #8 mounted 开关（默认关）+ CLI 排空侧连它都不消费。校验后伪造面收窄到「伪造者需知道真实父子关系且 ParentSessionId 匹配」，成本一行查询。
 - **【备选】**仅补 §5.2 声明不做校验（最低限度，pi 评审认为不够——同等暴露的 im 已建纪律，subagent/scheduler 无对等处理是声明层未闭合）；pi 来源完成通知无会话记录可查（无 ParentSessionId），F2-1 判据不可用——其处置随 #12 方案 b 落：payload `invocationId` 与已知委派关联校验，或 delivery 上限 passive。
 - **【影响面】**desktop 投递流水线步骤 2/3 之间加校验一步（或并入三态门推导）；§5.1/§5.2/§6.2 描述同步；误杀面 = 未来「跨父协作的 subagent 信封」新语义（v1 不存在）。
+
+## 12. R4 交叉评审处置记录（2026-12-15；评审原文 `inbox-message-bus-review-r4.md`）
+
+Astra 对 19dbb38（v1.1）的独立复核：**16 项全部核实成立、零误报**（10 Major / 4 Minor / 2 Nit）。评审结论「保留方案 A，暂缓把 v1.1 当可直接照写的施工依据」被接受——本轮主文档全部落盘，伪代码推演同步修复（walkthrough v1.2 §9 处置表）；其中 M04 带来一次**被实验推翻的选型修正**（锁文件族 → OS 级句柄锁），W2 回到 P0 拍板项。
+
+| 项 | 核实 | 处置落点 |
+|---|---|---|
+| M01 四档白名单漏 profile/模板复制 | ✅ 成立 | §1.3 判据重写（按执行身份判定）+ §8.4b 装配门补 profile 排除与父模板清除 + 验收正例（子信箱非空须断言不消费） |
+| M02 chat busy 无退出路径 | ✅ 成立 | §7.2 约束段重写：busy 独立结果（claim 立即归还/不计失败/不计唤醒）、写权获取早于 `ChatSession.LoadAsync`、按 kernelId 限频重查兜底 S5b |
+| M03 stop 消费顺序写反 | ✅ 成立（伪代码 bug + 语义漂移） | §8.4b 契约升四阶段（评估→认领→确认→放弃），「继续下一轮」≠ Allow；预算独立互不短路；walkthrough §6 同步重写 |
+| M04 锁文件族实测否决 | ✅ 成立（本机探测数据） | §3.7 互斥原语重写：探测四例入档、固定协调文件+OS 句柄锁为首选验证、命名互斥备选、持有纪律六条（含非重入拆分） |
+| M05 认领令牌缺代次 | ✅ 成立 | §4.1/§4.2：`{c}-{ts}-{epoch}`、ts 只计龄、回收锁内复核代次+到期+终态+接收记录、时间异常保留告警；5 处引用同步 |
+| M06 批提交崩溃恢复 | ✅ 成立 | §4.2 契约⑤：批次接收记录=逻辑提交点、done=可恢复投影、恢复对账三分支；§8.2 步8「失败≠未接收」 |
+| M07 全局幂等局部查找 | ✅ 成立 | §3.7 第 2/4 条：发布结果四态（source_vanished 不谎报已发送）、全局查找两实现（索引/全域查询）、查实发布记录才报已发送 |
+| M08 启动绕过最终裁决 | ✅ 成立 | §8.2 步5 裁决产唯一有效动作、原始 delivery 退出分支判断、pending 非空≠可启动集合非空、held 批准≠自动启动、refuse 不点亮 |
+| M09 删除交错吞迟到发布 | ✅ 成立（R3-m08 升级兑现） | §9 孤儿段逐文件归档+空目录非递归删除；删除联动补临界区内复核+目标级短锁+`target_deleted`/`target_absent` 双码分离 |
+| M10 子会话回信不可达 | ✅ 成立 | §5.2 新条目：收件资格以可消费主会话为准、回信逐条解析（禁批次级固定地址）、H2 不豁免 #2/#10 |
+| m01 #8/#14 开关混同 | ✅ 成立 | §1.3：两把开关按 kernelId 分立保存、独立 chat 走中立策略源、初建与 /model 重建均重读 |
+| m02 「全程可见」承诺 | ✅ 成立 | §1.3 降级为条件承诺：新增实时注入显示，或如实承诺「回放可见、实时静默」 |
+| m03 回执触发回执 | ✅ 成立 | §8.7：终结回执一次性（不自动互答）、计数只算成功启动的 run、真人清链计数与人工恢复清暂停计数作用域分立 |
+| m04 cold 旧判据残留 | ✅ 成立 | §8.1 cold 行与推导次序修正（显式激活记录判据、句柄映射只寻址、T10 断言分类为 cold） |
+| R4-N01 §3.7 编号重复等 | ✅ 成立 | 编号修复（两个「4.」）；§11 标题统计更新；#2/#5 对应关系在 walkthrough 导言澄清 |
+| R4-N02 「推演成立」口径 | ✅ 成立 | walkthrough 导言改三档口径（已展示时序 / 仅有契约 / 待故障验证），H3 不再表述为「已回写正文」 |
+
+**P0 拍板项（R4 明确要求实验后定，未拍板不施工）**：W2 系统锁的跨运行时崩溃恢复语义——LockFileEx 字节区间锁方案的 .NET 绑定与 Node 侧协议对齐，验证四类故障（强杀持有者、挂起超清扫周期、同毫秒归还重取、部分 done 崩溃）。
