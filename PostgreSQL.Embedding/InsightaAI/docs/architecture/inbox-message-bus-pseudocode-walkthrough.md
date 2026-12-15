@@ -1,6 +1,6 @@
 ﻿# Insighta Inbox 消息总线 · 伪代码推演（设计文档姊妹篇）
 
-> 状态：**v1.1（2026-12-15；§1-9 核心机制推演随设计文档 v1.1 产出，§10 handoff 端到端推演同日补充）**。目的：用可执行的伪代码把 [inbox-message-bus-design.md](inbox-message-bus-design.md) v1.1 的核心机制推演一遍，验证 R3 评审（12 Major）的修订在时序上真的成立，并把「文本看着对、代码写着写崩」的缝隙提前暴露。**发现编号 W1/W2/W3、H1/H2/H3 均已落盘回主文档**，本篇是推演过程的完整留档，施工时按节对照。
+> 状态：**v1.1（2026-12-15；§1-9 核心机制推演随设计文档 v1.1 产出，§10 handoff 端到端推演同日补充）**。目的：用可执行的伪代码把 [inbox-message-bus-design.md](inbox-message-bus-design.md) v1.1 的核心机制推演一遍，验证 R3 评审（12 Major）的修订在时序上真的成立，并把「文本看着对、代码写着写崩」的缝隙提前暴露。**发现编号 W1/W2/W3、H1/H2/H3 均已落盘回主文档**，本篇是推演过程的完整留档，施工时按节对照。——W2 已拍板采纳（2026-12-15，实验 20/20，报告见 D:/test/w2-lock-experiment/EXPERIMENT-REPORT.md）
 >
 > 伪代码为 C# 风格示意，省略错误处理样板；`AtomicMoveIfAbsent(src, dst)` = §3.7 定义的 no-overwrite 原子落位原语（源消失返回 false）。
 
