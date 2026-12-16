@@ -1,5 +1,6 @@
 
 using System.ComponentModel;
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
 
@@ -52,7 +53,8 @@ internal sealed class InboxFileLock : IDisposable
         try
         {
             var overlapped = default(Overlapped);
-            UnlockFileEx(_stream.SafeFileHandle, 0, uint.MaxValue, uint.MaxValue, ref overlapped);
+            var unlocked = UnlockFileEx(_stream.SafeFileHandle, 0, uint.MaxValue, uint.MaxValue, ref overlapped);
+            Debug.Assert(unlocked, "UnlockFileEx failed. Closing the handle releases the lock.");
         }
         finally
         {

@@ -19,6 +19,7 @@ internal sealed record InboxEnvelope(
 {
     public const int MaxBytes = 64 * 1024;
     public const int MaxBodyBytes = 8 * 1024;
+    internal const int UlidLength = 26;
     private const string Alphabet = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
     private static readonly Regex MessageId = new("\\A[0-7][0-9A-HJKMNP-TV-Z]{25}\\z", RegexOptions.CultureInvariant);
     private static readonly Regex KernelId = new("\\A[0-9a-f]{12}\\z", RegexOptions.CultureInvariant);
@@ -36,7 +37,7 @@ internal sealed record InboxEnvelope(
             time >>= 8;
         }
 
-        Span<char> result = stackalloc char[26];
+        Span<char> result = stackalloc char[UlidLength];
         for (var i = 0; i < result.Length; i++)
         {
             // ULID starts with two zero bits, followed by the 128 timestamp/random bits.
@@ -62,7 +63,7 @@ internal sealed record InboxEnvelope(
         Delivery is null or "passive" or "wake" &&
         (type switch
         {
-            "handoff" => From is { Kind: "session" } && IsKernelId(From.Id),
+            "handoff" => From is { Kind: "session" } && IsKernelId(From.Id) && From.Id != To?.Endpoint,
             "subagent" => From is { Kind: "subagent" } &&
                 (IsKernelId(From.Id) || Guid.TryParseExact(From.Id, "N", out _) ||
                  Guid.TryParseExact(From.Id, "D", out _)),

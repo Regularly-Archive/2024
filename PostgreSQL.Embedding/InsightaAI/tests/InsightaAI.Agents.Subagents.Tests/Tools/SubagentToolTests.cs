@@ -14,8 +14,13 @@ namespace InsightaAI.Agents.Subagents.Tests.Tools;
 
 public sealed class DelegateToolTests
 {
-    [Fact]
-    public async Task ExecuteAsync_NotifyParentQueuesPassiveCompletionForTheCallingSession()
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    [InlineData(null, true)]
+    [InlineData(true, false)]
+    public async Task ExecuteAsync_ParentNotificationIsOptInAndDoesNotChangeTheDelegationResult(
+        bool? notifyParent, bool parentExists)
     {
         if (!HandoffInbox.IsSupported)
             return;
@@ -24,29 +29,43 @@ public sealed class DelegateToolTests
         try
         {
             var storage = TestSessionStorage.CreateManager(Path.Combine(root.FullName, "sessions"));
-            var parent = await storage.CreateSessionAsync("model", "provider");
+            var parentId = parentExists ? (await storage.CreateSessionAsync("model", "provider")).Id : "0123456789ab";
             var inbox = new HandoffInbox(storage, Path.Combine(root.FullName, "inbox"));
             var definition = new InsightaSubagentDefinition { Id = "reviewer", Name = "Reviewer" };
             var adapter = new RecordingAdapter(useHostInvocationId: true);
             var tool = new DelegateTool(new CliSubagentDelegationHandler(
                 new FixedCatalog(definition), new SubagentDispatcher([adapter]), "host-user",
                 new BareHostTemplate(), inbox));
-            var args = new Dictionary<string, object>
-            {
-                ["delegations"] = JsonSerializer.SerializeToElement(new[]
-                {
-                    new { agent_id = "reviewer", task = "Review", notify_parent = true }
-                })
-            };
+            var delegation = new Dictionary<string, object> { ["agent_id"] = "reviewer", ["task"] = "Review" };
+            if (notifyParent is { } requested)
+                delegation["notify_parent"] = requested;
+            var args = new Dictionary<string, object> { ["delegations"] = JsonSerializer.SerializeToElement(new[] { delegation }) };
             var context = new ToolExecutionContext
             {
-                AgentId = "parent", ToolCallId = "parent-call", SessionId = parent.Id
+                AgentId = "parent",
+                ToolCallId = "parent-call",
+                SessionId = parentId
             };
             var result = await tool.ExecuteAsync(args, context);
 
             Assert.False(result.IsError);
-            Assert.Contains("notification queued", Assert.IsType<TextBlock>(Assert.Single(result.Content)).Text);
-            Assert.StartsWith("subagent/", Assert.Single(await inbox.ListPendingAsync(parent.Id)));
+            var output = Assert.IsType<TextBlock>(Assert.Single(result.Content)).Text;
+            if (!parentExists)
+            {
+                Assert.StartsWith("reviewed", output);
+                Assert.Contains("notification could not be queued", output);
+                Assert.False(Directory.Exists(Path.Combine(root.FullName, "inbox", parentId)));
+            }
+            else if (notifyParent == true)
+            {
+                Assert.Contains("notification queued", output);
+                Assert.StartsWith("subagent/", Assert.Single(await inbox.ListPendingAsync(parentId)));
+            }
+            else
+            {
+                Assert.Equal("reviewed", output);
+                Assert.Empty(await inbox.ListPendingAsync(parentId));
+            }
         }
         finally
         {

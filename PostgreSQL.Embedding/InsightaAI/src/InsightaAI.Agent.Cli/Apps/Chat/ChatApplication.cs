@@ -106,7 +106,7 @@ public sealed class ChatApplication : IChatApplication
                     sessionLock = _inbox.AcquireSession(id);
                     return true;
                 }
-                catch (IOException error)
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException)
                 {
                     _renderer.ShowError(error.Message);
                     return false;
@@ -769,6 +769,8 @@ public sealed class ChatApplication : IChatApplication
             workDir2,
             project.Id,
             modelOverrides: null); // overrides 只存偏离全局的状态：新会话不快照全局默认（设计 §6.2 v2）
+        // Creation has already inserted the session in the index. If acquiring its
+        // write lock fails, the empty session is left behind (#54).
         return acquireSession(created.SessionId) ? created : null;
     }
 

@@ -14,7 +14,12 @@ public interface IMessageStore
     /// <summary>追加一条消息。目录必须已存在（调用方经 <see cref="ISessionDirectoryProvider.EnsureCreatedAsync"/> 创建）。</summary>
     Task AddMessageAsync(string sessionId, MessageRecord message);
 
-    /// <summary>Append a delivery record without exposing a partially written record.</summary>
+    /// <summary>
+    /// Append a delivery record without exposing a partially written record. The caller must
+    /// hold the session write lock. Concurrent replacements are last-writer-wins.
+    /// Implementers that support Inbox delivery must override this method. The default
+    /// falls back to <see cref="AddMessageAsync"/> without an atomicity guarantee.
+    /// </summary>
     Task AddMessageAtomicallyAsync(string sessionId, MessageRecord message) =>
         AddMessageAsync(sessionId, message);
 

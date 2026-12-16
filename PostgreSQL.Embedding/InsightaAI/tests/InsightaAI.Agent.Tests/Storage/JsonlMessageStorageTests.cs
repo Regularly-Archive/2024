@@ -31,6 +31,21 @@ public sealed class JsonlMessageStorageTests : IDisposable
     }
 
     [Fact]
+    public async Task AddMessageAtomicallyAsync_Should_Separate_Existing_Record_Without_Final_Newline()
+    {
+        var session = await _storage.CreateSessionAsync("model", "provider");
+        var path = Path.Combine(_tempDir, session.Id, "messages.jsonl");
+        const string original = """{"id":"old","role":"user","content":[]}""";
+        await File.WriteAllTextAsync(path, original);
+
+        await _storage.AddMessageAtomicallyAsync(session.Id, new MessageRecord { Id = "new", Role = "user" });
+
+        var records = await _storage.GetMessagesAsync(session.Id);
+        Assert.Equal(new[] { "old", "new" }, records.Select(record => record.Id));
+        Assert.StartsWith(original + "\n", await File.ReadAllTextAsync(path));
+    }
+
+    [Fact]
     public async Task GetMessagesAsync_Should_Read_Legacy_PascalCase_ToolResultState()
     {
         var session = await _storage.CreateSessionAsync("model", "provider");

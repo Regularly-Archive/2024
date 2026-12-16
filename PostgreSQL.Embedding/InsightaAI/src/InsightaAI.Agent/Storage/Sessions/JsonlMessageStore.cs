@@ -33,6 +33,8 @@ public class JsonlMessageStore : IMessageStore
 
     public Task AddMessageAtomicallyAsync(string sessionId, MessageRecord message)
     {
+        // This copies the whole history per delivery. Keep it on the bounded Inbox
+        // resume path, where large histories can still make the cost noticeable.
         var path = GetMessagesFilePath(sessionId);
         return Task.Run(() => AtomicFile.Replace(path, destination =>
         {

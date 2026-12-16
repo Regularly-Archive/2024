@@ -10,6 +10,7 @@ internal sealed class SessionSendTool(
     HandoffInbox inbox, Func<string, string[], CancellationToken, Task<string>> ask) : ITool
 {
     internal const string ToolName = "session_send";
+    private const int BodyPreviewRunes = 200;
     public string Name => ToolName;
 
     public ToolDefinition Definition => new()
@@ -35,14 +36,21 @@ internal sealed class SessionSendTool(
 
     public async Task<ToolResult> ExecuteAsync(IDictionary<string, object> args, ToolExecutionContext context)
     {
+        if (ReadString(args, "target", out var target) is { } targetError)
+            return targetError;
+        if (ReadString(args, "summary", out var summary) is { } summaryError)
+            return summaryError;
+        if (ReadString(args, "body", out var body) is { } bodyError)
+            return bodyError;
+        if (ReadString(args, "reference_path", out var reference) is { } referenceError)
+            return referenceError;
+        if (ReadString(args, "context_id", out var contextId) is { } contextError)
+            return contextError;
+        if (ReadString(args, "reply_to", out var replyTo) is { } replyError)
+            return replyError;
+
         try
         {
-            var target = ReadString(args, "target");
-            var summary = ReadString(args, "summary");
-            var body = ReadString(args, "body");
-            var reference = ReadString(args, "reference_path");
-            var contextId = ReadString(args, "context_id");
-            var replyTo = ReadString(args, "reply_to");
             if (!InboxEnvelope.IsKernelId(context.SessionId) || !InboxEnvelope.IsKernelId(target) ||
                 context.SessionId == target || string.IsNullOrWhiteSpace(summary) || summary.EnumerateRunes().Count() > 200 ||
                 (body != null && Encoding.UTF8.GetByteCount(body) > InboxEnvelope.MaxBodyBytes) ||
@@ -51,7 +59,15 @@ internal sealed class SessionSendTool(
                 (replyTo != null && !InboxEnvelope.IsMessageId(replyTo)))
                 return ToolResult.FromError("Invalid handoff target, content or reply IDs.");
 
-            var preview = JsonSerializer.Serialize(new { target, summary, body, reference, contextId, replyTo });
+            var preview = JsonSerializer.Serialize(new
+            {
+                target,
+                summary,
+                body = PreviewBody(body),
+                reference,
+                contextId,
+                replyTo
+            });
             var confirmed = await ask($"Send this passive handoff?\n{preview}", ["Cancel", "Send"],
                 context.CancellationToken);
             if (confirmed != "Send")
@@ -67,15 +83,37 @@ internal sealed class SessionSendTool(
         }
     }
 
-    private static string? ReadString(IDictionary<string, object> arguments, string name)
+    private static ToolResult? ReadString(IDictionary<string, object> arguments, string name, out string? text)
     {
+        text = null;
         if (!arguments.TryGetValue(name, out var value) || value == null)
             return null;
-        return value switch
+        switch (value)
         {
-            string text => text,
-            JsonElement { ValueKind: JsonValueKind.String } json => json.GetString(),
-            _ => throw new ArgumentException($"'{name}' must be a string.")
-        };
+            case string str:
+                text = str;
+                return null;
+            case JsonElement { ValueKind: JsonValueKind.String } json:
+                text = json.GetString();
+                return null;
+            default:
+                return ToolResult.FromError($"'{name}' must be a string.");
+        }
+    }
+
+    private static string? PreviewBody(string? body)
+    {
+        if (body == null)
+            return null;
+
+        var length = 0;
+        var count = 0;
+        foreach (var rune in body.EnumerateRunes())
+        {
+            if (count++ == BodyPreviewRunes)
+                return body[..length] + "…";
+            length += rune.Utf16SequenceLength;
+        }
+        return body;
     }
 }
