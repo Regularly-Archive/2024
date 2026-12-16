@@ -8,6 +8,7 @@ using InsightaAI.Agent.Cli.Services;
 using InsightaAI.Agent.Cli.Services.Subagents;
 using InsightaAI.Agent.Cli.Services.AgentHost;
 using InsightaAI.Agent.Cli.Services.Sessions;
+using InsightaAI.Agent.Cli.Services.Inbox;
 using InsightaAI.Agent.Cli.UI;
 using InsightaAI.Agent.Context;
 using InsightaAI.Agent.Context.Compaction;
@@ -63,6 +64,7 @@ public sealed class ChatApplication : IChatApplication
     private readonly CliConfig _config;
     private readonly CliBootstrap _bootstrap;
     private readonly CliAgentRuntime _runtime;
+    private readonly HandoffInbox? _inbox;
     private readonly ChatRenderer _renderer = new();
 
     public ChatApplication(
@@ -73,7 +75,8 @@ public sealed class ChatApplication : IChatApplication
         CliConfig config,
         CliBootstrap bootstrap,
         CliAgentRuntime? runtime = null,
-        ILoggerFactory? loggerFactory = null)
+        ILoggerFactory? loggerFactory = null,
+        HandoffInbox? inbox = null)
     {
         _sessionManager = sessionManager;
         _projectStore = projectStore;
@@ -81,13 +84,43 @@ public sealed class ChatApplication : IChatApplication
         _llmClientFactory = llmClientFactory;
         _config = config;
         _bootstrap = bootstrap;
-        _runtime = runtime ?? new CliAgentRuntime(config, sessionManager, agentFactory, llmClientFactory, loggerFactory: loggerFactory);
+        _inbox = HandoffInbox.IsSupported ? inbox : null;
+        _runtime = runtime ?? new CliAgentRuntime(config, sessionManager, agentFactory, llmClientFactory,
+            loggerFactory: loggerFactory, inbox: _inbox);
     }
 
     /// <summary>
     /// 执行命令
     /// </summary>
     public async Task<int> ExecuteAsync(string? sessionId, bool continueLast = false, string? workDir = null, PermissionPolicy? policyOverride = null)
+    {
+        InboxFileLock? sessionLock = null;
+        try
+        {
+            return await ExecuteLockedAsync(sessionId, continueLast, workDir, policyOverride, id =>
+            {
+                if (_inbox == null || !InboxEnvelope.IsKernelId(id))
+                    return true;
+                try
+                {
+                    sessionLock = _inbox.AcquireSession(id);
+                    return true;
+                }
+                catch (IOException error)
+                {
+                    _renderer.ShowError(error.Message);
+                    return false;
+                }
+            });
+        }
+        finally
+        {
+            sessionLock?.Dispose();
+        }
+    }
+
+    private async Task<int> ExecuteLockedAsync(string? sessionId, bool continueLast, string? workDir,
+        PermissionPolicy? policyOverride, Func<string, bool> acquireSession)
     {
         var config = _config;
         var auth = AuthConfig.Load();
@@ -138,8 +171,15 @@ public sealed class ChatApplication : IChatApplication
         var mcpRegistry = _runtime.CreateMcpRegistry();
 
         // 获取或创建会话（先获取 sessionId）
-        var session = await GetOrCreateSessionAsync(sessionId, continueLast, config, globalProvider);
+        var session = await GetOrCreateSessionAsync(sessionId, continueLast, config, globalProvider, acquireSession);
         if (session == null) return 1;
+        if (_inbox != null && InboxEnvelope.IsKernelId(session.SessionId))
+        {
+            await _inbox.ReceiveAsync(session.SessionId, CancellationToken.None, reconcileOnly: true);
+            if (permissionPolicy == PermissionPolicy.Default)
+                toolRegistry.Register(new SessionSendTool(_inbox,
+                    (prompt, choices, ct) => TerminalAskUi.AskAsync(prompt, choices, false, ct: ct)));
+        }
 
         // 解析有效主模型（设计 §7）：会话 overrides 优先（resume 保留切换），否则全局 primary_model。
         // 客户端与模型名必须同源（§5.3）：按解析出的 primary 建 LLM 客户端
@@ -681,10 +721,13 @@ public sealed class ChatApplication : IChatApplication
                 ? new TerminalSubagentChannel()
                 : null;
 
-    private async Task<ChatSession?> GetOrCreateSessionAsync(string? sessionId, bool continueLast, CliConfig config, string providerName)
+    private async Task<ChatSession?> GetOrCreateSessionAsync(string? sessionId, bool continueLast,
+        CliConfig config, string providerName, Func<string, bool> acquireSession)
     {
         if (!string.IsNullOrEmpty(sessionId))
         {
+            if (!acquireSession(sessionId))
+                return null;
             var session = await ChatSession.LoadAsync(_sessionManager, sessionId);
             if (session == null)
             {
@@ -704,6 +747,8 @@ public sealed class ChatApplication : IChatApplication
                 _renderer.ShowError(CliStrings.Format("ChatNoHistoryForWorkDirFormat", workDir));
                 return null;
             }
+            if (!acquireSession(record.Id))
+                return null;
             var session = await ChatSession.LoadAsync(_sessionManager, record.Id);
             if (session == null)
             {
@@ -717,13 +762,14 @@ public sealed class ChatApplication : IChatApplication
 
         var workDir2 = Directory.GetCurrentDirectory();
         var project = await _projectStore.UpsertAsync(workDir2);
-        return await ChatSession.CreateAsync(
+        var created = await ChatSession.CreateAsync(
             _sessionManager,
             config.PrimaryModel,
             providerName,
             workDir2,
             project.Id,
             modelOverrides: null); // overrides 只存偏离全局的状态：新会话不快照全局默认（设计 §6.2 v2）
+        return acquireSession(created.SessionId) ? created : null;
     }
 
     /// <summary>

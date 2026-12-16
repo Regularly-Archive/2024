@@ -18,6 +18,10 @@ public interface ISessionManager
     /// <summary>追加一条消息并同步索引计数（MessageCount += 1）。</summary>
     Task AddMessageAsync(string sessionId, MessageRecord message);
 
+    /// <summary>Append a delivery record atomically under the caller's session write lock.</summary>
+    Task AddMessageAtomicallyAsync(string sessionId, MessageRecord message) =>
+        AddMessageAsync(sessionId, message);
+
     /// <summary>读取消息列表（limit 取最近 N 条）。</summary>
     Task<List<MessageRecord>> GetMessagesAsync(string sessionId, int? limit = null);
 

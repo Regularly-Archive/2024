@@ -12,6 +12,7 @@ using InsightaAI.Agent.Storage;
 using InsightaAI.Agent.Storage.Sessions;
 using InsightaAI.Agent.Storage.Projects;
 using InsightaAI.Agent.Cli.Services.Sessions;
+using InsightaAI.Agent.Cli.Services.Inbox;
 using InsightaAI.Agent.Cli.UI;
 
 
@@ -32,12 +33,14 @@ public class SessionsCommand
     private const int PageSize = 10;
     private readonly ISessionManager _sessionManager;
     private readonly IProjectStore _projectStore;
+    private readonly HandoffInbox? _inbox;
     private readonly ChatRenderer _renderer = new();
 
-    public SessionsCommand(ISessionManager sessionManager, IProjectStore? projectStore = null)
+    public SessionsCommand(ISessionManager sessionManager, IProjectStore? projectStore = null, HandoffInbox? inbox = null)
     {
         _sessionManager = sessionManager;
         _projectStore = projectStore ?? CreateDefaultProjectStore();
+        _inbox = HandoffInbox.IsSupported ? inbox : null;
     }
 
     /// <summary>
@@ -306,7 +309,7 @@ public class SessionsCommand
 
         try
         {
-            await _sessionManager.DeleteSessionAsync(sessionId);
+            await DeleteWithInboxAsync(sessionId);
         }
         catch (Exception ex) when (ex is InvalidOperationException or IOException or UnauthorizedAccessException)
         {
@@ -319,6 +322,10 @@ public class SessionsCommand
         _renderer.ShowSuccess(CliStrings.Format("SessionDeletedFormat", sessionId));
         return 0;
     }
+
+    private Task DeleteWithInboxAsync(string sessionId) => _inbox != null && InboxEnvelope.IsKernelId(sessionId)
+        ? _inbox.DeleteSessionAsync(sessionId)
+        : _sessionManager.DeleteSessionAsync(sessionId);
 
     private async Task<int> DeleteByProjectAsync(string projectFilter)
     {
@@ -335,7 +342,7 @@ public class SessionsCommand
         {
             try
             {
-                await _sessionManager.DeleteSessionAsync(session.Id);
+                await DeleteWithInboxAsync(session.Id);
             }
             catch (Exception ex) when (ex is InvalidOperationException or IOException or UnauthorizedAccessException)
             {

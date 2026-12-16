@@ -1,5 +1,6 @@
 ﻿using InsightaAI.Agent.Common;
 using System.Text.Json;
+using System.Text;
 using InsightaAI.Agent.Models;
 
 namespace InsightaAI.Agent.Storage.Sessions;
@@ -28,6 +29,33 @@ public class JsonlMessageStore : IMessageStore
     {
         var messagesFile = GetMessagesFilePath(sessionId);
         return Task.Run(() => JsonlFileIo.AppendLine(messagesFile, JsonSerializer.Serialize(message, JsonlFileIo.JsonOptions)));
+    }
+
+    public Task AddMessageAtomicallyAsync(string sessionId, MessageRecord message)
+    {
+        var path = GetMessagesFilePath(sessionId);
+        return Task.Run(() => AtomicFile.Replace(path, destination =>
+        {
+            if (File.Exists(path))
+            {
+                using var previous = new FileStream(path, FileMode.Open, FileAccess.Read,
+                    FileShare.ReadWrite | FileShare.Delete);
+                if (previous.Length > 0)
+                {
+                    previous.Seek(-1, SeekOrigin.End);
+                    var endsWithNewline = previous.ReadByte() == '\n';
+                    previous.Position = 0;
+                    previous.CopyTo(destination);
+                    if (!endsWithNewline)
+                        destination.WriteByte((byte)'\n');
+                }
+            }
+
+            using var writer = new StreamWriter(destination, new UTF8Encoding(false), leaveOpen: true);
+            writer.WriteLine(JsonSerializer.Serialize(message, JsonlFileIo.JsonOptions));
+            writer.Flush();
+            ((FileStream)destination).Flush(flushToDisk: true);
+        }));
     }
 
     /// <inheritdoc />

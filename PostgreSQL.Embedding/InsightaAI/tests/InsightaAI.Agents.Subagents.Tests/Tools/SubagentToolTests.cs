@@ -1,17 +1,59 @@
 using System.Text.Json;
 using InsightaAI.Agent.Abstractions;
 using InsightaAI.Agent.Cli.Services;
+using InsightaAI.Agent.Cli.Services.Inbox;
 using InsightaAI.Agent.Cli.Services.Subagents;
 using InsightaAI.Agent.Tools;
 using InsightaAI.Agents.Subagents.Catalog;
 using InsightaAI.Agents.Subagents.Definitions;
 using InsightaAI.LLM.Models;
 using InsightaAI.Agents.Subagents.Invocation;
+using InsightaAI.Tests.Shared;
 
 namespace InsightaAI.Agents.Subagents.Tests.Tools;
 
 public sealed class DelegateToolTests
 {
+    [Fact]
+    public async Task ExecuteAsync_NotifyParentQueuesPassiveCompletionForTheCallingSession()
+    {
+        if (!HandoffInbox.IsSupported)
+            return;
+
+        var root = Directory.CreateTempSubdirectory("insighta-notify-");
+        try
+        {
+            var storage = TestSessionStorage.CreateManager(Path.Combine(root.FullName, "sessions"));
+            var parent = await storage.CreateSessionAsync("model", "provider");
+            var inbox = new HandoffInbox(storage, Path.Combine(root.FullName, "inbox"));
+            var definition = new InsightaSubagentDefinition { Id = "reviewer", Name = "Reviewer" };
+            var adapter = new RecordingAdapter(useHostInvocationId: true);
+            var tool = new DelegateTool(new CliSubagentDelegationHandler(
+                new FixedCatalog(definition), new SubagentDispatcher([adapter]), "host-user",
+                new BareHostTemplate(), inbox));
+            var args = new Dictionary<string, object>
+            {
+                ["delegations"] = JsonSerializer.SerializeToElement(new[]
+                {
+                    new { agent_id = "reviewer", task = "Review", notify_parent = true }
+                })
+            };
+            var context = new ToolExecutionContext
+            {
+                AgentId = "parent", ToolCallId = "parent-call", SessionId = parent.Id
+            };
+            var result = await tool.ExecuteAsync(args, context);
+
+            Assert.False(result.IsError);
+            Assert.Contains("notification queued", Assert.IsType<TextBlock>(Assert.Single(result.Content)).Text);
+            Assert.StartsWith("subagent/", Assert.Single(await inbox.ListPendingAsync(parent.Id)));
+        }
+        finally
+        {
+            root.Delete(recursive: true);
+        }
+    }
+
     [Fact]
     public async Task ExecuteAsync_ResolvedDefinition_UsesHostIdentityAndParentLinkage()
     {
@@ -160,7 +202,8 @@ public sealed class DelegateToolTests
         }
     }
 
-    private sealed class RecordingAdapter(string output = "reviewed", string? sessionReference = null, TokenUsage? usage = null) : ISubagentAdapter
+    private sealed class RecordingAdapter(string output = "reviewed", string? sessionReference = null,
+        TokenUsage? usage = null, bool useHostInvocationId = false) : ISubagentAdapter
     {
         public SubagentInvocationRequest? Request { get; private set; }
         public bool CanInvoke(SubagentDefinition definition) => definition is InsightaSubagentDefinition;
@@ -170,7 +213,7 @@ public sealed class DelegateToolTests
             Request = request;
             return Task.FromResult(new SubagentInvocationResult
             {
-                InvocationId = "child-call",
+                InvocationId = useHostInvocationId ? request.Context.InvocationId! : "child-call",
                 Status = SubagentInvocationStatus.Completed,
                 Output = output,
                 SessionReference = sessionReference,

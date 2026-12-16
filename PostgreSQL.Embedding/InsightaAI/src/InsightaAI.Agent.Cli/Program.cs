@@ -7,6 +7,7 @@ using InsightaAI.Agent.Cli.Apps.Run;
 using InsightaAI.Agent.Cli.Services;
 using InsightaAI.Agent.Cli.Services.Subagents;
 using InsightaAI.Agent.Cli.Services.AgentHost;
+using InsightaAI.Agent.Cli.Services.Inbox;
 using InsightaAI.Agent.Storage;
 using InsightaAI.Agent.Storage.Sessions;
 using InsightaAI.Agent.Storage.Projects;
@@ -78,6 +79,7 @@ public class Program
         hostBuilder.Services.AddScoped<IAgentFactory, AgentFactory>();
         hostBuilder.Services.AddScoped<IChatApplication, ChatApplication>();
         hostBuilder.Services.AddScoped<RunApplication>();
+        hostBuilder.Services.AddScoped(sp => new HandoffInbox(sp.GetRequiredService<ISessionManager>()));
         hostBuilder.Services.AddSingleton<ISecretPrompter, ConsoleSecretPrompter>();
         hostBuilder.Services.AddScoped<ConfigApplication>();
         hostBuilder.Services.AddScoped<SessionsCommand>();
@@ -107,6 +109,7 @@ public class Program
         rootCommand.AddCommand(ChatCommand.Create(scopeFactory));
         rootCommand.AddCommand(RunCommand.Create(scopeFactory));
         rootCommand.AddCommand(SessionsCommand.Create(scopeFactory));
+        rootCommand.AddCommand(InboxCommand.Create(scopeFactory));
         rootCommand.AddCommand(new SkillsCommand().Create());
         rootCommand.AddCommand(new McpCommand().Create());
         rootCommand.AddCommand(new ProjectCommand().Create());

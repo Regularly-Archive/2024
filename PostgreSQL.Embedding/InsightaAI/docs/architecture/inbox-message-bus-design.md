@@ -577,6 +577,8 @@ LoopGuard 资产内核无关可直用（`guard.ts:44`，survey §1.3），但总
 
 ### P2 场景接入（从 session 起步）
 
+Windows 首个被动 handoff 切片的入口、回执与范围见 [Windows 被动 handoff](inbox-handoff-phase1.md)。
+
 范围：① session-to-session handoff（survey §4.1 传话员 + 本文 §8 全节，desktop 缺口清单 §8.5 全部落地）；② subagent 后台化完成通知（survey §4.8 改走总线，type=subagent）+ **stop 边界机会主义排空**（§8.4b，`InboxStopPolicy`，follow-up 场景的消费点，依赖决策 #10/#11 拍板 type 与装配门）；③ im gateway（Held 门 + 来源不可信标注）；④ scheduler；⑤ agent teams 通信（role endpoint + 逻辑寻址钩子）。
 
 验收标准：

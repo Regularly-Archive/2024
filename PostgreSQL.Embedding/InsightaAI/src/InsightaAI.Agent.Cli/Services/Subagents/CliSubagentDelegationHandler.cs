@@ -5,6 +5,7 @@ using InsightaAI.Agents.Subagents.Definitions;
 using InsightaAI.Agents.Subagents.Invocation;
 using InsightaAI.LLM.Models;
 using InsightaAI.Agent.Cli.Services.AgentHost;
+using InsightaAI.Agent.Cli.Services.Inbox;
 
 namespace InsightaAI.Agent.Cli.Services.Subagents;
 
@@ -15,12 +16,14 @@ public sealed class CliSubagentDelegationHandler : IAgentDelegationHandler
     private readonly SubagentDispatcher _dispatcher;
     private readonly string _userId;
     private readonly ISubagentHostTemplate _hostTemplate;
+    private readonly HandoffInbox? _inbox;
 
     public CliSubagentDelegationHandler(
         ISubagentCatalog catalog,
         SubagentDispatcher dispatcher,
         string userId,
-        ISubagentHostTemplate hostTemplate)
+        ISubagentHostTemplate hostTemplate,
+        HandoffInbox? inbox = null)
     {
         ArgumentNullException.ThrowIfNull(catalog);
         ArgumentNullException.ThrowIfNull(dispatcher);
@@ -30,6 +33,7 @@ public sealed class CliSubagentDelegationHandler : IAgentDelegationHandler
         _dispatcher = dispatcher;
         _userId = userId;
         _hostTemplate = hostTemplate;
+        _inbox = inbox;
     }
 
     public async Task<ToolResult> DelegateAsync(AgentDelegationRequest request, CancellationToken cancellationToken = default)
@@ -84,10 +88,14 @@ public sealed class CliSubagentDelegationHandler : IAgentDelegationHandler
                     : SubagentType.External)
         }, cancellationToken);
 
+        var notification = request.NotifyParent
+            ? await PublishNotificationAsync(request, result, invocationId, definition.AdapterKey, cancellationToken)
+            : null;
+
         if (result.Status != SubagentInvocationStatus.Completed)
         {
             // Failed delegations burn real tokens too; keep their cost visible to telemetry.
-            return ToolResult.FromError(result.Error ?? $"Subagent '{definition.Id}' ended with status '{result.Status}'.")
+            return ToolResult.FromError((result.Error ?? $"Subagent '{definition.Id}' ended with status '{result.Status}'.") + notification)
                 with
             { Metadata = BuildUsageMetadata(result.Usage), Details = BuildDetails(request, result, definition, displayAgent) };
         }
@@ -99,12 +107,38 @@ public sealed class CliSubagentDelegationHandler : IAgentDelegationHandler
             // path to the session file), so the calling agent can re-read the full run.
             output += $"\n\n[subagent session: {result.SessionReference}]";
         }
+        output += notification;
 
         return ToolResult.FromText(output) with
         {
             Metadata = BuildUsageMetadata(result.Usage),
             Details = BuildDetails(request, result, definition, displayAgent)
         };
+    }
+
+    private async Task<string> PublishNotificationAsync(AgentDelegationRequest request, SubagentInvocationResult result,
+        string invocationId, string adapterKey, CancellationToken cancellationToken)
+    {
+        var parentId = request.ParentContext.SessionId;
+        if (_inbox == null || !InboxEnvelope.IsKernelId(parentId))
+            return "\n\n[Parent Inbox notification unavailable.]";
+
+        try
+        {
+            var senderId = invocationId;
+            if (adapterKey == InsightaSubagentDefinition.Adapter && InboxEnvelope.IsKernelId(result.SessionId))
+                senderId = result.SessionId!;
+            else if (Guid.TryParse(result.SessionId, out var externalId))
+                senderId = externalId.ToString("D");
+
+            var id = await _inbox.NotifyParentAsync(parentId!, senderId, invocationId,
+                adapterKey, result.Status.ToString().ToLowerInvariant(), cancellationToken);
+            return $"\n\n[Parent Inbox notification queued: {id}]";
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException)
+        {
+            return $"\n\n[Parent Inbox notification could not be queued: {error.Message}]";
+        }
     }
 
     /// <summary>not-found / 失败明细 + progress 快照共用出口（终态 failed，桌面卡片不缺槽）。</summary>

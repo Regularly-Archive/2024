@@ -37,6 +37,12 @@ public class SessionManager : ISessionManager
         await _sessionStore.RecordMessagesAppendedAsync(sessionId, 1);
     }
 
+    public async Task AddMessageAtomicallyAsync(string sessionId, MessageRecord message)
+    {
+        await _messageStore.AddMessageAtomicallyAsync(sessionId, message);
+        await _sessionStore.RecordMessagesAppendedAsync(sessionId, 1);
+    }
+
     /// <inheritdoc />
     public Task<List<MessageRecord>> GetMessagesAsync(string sessionId, int? limit = null)
         => _messageStore.GetMessagesAsync(sessionId, limit);

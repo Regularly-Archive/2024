@@ -14,6 +14,10 @@ public interface IMessageStore
     /// <summary>追加一条消息。目录必须已存在（调用方经 <see cref="ISessionDirectoryProvider.EnsureCreatedAsync"/> 创建）。</summary>
     Task AddMessageAsync(string sessionId, MessageRecord message);
 
+    /// <summary>Append a delivery record without exposing a partially written record.</summary>
+    Task AddMessageAtomicallyAsync(string sessionId, MessageRecord message) =>
+        AddMessageAsync(sessionId, message);
+
     /// <summary>获取消息列表（limit 取最近 N 条）。</summary>
     Task<List<MessageRecord>> GetMessagesAsync(string sessionId, int? limit = null);
 

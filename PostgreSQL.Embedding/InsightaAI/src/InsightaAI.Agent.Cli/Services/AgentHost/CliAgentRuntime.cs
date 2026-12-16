@@ -11,6 +11,7 @@ using InsightaAI.Agent.Tools;
 using InsightaAI.Agents.Subagents.Invocation;
 using InsightaAI.LLM.Abstractions;
 using InsightaAI.Agent.Cli.Services.Subagents;
+using InsightaAI.Agent.Cli.Services.Inbox;
 using Microsoft.Extensions.Logging;
 
 namespace InsightaAI.Agent.Cli.Services.AgentHost;
@@ -35,6 +36,7 @@ public sealed class CliAgentRuntime
     private readonly InsightaAI.LLM.LlmClientFactory _llmClientFactory;
     private readonly Func<AuthConfig, string?, ILlmClient>? _clientFactory;
     private readonly Microsoft.Extensions.Logging.ILoggerFactory? _loggerFactory;
+    private readonly HandoffInbox? _inbox;
 
     public CliAgentRuntime(
         CliConfig config,
@@ -42,7 +44,8 @@ public sealed class CliAgentRuntime
         IAgentFactory agentFactory,
         InsightaAI.LLM.LlmClientFactory llmClientFactory,
         Func<AuthConfig, string?, ILlmClient>? clientFactory = null,
-        Microsoft.Extensions.Logging.ILoggerFactory? loggerFactory = null)
+        Microsoft.Extensions.Logging.ILoggerFactory? loggerFactory = null,
+        HandoffInbox? inbox = null)
     {
         ArgumentNullException.ThrowIfNull(config);
         ArgumentNullException.ThrowIfNull(sessionManager);
@@ -54,6 +57,7 @@ public sealed class CliAgentRuntime
         _llmClientFactory = llmClientFactory;
         _clientFactory = clientFactory;
         _loggerFactory = loggerFactory;
+        _inbox = inbox;
     }
 
     /// <summary>
@@ -161,7 +165,7 @@ public sealed class CliAgentRuntime
         // channel 随模板传递（设计 §3.2）：Passthrough 时子代理审批/ask 经父通道透传；
         // null = 无通道，adapter 按设计 §7 降级 Silent + Warning。
         var handler = new CliSubagentDelegationHandler(
-            catalog, dispatcher, delegationTemplate.UserId!, new CliHostTemplate(delegationTemplate, channel));
+            catalog, dispatcher, delegationTemplate.UserId!, new CliHostTemplate(delegationTemplate, channel), _inbox);
         target.Register(new DelegateTool(
             handler,
             maxConcurrency: _config.Subagent.MaxConcurrency,

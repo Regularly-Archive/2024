@@ -28,6 +28,7 @@ public sealed record BatchDelegationItem
     /// </summary>
     public string? AgentId { get; init; }
     public required string Task { get; init; }
+    public bool NotifyParent { get; init; }
 }
 
 /// <summary>Outcome of one delegation inside a delegate call, kept independent on purpose.</summary>
@@ -175,6 +176,10 @@ public sealed class DelegateTool : ITool, IToolResultProjector
                             ""task"": {{
                                 ""type"": ""string"",
                                 ""description"": ""The task description for the agent""
+                            }},
+                            ""notify_parent"": {{
+                                ""type"": ""boolean"",
+                                ""description"": ""Also queue a passive completion notification for this parent session. Defaults to false.""
                             }}
                         }},
                         ""required"": [""task""]
@@ -248,7 +253,15 @@ public sealed class DelegateTool : ITool, IToolResultProjector
             if (string.IsNullOrWhiteSpace(task))
                 throw new ArgumentException($"Parameter 'delegations[{index}].task' is required.");
 
-            items.Add(new BatchDelegationItem { AgentId = agentId, Task = task! });
+            var notifyParent = false;
+            if (element.TryGetProperty("notify_parent", out var notify))
+            {
+                if (notify.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+                    throw new ArgumentException($"Parameter 'delegations[{index}].notify_parent' must be a boolean.");
+                notifyParent = notify.GetBoolean();
+            }
+
+            items.Add(new BatchDelegationItem { AgentId = agentId, Task = task!, NotifyParent = notifyParent });
         }
 
         return items;
@@ -286,6 +299,7 @@ public sealed class DelegateTool : ITool, IToolResultProjector
             {
                 AgentId = item.AgentId,
                 Task = item.Task,
+                NotifyParent = item.NotifyParent,
                 ParentContext = childContext
             }, context.CancellationToken);
 
