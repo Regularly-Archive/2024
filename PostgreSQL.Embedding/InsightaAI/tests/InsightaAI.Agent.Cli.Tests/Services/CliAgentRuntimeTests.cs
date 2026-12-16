@@ -2,6 +2,7 @@
 using InsightaAI.Agent.Cli.Models;
 using InsightaAI.Agent.Cli.Services;
 using InsightaAI.Agent.Cli.Services.AgentHost;
+using InsightaAI.Agent.Cli.Services.Inbox;
 using InsightaAI.Agent.Storage;
 using InsightaAI.Agent.Tools;
 using InsightaAI.Agent.Tools.BuiltIn;
@@ -74,6 +75,21 @@ public sealed class CliAgentRuntimeTests
         Assert.Contains("read_file", names);
         foreach (var delegation in DelegationToolNames.All)
             Assert.DoesNotContain(delegation, names);
+    }
+
+    [Fact]
+    public void CreateSubagentToolPool_AdHocCloneDoesNotInheritSessionSend()
+    {
+        var pool = CreateRuntime().CreateHostToolPool();
+        pool.Register(new SessionSendTool(new HandoffInbox(TestSessionStorage.CreateManager()),
+            (_, _, _) => throw new InvalidOperationException("Only the main host may ask for confirmation.")));
+        var clonedToolNames = pool.GetRegisteredToolNames().ToArray();
+
+        var clone = CliAgentRuntime.CreateSubagentToolPool("adhoc-test", clonedToolNames, pool);
+
+        Assert.Contains(SessionSendTool.ToolName, clonedToolNames);
+        Assert.False(clone.HasTool(SessionSendTool.ToolName));
+        Assert.True(clone.HasTool("read_file"));
     }
 
     [Fact]

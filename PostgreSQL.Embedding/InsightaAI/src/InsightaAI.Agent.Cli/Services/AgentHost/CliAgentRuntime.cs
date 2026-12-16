@@ -78,7 +78,7 @@ public sealed class CliAgentRuntime
 
     /// <summary>
     /// 子代理正向投影（基座重构设计 §4，第三阶段）：
-    /// <c>SubagentTools = toolNames ∩ hostPool − DelegationToolNames.All</c>。
+    /// <c>SubagentTools = toolNames ∩ hostPool − (DelegationToolNames.All + session_send)</c>。
     /// 委派族在投影层结构性消失——子代理 registry 不存在 delegate/delegate_batch，
     /// 深度限 1 由结构保证，不再依赖 ExcludedToolNames 黑名单同步。
     /// 池中缺失的工具按交集语义静默丢弃（descriptor 声明的 ask_user 由调用点按 D6
@@ -94,7 +94,10 @@ public sealed class CliAgentRuntime
         // toolNames 可能为 null（subagent.json 反序列化缺省），按空白名单处理——
         // 与旧 adapter 防御语义一致（NullToolNames_TreatsItAsAnEmptyWhitelist）。
         var declared = toolNames ?? [];
-        IEnumerable<string> permitted = declared.Except(DelegationToolNames.All, StringComparer.Ordinal);
+        // session_send calls the main host's confirmation UI directly. A subagent must
+        // not inherit that callback, even when an ad-hoc clone declares the whole pool.
+        IEnumerable<string> permitted = declared.Except(
+            [.. DelegationToolNames.All, SessionSendTool.ToolName], StringComparer.Ordinal);
         if (allowedToolNames is not null)
         {
             var allowed = allowedToolNames.Distinct(StringComparer.Ordinal).ToArray();

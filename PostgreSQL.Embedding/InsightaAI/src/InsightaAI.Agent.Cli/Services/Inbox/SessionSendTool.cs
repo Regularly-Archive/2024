@@ -9,7 +9,8 @@ namespace InsightaAI.Agent.Cli.Services.Inbox;
 internal sealed class SessionSendTool(
     HandoffInbox inbox, Func<string, string[], CancellationToken, Task<string>> ask) : ITool
 {
-    public string Name => "session_send";
+    internal const string ToolName = "session_send";
+    public string Name => ToolName;
 
     public ToolDefinition Definition => new()
     {
