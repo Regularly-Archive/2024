@@ -27,10 +27,10 @@ internal static class InboxCommand
             await ExecuteAsync(invocation, scopes, async inbox =>
             {
                 var args = invocation.ParseResult;
-                var messageId = await inbox.SendAsync(args.GetValueForOption(from)!, args.GetValueForOption(to)!,
+                var envelope = InboxEnvelope.Handoff(args.GetValueForOption(from)!, args.GetValueForOption(to)!,
                     args.GetValueForOption(summary)!, args.GetValueForOption(body), args.GetValueForOption(context),
-                    args.GetValueForOption(reply), args.GetValueForOption(reference), args.GetValueForOption(id),
-                    invocation.GetCancellationToken());
+                    args.GetValueForOption(reply), args.GetValueForOption(reference), args.GetValueForOption(id));
+                var messageId = await inbox.SendAsync(envelope, invocation.GetCancellationToken());
                 Console.WriteLine(messageId);
             });
         });
@@ -43,7 +43,12 @@ internal static class InboxCommand
             await ExecuteAsync(invocation, scopes, async inbox =>
             {
                 foreach (var item in await inbox.ListPendingAsync(invocation.ParseResult.GetValueForOption(session)!))
-                    Console.WriteLine(item);
+                    Console.WriteLine(item.State switch
+                    {
+                        InboxEntryState.Queued => $"{item.Type}/{item.Id}",
+                        InboxEntryState.HeldForRecovery => $"{item.Type}/{item.Id} [held-for-recovery] {item.ReceiptPath}",
+                        _ => $"{item.Type}/{item.Id} [receipt-unreadable] {item.ReceiptPath}",
+                    });
             });
         });
 
@@ -53,9 +58,9 @@ internal static class InboxCommand
     }
 
     private static async Task ExecuteAsync(InvocationContext invocation, IServiceScopeFactory scopes,
-        Func<HandoffInbox, Task> execute)
+        Func<ILocalInbox, Task> execute)
     {
-        if (!HandoffInbox.IsSupported)
+        if (!OperatingSystem.IsWindows())
         {
             Console.Error.WriteLine("Inbox is available on Windows in this release.");
             invocation.ExitCode = 1;
@@ -65,7 +70,7 @@ internal static class InboxCommand
         try
         {
             using var scope = scopes.CreateScope();
-            await execute(scope.ServiceProvider.GetRequiredService<HandoffInbox>());
+            await execute(scope.ServiceProvider.GetRequiredService<ILocalInbox>());
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException)
         {

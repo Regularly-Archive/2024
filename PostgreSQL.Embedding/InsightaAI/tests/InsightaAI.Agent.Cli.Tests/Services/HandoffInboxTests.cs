@@ -142,7 +142,11 @@ public sealed class HandoffInboxTests : IDisposable
             Assert.Contains("Restore a known-good receipt", error.Message);
         }
 
-        Assert.Equal($"handoff/{id} [held-for-recovery] {receiptPath}", Assert.Single(await inbox.ListPendingAsync(target)));
+        var queued = Assert.Single(await inbox.ListPendingAsync(target));
+        Assert.Equal("handoff", queued.Type);
+        Assert.Equal(id, queued.Id);
+        Assert.Equal(InboxEntryState.HeldForRecovery, queued.State);
+        Assert.Equal(receiptPath, queued.ReceiptPath);
         Assert.True(File.Exists(pending));
         Assert.Equal(contents, await File.ReadAllTextAsync(receiptPath));
         Assert.Empty(await storage.GetMessagesAsync(target));
@@ -318,7 +322,9 @@ public sealed class HandoffInboxTests : IDisposable
         var child = await storage.CreateSessionAsync("model", "provider", parentSessionId: parent);
         var id = await inbox.NotifyParentAsync(parent, child.Id, invocation, "insighta", "completed", CancellationToken.None);
 
-        Assert.Equal(new[] { $"subagent/{id}" }, await inbox.ListPendingAsync(parent));
+        var queued = Assert.Single(await inbox.ListPendingAsync(parent));
+        Assert.Equal("subagent", queued.Type);
+        Assert.Equal(id!, queued.Id);
         using (inbox.AcquireSession(parent))
             Assert.Equal(1, await inbox.ReceiveAsync(parent, CancellationToken.None));
         var message = Assert.Single(await storage.GetMessagesAsync(parent));
@@ -446,7 +452,7 @@ public sealed class HandoffInboxTests : IDisposable
 
         Assert.False(result.IsError);
         var entry = Assert.Single(await inbox.ListPendingAsync(target));
-        var envelope = await ReadObjectAsync(MessagePath(target, entry.Split('/')[1]));
+        var envelope = await ReadObjectAsync(MessagePath(target, entry.Id));
         Assert.Equal(full, envelope!["body"]!.GetValue<string>());
     }
 

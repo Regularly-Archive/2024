@@ -59,7 +59,8 @@ public sealed class DelegateToolTests
             else if (notifyParent == true)
             {
                 Assert.Contains("notification queued", output);
-                Assert.StartsWith("subagent/", Assert.Single(await inbox.ListPendingAsync(parentId)));
+                var entry = Assert.Single(await inbox.ListPendingAsync(parentId));
+                Assert.Equal("subagent", entry.Type);
             }
             else
             {

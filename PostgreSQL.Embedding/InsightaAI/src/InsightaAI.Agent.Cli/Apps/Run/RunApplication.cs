@@ -49,7 +49,7 @@ public sealed class RunApplication
     private readonly Func<AuthConfig, string?, ILlmClient> _clientFactory;
     private readonly Func<string, CancellationToken, ValueTask<SubagentDefinition?>> _profileResolver;
     private readonly CliAgentRuntime _runtime;
-    private readonly HandoffInbox? _inbox;
+    private readonly ILocalInbox? _inbox;
 
     public RunApplication(
         ISessionManager sessionManager,
@@ -61,7 +61,7 @@ public sealed class RunApplication
         Func<AuthConfig, string?, ILlmClient>? clientFactory = null,
         Func<string, CancellationToken, ValueTask<SubagentDefinition?>>? profileResolver = null,
         Microsoft.Extensions.Logging.ILoggerFactory? loggerFactory = null,
-        HandoffInbox? inbox = null)
+        ILocalInbox? inbox = null)
     {
         ArgumentNullException.ThrowIfNull(sessionManager);
         ArgumentNullException.ThrowIfNull(projectStore);
@@ -80,7 +80,7 @@ public sealed class RunApplication
         _profileResolver = profileResolver ?? ((profileId, cancellationToken) =>
             new LocalSubagentDefinitionStore().FindAsync(profileId, cancellationToken));
         // 装配底座（chat/run 共用，设计 §3）：clientFactory 覆盖透传，保留测试 fake 客户端装配面
-        _inbox = HandoffInbox.IsSupported ? inbox : null;
+        _inbox = inbox;
         _runtime = new CliAgentRuntime(_config, _sessionManager, _agentFactory, llmClientFactory, clientFactory, loggerFactory, _inbox);
     }
 
@@ -100,7 +100,7 @@ public sealed class RunApplication
         AgentResult? result = null;
         IpcPermissionHook? ipcHook = null;
         IpcAskChannel? ipcAsk = null;
-        InboxFileLock? sessionLock = null;
+        IInboxSessionLock? sessionLock = null;
 
         // Run-level cancellation combines three sources (#51): the caller's token, stdout
         // transport loss (host death → broken pipe), and stdin EOF (the approval host went

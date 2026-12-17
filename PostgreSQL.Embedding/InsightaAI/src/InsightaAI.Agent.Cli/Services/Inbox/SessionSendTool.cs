@@ -7,7 +7,7 @@ using InsightaAI.LLM.Models;
 namespace InsightaAI.Agent.Cli.Services.Inbox;
 
 internal sealed class SessionSendTool(
-    HandoffInbox inbox, Func<string, string[], CancellationToken, Task<string>> ask) : ITool
+    ILocalInbox inbox, Func<string, string[], CancellationToken, Task<string>> ask) : ITool
 {
     internal const string ToolName = "session_send";
     private const int BodyPreviewRunes = 200;
@@ -36,21 +36,20 @@ internal sealed class SessionSendTool(
 
     public async Task<ToolResult> ExecuteAsync(IDictionary<string, object> args, ToolExecutionContext context)
     {
-        if (ReadString(args, "target", out var target) is { } targetError)
-            return targetError;
-        if (ReadString(args, "summary", out var summary) is { } summaryError)
-            return summaryError;
-        if (ReadString(args, "body", out var body) is { } bodyError)
-            return bodyError;
-        if (ReadString(args, "reference_path", out var reference) is { } referenceError)
-            return referenceError;
-        if (ReadString(args, "context_id", out var contextId) is { } contextError)
-            return contextError;
-        if (ReadString(args, "reply_to", out var replyTo) is { } replyError)
-            return replyError;
-
+        string? target;
+        string? summary;
+        string? body;
+        string? reference;
+        string? contextId;
+        string? replyTo;
         try
         {
+            target = ReadString(args, "target");
+            summary = ReadString(args, "summary");
+            body = ReadString(args, "body");
+            reference = ReadString(args, "reference_path");
+            contextId = ReadString(args, "context_id");
+            replyTo = ReadString(args, "reply_to");
             if (!InboxEnvelope.IsKernelId(context.SessionId) || !InboxEnvelope.IsKernelId(target) ||
                 context.SessionId == target || string.IsNullOrWhiteSpace(summary) || summary.EnumerateRunes().Count() > 200 ||
                 (body != null && Encoding.UTF8.GetByteCount(body) > InboxEnvelope.MaxBodyBytes) ||
@@ -73,8 +72,9 @@ internal sealed class SessionSendTool(
             if (confirmed != "Send")
                 return ToolResult.FromError("Handoff was not approved.");
 
-            var id = await inbox.SendAsync(context.SessionId!, target!, summary, body, contextId, replyTo,
-                reference, cancellationToken: context.CancellationToken);
+            var envelope = InboxEnvelope.Handoff(context.SessionId!, target!, summary,
+                body, contextId, replyTo, reference);
+            var id = await inbox.SendAsync(envelope, context.CancellationToken);
             return ToolResult.From(new { id, target, delivery = "passive" });
         }
         catch (Exception error) when (error is ArgumentException or InvalidOperationException or IOException or UnauthorizedAccessException)
@@ -83,22 +83,16 @@ internal sealed class SessionSendTool(
         }
     }
 
-    private static ToolResult? ReadString(IDictionary<string, object> arguments, string name, out string? text)
+    private static string? ReadString(IDictionary<string, object> arguments, string name)
     {
-        text = null;
-        if (!arguments.TryGetValue(name, out var value) || value == null)
+        if (!arguments.TryGetValue(name, out var value) || value is null)
             return null;
-        switch (value)
+        return value switch
         {
-            case string str:
-                text = str;
-                return null;
-            case JsonElement { ValueKind: JsonValueKind.String } json:
-                text = json.GetString();
-                return null;
-            default:
-                return ToolResult.FromError($"'{name}' must be a string.");
-        }
+            string text => text,
+            JsonElement { ValueKind: JsonValueKind.String } json => json.GetString(),
+            _ => throw new ArgumentException($"'{name}' must be a string."),
+        };
     }
 
     private static string? PreviewBody(string? body)

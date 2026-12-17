@@ -6,7 +6,7 @@ using Microsoft.Win32.SafeHandles;
 
 namespace InsightaAI.Agent.Cli.Services.Inbox;
 
-internal sealed class InboxFileLock : IDisposable
+internal sealed class InboxFileLock : IInboxSessionLock
 {
     private const uint FailImmediately = 1;
     private const uint Exclusive = 2;

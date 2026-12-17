@@ -79,8 +79,11 @@ public class Program
         hostBuilder.Services.AddScoped<IAgentFactory, AgentFactory>();
         hostBuilder.Services.AddScoped<IChatApplication, ChatApplication>();
         hostBuilder.Services.AddScoped<RunApplication>();
-        hostBuilder.Services.AddScoped(sp => new HandoffInbox(sp.GetRequiredService<ISessionManager>(),
-            logger: sp.GetRequiredService<ILogger<HandoffInbox>>()));
+        if (HandoffInbox.IsSupported)
+        {
+            hostBuilder.Services.AddScoped<ILocalInbox>(sp => new HandoffInbox(sp.GetRequiredService<ISessionManager>(),
+                logger: sp.GetService<ILogger<HandoffInbox>>()));
+        }
         hostBuilder.Services.AddSingleton<ISecretPrompter, ConsoleSecretPrompter>();
         hostBuilder.Services.AddScoped<ConfigApplication>();
         hostBuilder.Services.AddScoped<SessionsCommand>();

@@ -33,14 +33,14 @@ public class SessionsCommand
     private const int PageSize = 10;
     private readonly ISessionManager _sessionManager;
     private readonly IProjectStore _projectStore;
-    private readonly HandoffInbox? _inbox;
+    private readonly ILocalInbox? _inbox;
     private readonly ChatRenderer _renderer = new();
 
-    public SessionsCommand(ISessionManager sessionManager, IProjectStore? projectStore = null, HandoffInbox? inbox = null)
+    public SessionsCommand(ISessionManager sessionManager, IProjectStore? projectStore = null, ILocalInbox? inbox = null)
     {
         _sessionManager = sessionManager;
         _projectStore = projectStore ?? CreateDefaultProjectStore();
-        _inbox = HandoffInbox.IsSupported ? inbox : null;
+        _inbox = inbox;
     }
 
     /// <summary>

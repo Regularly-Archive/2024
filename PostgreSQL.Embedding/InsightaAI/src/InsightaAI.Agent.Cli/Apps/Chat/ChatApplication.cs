@@ -64,7 +64,7 @@ public sealed class ChatApplication : IChatApplication
     private readonly CliConfig _config;
     private readonly CliBootstrap _bootstrap;
     private readonly CliAgentRuntime _runtime;
-    private readonly HandoffInbox? _inbox;
+    private readonly ILocalInbox? _inbox;
     private readonly ChatRenderer _renderer = new();
 
     public ChatApplication(
@@ -76,7 +76,7 @@ public sealed class ChatApplication : IChatApplication
         CliBootstrap bootstrap,
         CliAgentRuntime? runtime = null,
         ILoggerFactory? loggerFactory = null,
-        HandoffInbox? inbox = null)
+        ILocalInbox? inbox = null)
     {
         _sessionManager = sessionManager;
         _projectStore = projectStore;
@@ -84,7 +84,7 @@ public sealed class ChatApplication : IChatApplication
         _llmClientFactory = llmClientFactory;
         _config = config;
         _bootstrap = bootstrap;
-        _inbox = HandoffInbox.IsSupported ? inbox : null;
+        _inbox = inbox;
         _runtime = runtime ?? new CliAgentRuntime(config, sessionManager, agentFactory, llmClientFactory,
             loggerFactory: loggerFactory, inbox: _inbox);
     }
@@ -94,7 +94,7 @@ public sealed class ChatApplication : IChatApplication
     /// </summary>
     public async Task<int> ExecuteAsync(string? sessionId, bool continueLast = false, string? workDir = null, PermissionPolicy? policyOverride = null)
     {
-        InboxFileLock? sessionLock = null;
+        IInboxSessionLock? sessionLock = null;
         try
         {
             return await ExecuteLockedAsync(sessionId, continueLast, workDir, policyOverride, id =>

@@ -36,7 +36,7 @@ public sealed class CliAgentRuntime
     private readonly InsightaAI.LLM.LlmClientFactory _llmClientFactory;
     private readonly Func<AuthConfig, string?, ILlmClient>? _clientFactory;
     private readonly Microsoft.Extensions.Logging.ILoggerFactory? _loggerFactory;
-    private readonly HandoffInbox? _inbox;
+    private readonly ILocalInbox? _inbox;
 
     public CliAgentRuntime(
         CliConfig config,
@@ -45,7 +45,7 @@ public sealed class CliAgentRuntime
         InsightaAI.LLM.LlmClientFactory llmClientFactory,
         Func<AuthConfig, string?, ILlmClient>? clientFactory = null,
         Microsoft.Extensions.Logging.ILoggerFactory? loggerFactory = null,
-        HandoffInbox? inbox = null)
+        ILocalInbox? inbox = null)
     {
         ArgumentNullException.ThrowIfNull(config);
         ArgumentNullException.ThrowIfNull(sessionManager);

@@ -6,12 +6,12 @@ using System.Text.RegularExpressions;
 
 namespace InsightaAI.Agent.Cli.Services.Inbox;
 
-internal sealed record InboxAddress(string Endpoint);
-internal sealed record InboxSender(string Kind, string Id);
-internal sealed record InboxReference(string Name, string Kind, string? Path = null, string? Description = null,
+public sealed record InboxAddress(string Endpoint);
+public sealed record InboxSender(string Kind, string Id);
+public sealed record InboxReference(string Name, string Kind, string? Path = null, string? Description = null,
     string? SessionId = null, string? Reference = null);
 
-internal sealed record InboxEnvelope(
+public sealed record InboxEnvelope(
     int Version, string Id, string Type, string PayloadType, int PayloadVersion,
     InboxAddress To, InboxSender From, DateTimeOffset CreatedAt, string Summary,
     string? Body, InboxReference[]? Refs, string ContextId, string? ReplyTo,
@@ -26,6 +26,25 @@ internal sealed record InboxEnvelope(
 
     public static bool IsMessageId(string? id) => id != null && MessageId.IsMatch(id);
     public static bool IsKernelId(string? id) => id != null && KernelId.IsMatch(id);
+
+    /// <summary>
+    /// Handoff envelope factory: pins the type, payload and passive delivery
+    /// defaults so callers only supply the collaboration fields.
+    /// </summary>
+    public static InboxEnvelope Handoff(string senderId, string targetId, string summary,
+        string? body = null, string? contextId = null, string? replyTo = null,
+        string? referencePath = null, string? id = null, DateTimeOffset? createdAt = null)
+        => new(1, id ?? NewId(), "handoff", "handoff.v1", 1,
+            new(targetId), new("session", senderId), createdAt ?? DateTimeOffset.UtcNow, summary, body,
+            referencePath == null ? null : [new("handoff document", "file", referencePath)],
+            contextId ?? NewId(), replyTo, "passive", JsonSerializer.SerializeToElement(new { }));
+
+    /// <summary>Subagent completion notification factory; id doubles as the chain context.</summary>
+    public static InboxEnvelope SubagentNotification(string parentId, string childId, string id,
+        string invocationId, string adapterKey, string status, DateTimeOffset? createdAt = null)
+        => new(1, id, "subagent", "subagent.v1", 1, new(parentId),
+            new("subagent", childId), createdAt ?? DateTimeOffset.UtcNow, $"Delegation {status}.", null,
+            null, id, null, "passive", JsonSerializer.SerializeToElement(new { invocationId, adapterKey, status }));
 
     public static string NewId()
     {

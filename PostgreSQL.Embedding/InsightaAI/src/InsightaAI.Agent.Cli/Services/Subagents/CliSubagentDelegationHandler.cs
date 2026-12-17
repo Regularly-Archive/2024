@@ -16,14 +16,14 @@ public sealed class CliSubagentDelegationHandler : IAgentDelegationHandler
     private readonly SubagentDispatcher _dispatcher;
     private readonly string _userId;
     private readonly ISubagentHostTemplate _hostTemplate;
-    private readonly HandoffInbox? _inbox;
+    private readonly ILocalInbox? _inbox;
 
     public CliSubagentDelegationHandler(
         ISubagentCatalog catalog,
         SubagentDispatcher dispatcher,
         string userId,
         ISubagentHostTemplate hostTemplate,
-        HandoffInbox? inbox = null)
+        ILocalInbox? inbox = null)
     {
         ArgumentNullException.ThrowIfNull(catalog);
         ArgumentNullException.ThrowIfNull(dispatcher);

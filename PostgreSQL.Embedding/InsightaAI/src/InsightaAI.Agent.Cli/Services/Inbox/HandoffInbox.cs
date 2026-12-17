@@ -7,11 +7,12 @@ using InsightaAI.Agent.Storage;
 using InsightaAI.Agent.Storage.Sessions;
 using InsightaAI.LLM.Models;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace InsightaAI.Agent.Cli.Services.Inbox;
 
 /// <summary>Windows Inbox store for passive handoffs and host-published completion notifications.</summary>
-public sealed class HandoffInbox
+public sealed class HandoffInbox : ILocalInbox
 {
     private const int UlidLength = InboxEnvelope.UlidLength;
     private const string QueueSuffix = ".json";
@@ -29,7 +30,7 @@ public sealed class HandoffInbox
     private readonly ISessionManager _sessions;
     private readonly string _root;
     private readonly TimeProvider _clock;
-    private readonly ILogger<HandoffInbox>? _logger;
+    private readonly ILogger<HandoffInbox> _logger;
 
     public HandoffInbox(ISessionManager sessions, string? root = null, TimeProvider? clock = null,
         ILogger<HandoffInbox>? logger = null)
@@ -38,40 +39,43 @@ public sealed class HandoffInbox
         _root = Path.GetFullPath(root ?? Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".insighta", "inbox"));
         _clock = clock ?? TimeProvider.System;
-        _logger = logger;
+        _logger = logger ?? NullLogger<HandoffInbox>.Instance;
     }
 
     public static bool IsSupported => OperatingSystem.IsWindows();
 
-    internal InboxFileLock AcquireSession(string sessionId) =>
+    public IInboxSessionLock AcquireSession(string sessionId) =>
         InboxEnvelope.IsKernelId(sessionId)
             ? Acquire("session", sessionId)
             : throw new ArgumentException("Invalid session id.", nameof(sessionId));
 
-    public Task<string> SendAsync(string senderId, string targetId, string summary, string? body = null,
-        string? contextId = null, string? replyTo = null, string? referencePath = null,
-        string? id = null, CancellationToken cancellationToken = default)
+    public Task<string> SendAsync(InboxEnvelope envelope, CancellationToken cancellationToken = default)
     {
-        if (senderId == targetId)
+        if (envelope.Type != "handoff" || envelope.Delivery != "passive")
+            throw new ArgumentException(
+                "SendAsync only publishes passive handoff envelopes; subagent completion notifications go through NotifyParentAsync.");
+        if (envelope.From.Id == envelope.To.Endpoint)
             throw new ArgumentException("The handoff target must be a different session.");
-
-        var envelope = new InboxEnvelope(1, id ?? InboxEnvelope.NewId(), "handoff", "handoff.v1", 1,
-            new(targetId), new("session", senderId), _clock.GetUtcNow(), summary, body,
-            referencePath == null ? null : [new("handoff document", "file", referencePath)],
-            contextId ?? InboxEnvelope.NewId(), replyTo, "passive", JsonSerializer.SerializeToElement(new { }));
         return PublishAsync(envelope, cancellationToken);
     }
 
-    internal Task<string> NotifyParentAsync(string parentId, string childId, string invocationId,
-        string adapterKey, string status, CancellationToken cancellationToken)
+    // Test convenience: construction knowledge lives on the envelope factory,
+    // this overload keeps the protocol tests compact.
+    internal Task<string> SendAsync(string senderId, string targetId, string summary, string? body = null,
+        string? contextId = null, string? replyTo = null, string? referencePath = null,
+        string? id = null, CancellationToken cancellationToken = default)
+        => SendAsync(InboxEnvelope.Handoff(senderId, targetId, summary, body, contextId, replyTo,
+            referencePath, id, _clock.GetUtcNow()), cancellationToken);
+
+    public async Task<string?> NotifyParentAsync(string parentId, string childId, string invocationId,
+        string adapterKey, string status, CancellationToken cancellationToken = default)
     {
         var id = InboxEnvelope.NewId();
-        var envelope = new InboxEnvelope(1, id, "subagent", "subagent.v1", 1, new(parentId),
-            new("subagent", childId), _clock.GetUtcNow(), $"Delegation {status}.", null,
-            null, id, null, "passive", JsonSerializer.SerializeToElement(new { invocationId, adapterKey, status }));
+        var envelope = InboxEnvelope.SubagentNotification(parentId, childId, id, invocationId,
+            adapterKey, status, _clock.GetUtcNow());
         // This entry is used by the dispatcher bridge after a real invocation. Keep raw
         // output on the regular delegate result path, where the tool redaction pipeline runs.
-        return PublishAsync(envelope, cancellationToken);
+        return await PublishAsync(envelope, cancellationToken);
     }
 
     private async Task<string> PublishAsync(InboxEnvelope envelope, CancellationToken cancellationToken)
@@ -129,7 +133,7 @@ public sealed class HandoffInbox
     }
 
     /// <summary>The caller holds the session write lock from before the first history load.</summary>
-    internal async Task<int> ReceiveAsync(string sessionId, CancellationToken cancellationToken, bool reconcileOnly = false)
+    public async Task<int> ReceiveAsync(string sessionId, CancellationToken cancellationToken, bool reconcileOnly = false)
     {
         if (!InboxEnvelope.IsKernelId(sessionId))
             throw new ArgumentException("Invalid session id.", nameof(sessionId));
@@ -140,6 +144,10 @@ public sealed class HandoffInbox
 
         var history = await _sessions.GetMessagesAsync(sessionId);
         // A reserved Message.Id is sufficient evidence even if its Source was lost.
+        // Fault-safety first: match against the full history, not only injected
+        // messages. A receipt whose Message.Id already appears in the history is
+        // delivered, even when the Source marker is missing from an older record;
+        // narrowing the match risks a genuine duplicate delivery on resume.
         var historyIds = history.Select(message => message.Id).ToHashSet(StringComparer.Ordinal);
         var received = 0;
         foreach (var directory in TypeDirectories(endpoint))
@@ -155,7 +163,7 @@ public sealed class HandoffInbox
                     continue;
                 var pending = Path.Combine(directory, $"{id}.json");
                 var receiptPath = pending + ".receipt";
-                var receipt = ReadReceipt(receiptPath, id, sessionId, out var malformed);
+                var (receipt, malformed) = ReadReceipt(receiptPath, id, sessionId);
                 if (malformed)
                     throw new IOException($"Invalid Inbox receipt '{receiptPath}'. The message is held for recovery. " +
                         "Close the session and back up the receipt, envelope and message history. " +
@@ -241,7 +249,7 @@ public sealed class HandoffInbox
         return received;
     }
 
-    internal async Task DeleteSessionAsync(string sessionId)
+    public async Task DeleteSessionAsync(string sessionId)
     {
         using var sessionLock = AcquireSession(sessionId);
         using var targetLock = Acquire("target", sessionId);
@@ -279,7 +287,7 @@ public sealed class HandoffInbox
     }
 
     // Best-effort snapshot without delivery locks. An entry can change after inspection.
-    internal async Task<IReadOnlyList<string>> ListPendingAsync(string sessionId)
+    public async Task<IReadOnlyList<InboxQueueEntry>> ListPendingAsync(string sessionId)
     {
         if (!InboxEnvelope.IsKernelId(sessionId) || await _sessions.GetMainSessionAsync(sessionId) == null)
             throw new ArgumentException("Inbox target is not an existing main session.");
@@ -288,18 +296,23 @@ public sealed class HandoffInbox
             .Distinct()
             .Select(entry =>
             {
-                var label = $"{Path.GetFileName(entry.Directory)}/{entry.Id}";
                 var receiptPath = Path.Combine(entry.Directory, entry.Id + QueueSuffix + ".receipt");
                 try
                 {
-                    ReadReceipt(receiptPath, entry.Id, sessionId, out var malformed);
-                    return malformed ? $"{label} [held-for-recovery] {receiptPath}" : label;
+                    var (_, malformed) = ReadReceipt(receiptPath, entry.Id, sessionId);
+                    return new InboxQueueEntry(entry.Id, Path.GetFileName(entry.Directory),
+                        malformed ? InboxEntryState.HeldForRecovery : InboxEntryState.Queued,
+                        malformed ? receiptPath : null);
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                 {
-                    return $"{label} [receipt-unreadable] {receiptPath}";
+                    return new InboxQueueEntry(entry.Id, Path.GetFileName(entry.Directory),
+                        InboxEntryState.ReceiptUnreadable, receiptPath);
                 }
-            }).Order(StringComparer.Ordinal).ToArray();
+            })
+            .OrderBy(entry => entry.Type, StringComparer.Ordinal)
+            .ThenBy(entry => entry.Id, StringComparer.Ordinal)
+            .ToArray();
     }
 
     // Phase 1 scans the whole inbox under the per-ID lock for global idempotency.
@@ -421,19 +434,18 @@ public sealed class HandoffInbox
         catch (InvalidDataException) { return null; }
     }
 
-    private static Receipt? ReadReceipt(string path, string id, string sessionId, out bool malformed)
+    private static (Receipt? Receipt, bool Malformed) ReadReceipt(string path, string id, string sessionId)
     {
         try
         {
             var receipt = ReadJson<Receipt>(path, 4096);
-            malformed = receipt != null && (receipt.Version != 1 || receipt.EnvelopeId != id ||
+            var malformed = receipt != null && (receipt.Version != 1 || receipt.EnvelopeId != id ||
                 receipt.Endpoint != sessionId || !InboxEnvelope.IsKernelId(receipt.MessageId));
-            return receipt;
+            return (receipt, malformed);
         }
         catch (Exception ex) when (ex is JsonException or InvalidDataException)
         {
-            malformed = true;
-            return null;
+            return (null, true);
         }
     }
 
@@ -472,7 +484,7 @@ public sealed class HandoffInbox
                 invocation.ValueKind == JsonValueKind.String && Guid.TryParseExact(invocation.GetString(), "N", out var call))
                 invocationId = call.ToString("N");
             else
-                _logger?.LogWarning("Inbox subagent envelope {EnvelopeId} has a missing or invalid invocation ID.", envelope.Id);
+                _logger.LogWarning("Inbox subagent envelope {EnvelopeId} has a missing or invalid invocation ID.", envelope.Id);
         }
 
         // Keep sender-controlled strings inside JSON string literals. Default JSON escaping
