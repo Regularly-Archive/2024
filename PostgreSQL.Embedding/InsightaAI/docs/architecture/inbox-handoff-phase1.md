@@ -27,7 +27,7 @@ insighta run --session TARGET_ID --permission-policy full-access "查看收件�
 }
 ```
 
-`allow` 可在 resume 时写入历史，`ask` 保留文件等待处理，`refuse` 转入失败审计。关闭类型后暂停其新消费。`inbox list` 只输出类型和 id，即使消息还在待批状态也不会展开内容。
+`allow` 可在 resume 时写入历史，`ask` 保留文件等待处理，`refuse` 转入失败审计。关闭类型后暂停其新消费。**缺省行为（2026-12-16 元培追认 R-2）**：config.json 缺省或某 endpoint+type 未配置时按 `allow` 处理；config 损坏或 `version` 未知时降级为 `ask`（宁可重问）。**会话写锁语义（R-4）**：同一会话的 inbox 锁同时只允许一个 chat/run 实例持有，第二实例 resume 该会话将失败退出（chat 报错返回，run 走优雅 failed 事件）；锁随进程退出由内核释放，无残留。**消费范围**：仅显式 `--session` 的 run 注入新信封；chat 与 continue-last 只对账（补收据确认）不注入。`inbox list` 只输出类型和 id，即使消息还在待批状态也不会展开内容。
 
 发送在固定协调文件的 Windows 字节锁内完成全域去重检查，然后发布同目录临时文件。接收使用会话写锁和逐 id 锁，按单信封保存投递意图、原子追加 `SystemInjection` 记录、提交收据并标记 `done`。恢复时若收据尚未提交，先查同一个 `Message.Id`。已有记录只补确认，未写入的意图在下次允许消费时复用该 id。历史读取出错时保留待对账状态。
 
