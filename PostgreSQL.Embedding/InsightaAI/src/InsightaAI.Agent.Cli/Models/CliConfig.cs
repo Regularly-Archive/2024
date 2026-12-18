@@ -143,6 +143,27 @@ public sealed class SecurityConfig
 
     [JsonPropertyName("deny_list")]
     public List<DenyEntry> DenyList { get; set; } = [];
+
+    /// <summary>
+    /// 自定义脱敏规则（security.redact_rules）：按值形态打码（不依赖键名），命中值变为
+    /// [REDACTED_{name}_{N}]。prefix 模式匹配前缀 + 后续 token 字符；regex 模式直接正则。
+    /// </summary>
+    [JsonPropertyName("redact_rules")]
+    public List<RedactRuleEntry> RedactRules { get; set; } = [];
+}
+
+/// <summary>security.redact_rules 条目：name 进占位符类别，pattern/mode 二选一形态。</summary>
+public sealed class RedactRuleEntry
+{
+    [JsonPropertyName("name")]
+    public string Name { get; set; } = "";
+
+    [JsonPropertyName("pattern")]
+    public string Pattern { get; set; } = "";
+
+    /// <summary>prefix 或 regex（大小写不敏感解析）。</summary>
+    [JsonPropertyName("mode")]
+    public string Mode { get; set; } = "prefix";
 }
 
 /// <summary>
