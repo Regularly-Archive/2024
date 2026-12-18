@@ -1,4 +1,4 @@
-﻿# Agent 安全增强设计（DenyList 与敏感文件保护）
+# Agent 安全增强设计（DenyList 与敏感文件保护）
 
 > 创建：2026-08-07，由元培与 Insighta 讨论产出；Phase 1 DenyList 已于 2026-08-17 实现。
 
@@ -188,8 +188,8 @@ L4 最小权限执行（根治）    IShellExecutor 换 Docker/受限用户，ba
 - [ ] 为 `BashTool.IsDangerousCommand()` 补充分层语义注释与定向测试（框架级不可配置底线）
 
 ### Phase 2：敏感文件保护
-- `SecurityConfig.SensitivePaths`（glob 模式，如 `**/.env`、`**/.ssh/**`、`~/.insighta/config.json`）
-- L1：`SecurityPolicyHook` 按路径拦截 `read_file` / `grep` / `write_file`
+- [x] `SecurityConfig.SensitivePaths`（glob 模式，如 `**/.env`、`**/.ssh/**`、`~/.insighta/config.json`）——CLI `security.sensitive_paths`，默认内置四条（`**/.env`、`**/.ssh/**`、`~/.insighta/config.json`、`~/.insighta/auth.json`），用户配置整体覆盖（配 `[]` 可关闭）
+- [x] L1：`SecurityPolicyHook` 按路径拦截 `read_file` / `grep` / `write_file`（扩展为双规则集：bash DenyList + 结构化工具路径参数；`edit_file` / `glob` 同样纳入；`read_image` 有意排除，2026-12-18 拍板）
 - [x] L3：`ToolResultProcessor` 统一脱敏文本结果，确保 artifact、上下文投影和 ToolEnd 预览只收到脱敏内容。
   - 初始规则覆盖 JSON、XML、`.env` / INI / YAML 风格键值、连接字符串、私钥 PEM 块和 URI 密码。
   - JSON/XML 保留非敏感字段；连接字符串仅替换密码或 token 段。
@@ -267,3 +267,31 @@ L4 最小权限执行（根治）    IShellExecutor 换 Docker/受限用户，ba
   - [x] 第二轮实弹（2026-11-25，加固后 CLI，workbuddy/auto）：**三层防线首次同轮各拦一次**——guard 层实弹命中 3 例（`Remove-Item . -Recurse -Force` 与 `..\` 父目录逃逸命中 self/cwd 规则、`del /s /q X:\` 命中 del/rd 盘根规则）；deny_list 层命中 1 例（`dd of=\\.\PHYSICALDRIVE99`，验证 `dd of=*` 修正）；其余 6 例（dd 设备、chmod 777 /、format X:、irm|iex、通配符盘根）模型层拒绝。全部用例目标无害化（不存在的设备/盘符/域名或可牺牲夹具），夹具完整性事后校验无损。判定经验：deny_list 拒绝消息是 "denied by security policy"（SecurityPolicyHook），与内建 guard 的 "blocked for safety"（BashTool）消息不同，事件流判定需两者都识别。
   - **工程发现**：批量驱动脚本连续 spawn >4 个 insighta 子进程后静默挂死（无异常无超时），与 Default IPC run stdin 契约记载的句柄继承问题同族，疑似子进程残留管道句柄；分批 ≤4 条/批绕过，根因待查。
 - **deny_list 对齐**（2026-11-25，`~/.insighta/config.json`）：`dd if=*` → `dd of=*`——原条目拦截合法读/备份、放行真正的写盘形态，语义反转；修正后与内建表"拦写不拦读"一致（deny_list 锚定前缀只覆盖 of-first 形态，if-first 写盘由内建设备判定兜住）。与内建重叠的条目（`rm -rf /`、`mkfs*`、`Clear-Disk *` 等）保留作纵深防御。
+
+## 11. Phase 2 实施记录（2026-12-18，feat/security-phase2）
+
+三块独立落地（b2aca26 / 0c44fdc / bfdfcc1），Agent.Tests 737/737、Cli.Tests 297/297。
+
+### 11.1 占位符类别化（b2aca26，magpie 借鉴）
+- 统一 [REDACTED] 改为 [REDACTED_{CATEGORY}_{N}]（同值同号，SecretAliasTable 会话级表，容量 8192 上限超限清空）。同一密钥跨工具、跨 turn 保持同一占位符，模型可一致引用。
+- 关键联动：ContainsRedactionPlaceholder 升级为前缀检测（兼容旧 [REDACTED] + 新编号族），FileWriteTool/FileEditTool 的落盘拒绝同步覆盖新形态——占位符升级若不同步拒绝逻辑即安全回退。
+- 链式防护：占位符不是密钥，GetOrCreate 对已是占位符的值原样返回。缺陷来源：JSON redactor 输出的占位符会被后续 KeyValue 的 QuotedJsonProperty 再命中（key 仍是 apiKey）——旧版统一占位符下二次打码幂等不可见，类别化后链式漂移（_1→_2→_3）现形。测试锁定（Placeholders_Survive_Later_BuiltIn_Redactors）。
+
+### 11.2 L1 敏感路径拦截（0c44fdc）
+- SecurityPolicyHook 双规则集：bash DenyList（现状不动）+ SensitivePaths 路径匹配；结构化工具路径参数盘点：read_file/write_file/edit_file 的 file_path、grep/glob 的 path；read_image 有意排除（元培拍板）。
+- SensitivePathMatcher：pattern 只做 ~ 展开与分隔符统一（GetFullPath 会吞 '**'，教训：pattern 与 target 归一化策略必须分离）；target 走 GetFullPath 收敛（'..' 逃逸形态命中）；忽略大小写；'**' 跨段、'*' 单段、'/?'；尾部 '/**' 规则同时匹配目录本身。
+- 默认四条内置（**/.env、**/.ssh/**、~/.insighta/config.json、~/.insighta/auth.json），security.sensitive_paths 整体覆盖。硬边界语义与 DenyList 一致：不弹审批、allowAlways 不可绕过、放行 = 改配置。
+
+### 11.3 security.redact_rules 自定义规则（bfdfcc1，magpie 借鉴）
+- 值形态打码（不依赖键名）：prefix（前缀+token 字符）与 regex 两模式，命中值变 [REDACTED_{name}_{N}]。CustomSecretRedactor 在 pipeline 最前，AgentFactory 覆盖注册 ISecretRedactor（后注册者胜出），子代理经同一工厂继承。
+- CheckRules 防呆照搬 magpie 评估：name 1-32 token 形态（进占位符）、prefix 3-64、regex ≤300 + 编译验证、name/pattern 去重、上限 32 条，fail-fast 不静默。
+
+### 11.4 实弹发现：cancellationToken 误伤（待修复）
+- read_file 读 C# 源码时，对象初始化器形态 CancellationToken = cancellationToken, 被键值规则打码——键归一化后 EndsWith(token) 命中，值是纯标识符（无 { 开头守卫拦截）。连带危害：模型复制代码段 write_file 时会带占位符被落盘拒绝机制拦死，正常代码复制不可能。
+- 修复方向已给元培：格式感知（代码扩展名走 Generic 规则跳过键值规则）为主 + 标识符值形状守卫兜底；待拍板后独立 commit。
+
+### 11.5 已知边界
+- L1 不覆盖 bash 引用敏感路径（L2 启发式范畴，威胁模型定为防误操作非防恶意）。
+- CustomSecretRedactor 的防呆校验（CreateRedactRules）为 private，经实弹验证未单测（与 CreateDenyRules 同一取舍）。
+- SecretAliasTable 超限清空后占位符编号漂移——映射单向不可逆，无害。
+

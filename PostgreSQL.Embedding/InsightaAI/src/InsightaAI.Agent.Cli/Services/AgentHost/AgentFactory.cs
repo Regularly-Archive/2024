@@ -492,7 +492,8 @@ public sealed class AgentFactory : IAgentFactory
     }
 
     private static IReadOnlyList<DenyRule> CreateDenyRules(SecurityConfig security)
-    {        ArgumentNullException.ThrowIfNull(security);
+    {
+        ArgumentNullException.ThrowIfNull(security);
 
         return security.DenyList.Select(entry =>
         {

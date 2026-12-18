@@ -38,7 +38,7 @@ public sealed class SecretRedactionPipeline : ISecretRedactor
         // The custom redactor must share the pipeline's alias table: same value → same placeholder.
         var table = new SecretAliasTable();
         return new SecretRedactionPipeline(
-            [new CustomSecretRedactor(customRules, table), ..builtIn],
+            [new CustomSecretRedactor(customRules, table), .. builtIn],
             table);
     }
 
