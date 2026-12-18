@@ -80,7 +80,7 @@ public class FileEditTool : ITool
                 SecretRedactionRules.ContainsRedactionPlaceholder(newString))
             {
                 return ToolResult.FromError(
-                    "Edit blocked: old_string or new_string contains the [REDACTED] secret-redaction placeholder. " +
+                    "Edit blocked: old_string or new_string contains a secret-redaction placeholder. " +
                     "Do not use redacted tool output as file content.");
             }
 

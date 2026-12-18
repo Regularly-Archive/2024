@@ -9,8 +9,20 @@ internal static class SecretRedactionRules
 {
     public const string Replacement = "[REDACTED]";
 
+    /// <summary>
+    /// Detects any secret-redaction placeholder: the legacy constant and the numbered family
+    /// (REDACTED_CATEGORY_N wrapped in square brackets) alike, so tools can refuse writing
+    /// redacted display text back to files regardless of its exact shape.
+    /// </summary>
     public static bool ContainsRedactionPlaceholder(string value) =>
-        value.Contains(Replacement, StringComparison.Ordinal);
+        value.Contains("[REDACTED", StringComparison.Ordinal);
+
+    /// <summary>
+    /// Builds a per-value stable placeholder via the shared alias table; the same secret value
+    /// always maps to the same placeholder so the model can reference it consistently.
+    /// </summary>
+    public static string Placeholder(SecretAliasTable aliases, string category, string value) =>
+        aliases.GetOrCreate(value, category);
 
     public static bool IsSensitiveKey(string key)
     {
@@ -56,7 +68,8 @@ internal sealed class JsonSecretRedactor : ISecretRedactor
             return SecretRedactionRules.NoChange(content);
 
         var findings = new List<RedactionFinding>();
-        RedactNode(node, "", findings);
+        var aliases = context.AliasTable ?? new SecretAliasTable();
+        RedactNode(node, "", findings, aliases);
         return findings.Count == 0
             ? SecretRedactionRules.NoChange(content)
             : new RedactionResult
@@ -68,7 +81,7 @@ internal sealed class JsonSecretRedactor : ISecretRedactor
             };
     }
 
-    private static void RedactNode(JsonNode node, string path, List<RedactionFinding> findings)
+    private static void RedactNode(JsonNode node, string path, List<RedactionFinding> findings, SecretAliasTable aliases)
     {
         if (node is JsonObject obj)
         {
@@ -79,15 +92,15 @@ internal sealed class JsonSecretRedactor : ISecretRedactor
                     SecretRedactionRules.IsSensitiveKey(property.Key))
                 {
                     obj[property.Key] = SecretRedactionRules.IsConnectionStringKey(property.Key)
-                        ? ConnectionStringSecretRedactor.RedactConnectionString(text, findings, propertyPath)
-                        : SecretRedactionRules.Replacement;
+                        ? ConnectionStringSecretRedactor.RedactConnectionString(text, findings, propertyPath, aliases)
+                        : SecretRedactionRules.Placeholder(aliases, "sensitive_key", text);
                     if (!SecretRedactionRules.IsConnectionStringKey(property.Key))
                         findings.Add(new RedactionFinding("sensitive_key", propertyPath));
                     continue;
                 }
 
                 if (property.Value != null)
-                    RedactNode(property.Value, propertyPath, findings);
+                    RedactNode(property.Value, propertyPath, findings, aliases);
             }
         }
         else if (node is JsonArray array)
@@ -95,7 +108,7 @@ internal sealed class JsonSecretRedactor : ISecretRedactor
             for (var index = 0; index < array.Count; index++)
             {
                 if (array[index] != null)
-                    RedactNode(array[index]!, $"{path}[{index}]", findings);
+                    RedactNode(array[index]!, $"{path}[{index}]", findings, aliases);
             }
         }
     }
@@ -120,15 +133,17 @@ internal sealed class XmlSecretRedactor : ISecretRedactor
         }
         catch (System.Xml.XmlException)
         {
-            return RedactFragments(content);
+            return RedactFragments(content, context);
         }
 
         var findings = new List<RedactionFinding>();
+        var aliases = context.AliasTable ?? new SecretAliasTable();
         foreach (var element in document.Root?.DescendantsAndSelf() ?? [])
         {
             if (SecretRedactionRules.IsSensitiveKey(element.Name.LocalName))
             {
-                element.Value = SecretRedactionRules.Replacement;
+                var originalValue = element.Value;
+                element.Value = SecretRedactionRules.Placeholder(aliases, "sensitive_key", originalValue);
                 findings.Add(new RedactionFinding("sensitive_key", element.Name.LocalName));
                 continue;
             }
@@ -140,9 +155,10 @@ internal sealed class XmlSecretRedactor : ISecretRedactor
                 attribute.Name.LocalName.Equals("value", StringComparison.OrdinalIgnoreCase));
             if (key != null && value != null && SecretRedactionRules.IsSensitiveKey(key))
             {
+                var originalValue = value.Value;
                 value.Value = SecretRedactionRules.IsConnectionStringKey(key)
-                    ? ConnectionStringSecretRedactor.RedactConnectionString(value.Value, findings, key)
-                    : SecretRedactionRules.Replacement;
+                    ? ConnectionStringSecretRedactor.RedactConnectionString(originalValue, findings, key, aliases)
+                    : SecretRedactionRules.Placeholder(aliases, "sensitive_key", originalValue);
                 if (!SecretRedactionRules.IsConnectionStringKey(key))
                     findings.Add(new RedactionFinding("sensitive_key", key));
             }
@@ -159,17 +175,21 @@ internal sealed class XmlSecretRedactor : ISecretRedactor
             };
     }
 
-    private static RedactionResult RedactFragments(string content)
+    private static RedactionResult RedactFragments(string content, RedactionContext context)
     {
         var findings = new List<RedactionFinding>();
+        var aliases = context.AliasTable ?? new SecretAliasTable();
         var redacted = SensitiveElement.Replace(content, match =>
         {
             var key = match.Groups["key"].Value;
             if (!SecretRedactionRules.IsSensitiveKey(key) || SecretRedactionRules.IsConnectionStringKey(key))
                 return match.Value;
 
+            var originalValue = match.Groups["value"].Value;
             findings.Add(new RedactionFinding("sensitive_key", key));
-            return match.Groups["prefix"].Value + SecretRedactionRules.Replacement + match.Groups["suffix"].Value;
+            return match.Groups["prefix"].Value
+                + SecretRedactionRules.Placeholder(aliases, "sensitive_key", originalValue)
+                + match.Groups["suffix"].Value;
         });
 
         redacted = KeyValueElement.Replace(redacted, match =>
@@ -178,8 +198,10 @@ internal sealed class XmlSecretRedactor : ISecretRedactor
             if (!SecretRedactionRules.IsSensitiveKey(key) || SecretRedactionRules.IsConnectionStringKey(key))
                 return match.Value;
 
+            var originalValue = match.Groups["value"].Value;
             findings.Add(new RedactionFinding("sensitive_key", key));
-            return Regex.Replace(match.Value, "(?<=\\bvalue[ \\t]*=[ \\t]*\\\")[^\\\"]*", SecretRedactionRules.Replacement,
+            return Regex.Replace(match.Value, "(?<=\\bvalue[ \\t]*=[ \\t]*\\\")[^\\\"]*",
+                _ => SecretRedactionRules.Placeholder(aliases, "sensitive_key", originalValue),
                 RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
         });
 
@@ -212,6 +234,7 @@ internal sealed class KeyValueSecretRedactor : ISecretRedactor
     public RedactionResult Redact(string content, RedactionContext context)
     {
         var findings = new List<RedactionFinding>();
+        var aliases = context.AliasTable ?? new SecretAliasTable();
         var lineEnding = ResolveOutputLineEnding(DetectLineEndingStyle(content));
         var redacted = SensitiveLine.Replace(NormalizeLineEndings(content), match =>
         {
@@ -229,12 +252,13 @@ internal sealed class KeyValueSecretRedactor : ISecretRedactor
 
             if (SecretRedactionRules.IsConnectionStringKey(key))
                 return match.Groups["prefix"].Value + ConnectionStringSecretRedactor.RedactConnectionString(
-                    match.Groups["value"].Value, findings, key);
+                    match.Groups["value"].Value, findings, key, aliases);
 
             findings.Add(new RedactionFinding("sensitive_key", key));
             return match.Groups["prefix"].Value + CreateReplacementValue(
                 match.Groups["value"].Value,
-                match.Groups["quotedKey"].Success);
+                match.Groups["quotedKey"].Success,
+                aliases);
         });
 
         redacted = QuotedJsonProperty.Replace(redacted, match =>
@@ -243,8 +267,9 @@ internal sealed class KeyValueSecretRedactor : ISecretRedactor
             if (!SecretRedactionRules.IsSensitiveKey(key) || SecretRedactionRules.IsConnectionStringKey(key))
                 return match.Value;
 
+            var originalValue = match.Groups["value"].Value;
             findings.Add(new RedactionFinding("sensitive_key", key));
-            return $"\"{key}\": \"{SecretRedactionRules.Replacement}\"";
+            return $"\"{key}\": \"{SecretRedactionRules.Placeholder(aliases, "sensitive_key", originalValue)}\"";
         });
 
         redacted = ApplyLineEnding(redacted, lineEnding);
@@ -262,15 +287,15 @@ internal sealed class KeyValueSecretRedactor : ISecretRedactor
 
     private static string NormalizeLineEndings(string text) => text.Replace("\r\n", "\n").Replace("\r", "\n");
 
-    private static string CreateReplacementValue(string value, bool quotedJsonKey)
+    private static string CreateReplacementValue(string value, bool quotedJsonKey, SecretAliasTable aliases)
     {
         if (!quotedJsonKey)
-            return SecretRedactionRules.Replacement;
+            return SecretRedactionRules.Placeholder(aliases, "sensitive_key", value);
 
         var match = JsonStringValue.Match(value);
         return match.Success
-            ? $"\"{SecretRedactionRules.Replacement}\"{match.Groups["suffix"].Value}"
-            : SecretRedactionRules.Replacement;
+            ? $"\"{SecretRedactionRules.Placeholder(aliases, "sensitive_key", value)}\"{match.Groups["suffix"].Value}"
+            : SecretRedactionRules.Placeholder(aliases, "sensitive_key", value);
     }
 
     private static string ApplyLineEnding(string text, string lineEnding) => text.Replace("\n", lineEnding);
@@ -308,7 +333,7 @@ internal sealed class ConnectionStringSecretRedactor : ISecretRedactor
     public RedactionResult Redact(string content, RedactionContext context)
     {
         var findings = new List<RedactionFinding>();
-        var redacted = RedactConnectionString(content, findings, null);
+        var redacted = RedactConnectionString(content, findings, null, context.AliasTable ?? new SecretAliasTable());
         return findings.Count == 0
             ? SecretRedactionRules.NoChange(content)
             : new RedactionResult
@@ -320,11 +345,14 @@ internal sealed class ConnectionStringSecretRedactor : ISecretRedactor
             };
     }
 
-    internal static string RedactConnectionString(string content, List<RedactionFinding> findings, string? location) =>
+    internal static string RedactConnectionString(
+        string content, List<RedactionFinding> findings, string? location, SecretAliasTable aliases) =>
         SecretSegment.Replace(content, match =>
         {
+            // 剥掉捕获组带来的引号，让同一密码在 JSON（带引号）与 INI（裸值）两种载体里拿到同一占位符。
+            var secret = match.Groups["value"].Value.Trim('"', '\'');
             findings.Add(new RedactionFinding("connection_string", location));
-            return match.Groups["prefix"].Value + SecretRedactionRules.Replacement;
+            return match.Groups["prefix"].Value + SecretRedactionRules.Placeholder(aliases, "connection_string", secret);
         });
 }
 
@@ -340,15 +368,19 @@ internal sealed class GenericSecretRedactor : ISecretRedactor
     public RedactionResult Redact(string content, RedactionContext context)
     {
         var findings = new List<RedactionFinding>();
-        var redacted = PrivateKeyBlock.Replace(content, _ =>
+        var aliases = context.AliasTable ?? new SecretAliasTable();
+        var redacted = PrivateKeyBlock.Replace(content, match =>
         {
             findings.Add(new RedactionFinding("private_key", null));
-            return SecretRedactionRules.Replacement;
+            return SecretRedactionRules.Placeholder(aliases, "private_key", match.Value);
         });
         redacted = UriPassword.Replace(redacted, match =>
         {
+            var secret = match.Groups["secret"].Value;
             findings.Add(new RedactionFinding("uri_password", null));
-            return match.Groups["prefix"].Value + SecretRedactionRules.Replacement + match.Groups["suffix"].Value;
+            return match.Groups["prefix"].Value
+                + SecretRedactionRules.Placeholder(aliases, "uri_password", secret)
+                + match.Groups["suffix"].Value;
         });
 
         return findings.Count == 0

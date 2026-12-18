@@ -5,6 +5,10 @@ public sealed class SecretRedactionPipeline : ISecretRedactor
 {
     private readonly IReadOnlyList<ISecretRedactor> _redactors;
 
+    // Agent-scoped singleton: the alias table survives across tool calls and turns so that the
+    // same secret value always maps to the same numbered placeholder within a session.
+    private readonly SecretAliasTable _aliasTable = new();
+
     public SecretRedactionPipeline(IEnumerable<ISecretRedactor> redactors)
     {
         ArgumentNullException.ThrowIfNull(redactors);
@@ -23,6 +27,8 @@ public sealed class SecretRedactionPipeline : ISecretRedactor
     {
         ArgumentNullException.ThrowIfNull(content);
         ArgumentNullException.ThrowIfNull(context);
+
+        context = context with { AliasTable = context.AliasTable ?? _aliasTable };
 
         var currentContent = content;
         var redactionCount = 0;

@@ -1,4 +1,5 @@
 using InsightaAI.Agent.Security;
+using System.Text.RegularExpressions;
 
 namespace InsightaAI.Agent.Tests.Security;
 
@@ -39,7 +40,7 @@ public sealed class SecretRedactionPipelineTests
 
         Assert.True(result.WasRedacted);
         Assert.DoesNotContain("super-secret", result.Content);
-        Assert.Contains("[REDACTED]", result.Content);
+        Assert.Contains("[REDACTED_", result.Content);
     }
 
     [Fact]
@@ -51,7 +52,7 @@ public sealed class SecretRedactionPipelineTests
             new RedactionContext { ToolName = "bash", Format = SecretContentFormat.PlainText });
 
         Assert.DoesNotContain("secret-key-material", result.Content);
-        Assert.Equal("[REDACTED]", result.Content);
+        Assert.StartsWith("[REDACTED_PRIVATE_KEY_", result.Content);
     }
 
     [Fact]
@@ -75,8 +76,8 @@ public sealed class SecretRedactionPipelineTests
 
         Assert.DoesNotContain(apiKey, result.Content);
         Assert.DoesNotContain(password, result.Content);
-        Assert.Contains("\"apiKey\": \"[REDACTED]\",", result.Content);
-        Assert.Contains("\"password\": \"[REDACTED]\"", result.Content);
+        Assert.Contains("\"apiKey\": \"[REDACTED_SENSITIVE_KEY_1]\",", result.Content);
+        Assert.Contains("\"password\": \"[REDACTED_SENSITIVE_KEY_2]\"", result.Content);
     }
 
     [Fact]
@@ -100,7 +101,7 @@ public sealed class SecretRedactionPipelineTests
 
         Assert.DoesNotContain(apiPassword, result.Content);
         Assert.DoesNotContain(authToken, result.Content);
-        Assert.Contains("[REDACTED]", result.Content);
+        Assert.Contains("[REDACTED_", result.Content);
     }
 
     /// <summary>
@@ -137,7 +138,7 @@ public sealed class SecretRedactionPipelineTests
 
         Assert.DoesNotContain(apiKey, result.Content);
         Assert.DoesNotContain(token, result.Content);
-        Assert.Contains("[REDACTED]", result.Content);
+        Assert.Contains("[REDACTED_", result.Content);
         Assert.Contains("\r\n", result.Content);
     }
 
@@ -162,7 +163,7 @@ public sealed class SecretRedactionPipelineTests
         Assert.True(result.WasRedacted);
         Assert.DoesNotContain(access, result.Content);
         Assert.DoesNotContain(refresh, result.Content);
-        Assert.Contains("[REDACTED]", result.Content);
+        Assert.Contains("[REDACTED_", result.Content);
         Assert.Contains("Bearer", result.Content);
         Assert.Contains("mcp_all", result.Content);
     }
@@ -185,9 +186,42 @@ public sealed class SecretRedactionPipelineTests
             new RedactionContext { ToolName = "read_file", SourcePath = "~/.insighta/mcp/datadog/oauth-meta.json", Format = SecretContentFormat.Json });
 
         Assert.DoesNotContain(clientSecret, result.Content);
-        Assert.Contains("[REDACTED]", result.Content);
+        Assert.Contains("[REDACTED_", result.Content);
         Assert.Contains("public-client", result.Content);
         Assert.Contains("53123", result.Content);
+    }
+
+    [Fact]
+    public void Redact_SameSecretAcrossFormats_GetsSamePlaceholder()
+    {
+        var viaJson = _redactor.Redact(
+            "{ \"apiKey\": \"shared-secret-value\" }",
+            new RedactionContext { ToolName = "read_file", SourcePath = "a.json", Format = SecretContentFormat.Json });
+        var viaUri = _redactor.Redact(
+            "postgresql://app:shared-secret-value@db.example/app",
+            new RedactionContext { ToolName = "bash", Format = SecretContentFormat.PlainText });
+
+        var placeholder = ExtractPlaceholder(viaJson.Content);
+        Assert.NotEmpty(placeholder);
+        Assert.Contains(placeholder, viaUri.Content);
+    }
+
+    [Fact]
+    public void Redact_DifferentSecretValues_GetDistinctNumberedPlaceholders()
+    {
+        var result = _redactor.Redact(
+            "apiKey: secret-one\npwd: secret-two",
+            new RedactionContext { ToolName = "read_file", Format = SecretContentFormat.PlainText });
+
+        var distinct = Regex.Matches(result.Content, @"\[REDACTED_[A-Z0-9_]+\]")
+            .Select(match => match.Value).Distinct().ToList();
+        Assert.Equal(2, distinct.Count);
+    }
+
+    private static string ExtractPlaceholder(string content)
+    {
+        var match = Regex.Match(content, "\\[REDACTED_[A-Z0-9_]+\\]");
+        return match.Success ? match.Value : string.Empty;
     }
 
 }
