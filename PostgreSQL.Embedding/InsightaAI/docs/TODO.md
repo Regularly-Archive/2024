@@ -972,6 +972,21 @@ P5 项目内化主体已合入（87d3f1c + a8fdf76），pi 三路 review 的 4 M
 
 - [ ] 将 InboxCommand 的命令说明、选项说明和用户可见错误迁移到 CliStrings/resx，沿用 CLI 中英文资源惯例。
 
+### 61. HandoffInbox 全域扫描 rename 竞态（2026-12-18 Codex 评审发现，Phase 1 [P1]-Major）
+
+- **现象**：`HasPublished` 发布前全域扫描只持有本次发布 ID 的锁；另一消费者可在「枚举到别的信封之后、`File.GetAttributes` 之前」正常移动该信封 → `FileNotFoundException` 打断发布或列表扫描。
+- **修复方向**：改用枚举返回的属性（`FileSystemInfo`），或仅对「已消失条目」跳过 `FileNotFoundException`；权限 / 共享冲突等其他异常维持区分、不吞。位置：`HandoffInbox.cs` HasPublished 调用（:92）、HasPublished 定义（:320）、`RegularEntries` 枚举实现（:357，实际 `GetAttributes` 调用在 :362/:369）。关联 Phase 2 设计 §5.2 对账（`inbox-async-delegation-design.md`）。
+- [ ] 用枚举属性替代二次 `GetAttributes`；`FileNotFoundException` 仅对目标条目已消失场景降级
+- [ ] 并发 rename 注入测试：扫描期间移动无关信封，扫描不崩、结果正确
+
+### 62. 无法解析租期的 claim 永久占容量（2026-12-18 Codex 评审发现，Phase 1 [P1]-Minor）
+
+- **现象**：`IsQueued` 接受任何带合法 ID 与非空 `.claim-` 后缀的文件名，`IsExpired` 对解析失败返回 `false`——畸形 claim（无收据）既不会被接管、也不进坏信封隔离，却计入队列容量上限（32 封；4 是单次接收的处理上限，非容量），可累积挤占合法信封容量。
+- **修复方向**：队列识别与租期判定共用同一文件名解析器；解析失败单列诊断 / 隔离状态（不计入容量或单独计数告警）。位置：`HandoffInbox.cs` 容量计数用点（:105）、接管判断（:193）、`IsExpired` 定义（:331）、`IsQueued` 定义（:338）。关联 Phase 2 设计 §4.1 租期复用。
+- [ ] 共用解析器 + 畸形 claim 隔离态
+- [ ] 畸形 claim 不占容量 / 可诊断测试
+
+
 ## 当前优先级
 
 已完成（近期）：**Memory P5 项目内化（2026-12-03/04，一天半）**——save_memory 去 project 参数、宿主经 AgentCreationOptions→ToolExecutionContext 注入 ProjectId/ProjectName、绑定决策在 SaveMemoryAsync 分类后做、get_user_profile 纯 user 维度、tags 中文原样落库、legacy project 列下线（手动脚本 tools/migrate-drop-legacy-project-column.py）；pi 三路 review 4 Major 全修（ApplyProfile 继承、绑定时序、孤儿行清理、get_user_profile 去参），实弹三链路（写入/召回/更新）验收过；详见 memory-system-design.md §16 与提交 87d3f1c/a8fdf76。**会话索引 SQLite 化（2026-12-03/04，P1-P5 全部完成，2026-12-07 与元培确认收口）**——接口三分（ISessionStore/IMessageStore/ISessionDirectoryProvider）+ SessionManager 窄门面、SqliteSessionStore/SqliteProjectStore（insighta.db，手写 Microsoft.Data.Sqlite，SqlSugar 移除）、Storage.Migrator 实弹迁 596 会话 + 28 projects、CLI 装配切换（run PONG 落 SQLite / list 对账 / resume 迁移前 fail-fast）；P5 由 Memory 项目内化覆盖（模型零感知 + 宿主注入，实现强于原验收标准「不一致覆盖提示」）；desktop sessions list/rename/delete 回归元培人工验证通过（2026-12-07）；后续收尾提交：8dac2ed storage 命名空间重组、3c5c19e UserId 经 ToolExecutionContext 注入、a6cc76e pi 会话目录改名 pi_sessions；设计见 session-storage-sqlite-design.md。更早：stop 判定 Step 1 + AgentFactory 通道无关化合入并完成自主实弹验证（2026-11-27）；#49 chat ask_user 卡住闭环；#38 sessions delete 文件锁（b280d2）；#51 run 进程健壮性（2026-12-01，三轮 review）。
