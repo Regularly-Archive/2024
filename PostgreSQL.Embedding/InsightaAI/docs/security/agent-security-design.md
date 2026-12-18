@@ -286,9 +286,9 @@ L4 最小权限执行（根治）    IShellExecutor 换 Docker/受限用户，ba
 - 值形态打码（不依赖键名）：prefix（前缀+token 字符）与 regex 两模式，命中值变 [REDACTED_{name}_{N}]。CustomSecretRedactor 在 pipeline 最前，AgentFactory 覆盖注册 ISecretRedactor（后注册者胜出），子代理经同一工厂继承。
 - CheckRules 防呆照搬 magpie 评估：name 1-32 token 形态（进占位符）、prefix 3-64、regex ≤300 + 编译验证、name/pattern 去重、上限 32 条，fail-fast 不静默。
 
-### 11.4 实弹发现：cancellationToken 误伤（待修复）
+### 11.4 cancellationToken 误伤（已修复）
 - read_file 读 C# 源码时，对象初始化器形态 CancellationToken = cancellationToken, 被键值规则打码——键归一化后 EndsWith(token) 命中，值是纯标识符（无 { 开头守卫拦截）。连带危害：模型复制代码段 write_file 时会带占位符被落盘拒绝机制拦死，正常代码复制不可能。
-- 修复方向已给元培：格式感知（代码扩展名走 Generic 规则跳过键值规则）为主 + 标识符值形状守卫兜底；待拍板后独立 commit。
+- 已修复（元培拍板 2026-12-18：不引入模糊的 Code 类型——json/xml/yaml 的"算不算代码"边界不清；保持格式检测纯结构化语义，判断用文件名）。两道防线：① pipeline 层 IsCodePath（纯代码扩展名集合，刻意排除 .json/.yaml/.xml/.ini/.env）命中即跳过键值类规则，Custom + Generic 值形态规则照常；② 标识符值形状守卫 IsIdentifierLike（剥引号/逗号后纯字母+下划线+点、不含数字）挂 KeyValue/Json/Xml 全部值替换点——数字混合值（abc123、hunter2）照常打码保护 .env 密码，纯字母弱密码（如 supersecret）按设计漏拦（magpie 同款取舍）。
 
 ### 11.5 已知边界
 - L1 不覆盖 bash 引用敏感路径（L2 启发式范畴，威胁模型定为防误操作非防恶意）。

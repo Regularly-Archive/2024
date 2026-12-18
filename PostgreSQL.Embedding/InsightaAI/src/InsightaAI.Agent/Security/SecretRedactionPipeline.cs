@@ -49,12 +49,20 @@ public sealed class SecretRedactionPipeline : ISecretRedactor
 
         context = context with { AliasTable = context.AliasTable ?? _aliasTable };
 
+        // Key-shape rules (json/xml/key-value/connection-string) constantly trip on code files
+        // (C# object initializers like "CancellationToken = cancellationToken,"). Value-shape
+        // rules (custom + generic, e.g. PEM blocks and URI passwords) still apply there.
+        var skipKeyShapedRules = IsCodePath(context.SourcePath);
+
         var currentContent = content;
         var redactionCount = 0;
         var findings = new List<RedactionFinding>();
 
         foreach (var redactor in _redactors)
         {
+            if (skipKeyShapedRules && redactor is not (CustomSecretRedactor or GenericSecretRedactor))
+                continue;
+
             var result = redactor.Redact(currentContent, context);
             currentContent = result.Content;
             redactionCount += result.RedactionCount;
@@ -67,6 +75,26 @@ public sealed class SecretRedactionPipeline : ISecretRedactor
             WasRedacted = redactionCount > 0,
             RedactionCount = redactionCount,
             Findings = findings
+        };
+    }
+
+    /// <summary>
+    /// Code extensions whose files never carry config-style key-value pairs. Deliberately
+    /// excludes .json/.yaml/.xml/.ini/.env — structured formats the key-driven redactors target;
+    /// "is it code" stays a filename-based judgement, not a fuzzy content classification.
+    /// </summary>
+    private static bool IsCodePath(string? sourcePath)
+    {
+        if (string.IsNullOrWhiteSpace(sourcePath))
+            return false;
+
+        return Path.GetExtension(sourcePath).ToLowerInvariant() switch
+        {
+            ".cs" or ".ts" or ".tsx" or ".js" or ".jsx" or ".py" or ".java" or ".go" or ".rs" or
+            ".rb" or ".php" or ".c" or ".h" or ".cpp" or ".hpp" or ".swift" or ".kt" or ".scala" or
+            ".m" or ".mm" or ".dart" or ".lua" or ".sql" or ".sh" or ".ps1" or ".psm1" or
+            ".bat" or ".cmd" => true,
+            _ => false
         };
     }
 }

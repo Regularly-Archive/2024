@@ -39,6 +39,18 @@ internal static class SecretRedactionRules
         Regex.Replace(key, "[^a-z0-9]", "", RegexOptions.IgnoreCase).ToLowerInvariant()
             .Contains("connectionstring", StringComparison.Ordinal);
 
+    private static readonly Regex IdentifierLikeValue = new(
+        "\\A[A-Za-z_][A-Za-z_.]*\\z", RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// Identifier-shaped values (for example <c>CancellationToken = cancellationToken,</c> or
+    /// <c>"token": "ct"</c>) are code symbols, not secret literals. Digits are deliberately
+    /// excluded so config passwords like "abc123" stay redacted; letter-only weak passwords
+    /// (e.g. "supersecret") leak through by design — accepted trade-off, see design doc §11.4.
+    /// </summary>
+    public static bool IsIdentifierLike(string value) =>
+        IdentifierLikeValue.IsMatch(value.Trim().Trim('"', '\'', ',', ';'));
+
     public static RedactionResult NoChange(string content) => new() { Content = content };
 
     public static RedactionResult Changed(string content, string category, string? location, int count = 1) => new()
@@ -89,8 +101,10 @@ internal sealed class JsonSecretRedactor : ISecretRedactor
             {
                 var propertyPath = string.IsNullOrEmpty(path) ? property.Key : $"{path}:{property.Key}";
                 if (property.Value is JsonValue value && value.TryGetValue<string>(out var text) &&
-                    SecretRedactionRules.IsSensitiveKey(property.Key))
+                    SecretRedactionRules.IsSensitiveKey(property.Key) &&
+                    !SecretRedactionRules.IsIdentifierLike(text))
                 {
+                    // Identifier-like values ("token": "ct") are symbols, not secret literals.
                     obj[property.Key] = SecretRedactionRules.IsConnectionStringKey(property.Key)
                         ? ConnectionStringSecretRedactor.RedactConnectionString(text, findings, propertyPath, aliases)
                         : SecretRedactionRules.Placeholder(aliases, "sensitive_key", text);
@@ -140,7 +154,8 @@ internal sealed class XmlSecretRedactor : ISecretRedactor
         var aliases = context.AliasTable ?? new SecretAliasTable();
         foreach (var element in document.Root?.DescendantsAndSelf() ?? [])
         {
-            if (SecretRedactionRules.IsSensitiveKey(element.Name.LocalName))
+            if (SecretRedactionRules.IsSensitiveKey(element.Name.LocalName) &&
+                !SecretRedactionRules.IsIdentifierLike(element.Value))
             {
                 var originalValue = element.Value;
                 element.Value = SecretRedactionRules.Placeholder(aliases, "sensitive_key", originalValue);
@@ -153,7 +168,8 @@ internal sealed class XmlSecretRedactor : ISecretRedactor
                 attribute.Name.LocalName.Equals("name", StringComparison.OrdinalIgnoreCase))?.Value;
             var value = element.Attributes().FirstOrDefault(attribute =>
                 attribute.Name.LocalName.Equals("value", StringComparison.OrdinalIgnoreCase));
-            if (key != null && value != null && SecretRedactionRules.IsSensitiveKey(key))
+            if (key != null && value != null && SecretRedactionRules.IsSensitiveKey(key) &&
+                !SecretRedactionRules.IsIdentifierLike(value.Value))
             {
                 var originalValue = value.Value;
                 value.Value = SecretRedactionRules.IsConnectionStringKey(key)
@@ -182,10 +198,11 @@ internal sealed class XmlSecretRedactor : ISecretRedactor
         var redacted = SensitiveElement.Replace(content, match =>
         {
             var key = match.Groups["key"].Value;
-            if (!SecretRedactionRules.IsSensitiveKey(key) || SecretRedactionRules.IsConnectionStringKey(key))
+            var originalValue = match.Groups["value"].Value;
+            if (!SecretRedactionRules.IsSensitiveKey(key) || SecretRedactionRules.IsConnectionStringKey(key) ||
+                SecretRedactionRules.IsIdentifierLike(originalValue))
                 return match.Value;
 
-            var originalValue = match.Groups["value"].Value;
             findings.Add(new RedactionFinding("sensitive_key", key));
             return match.Groups["prefix"].Value
                 + SecretRedactionRules.Placeholder(aliases, "sensitive_key", originalValue)
@@ -195,10 +212,11 @@ internal sealed class XmlSecretRedactor : ISecretRedactor
         redacted = KeyValueElement.Replace(redacted, match =>
         {
             var key = match.Groups["key"].Value;
-            if (!SecretRedactionRules.IsSensitiveKey(key) || SecretRedactionRules.IsConnectionStringKey(key))
+            var originalValue = match.Groups["value"].Value;
+            if (!SecretRedactionRules.IsSensitiveKey(key) || SecretRedactionRules.IsConnectionStringKey(key) ||
+                SecretRedactionRules.IsIdentifierLike(originalValue))
                 return match.Value;
 
-            var originalValue = match.Groups["value"].Value;
             findings.Add(new RedactionFinding("sensitive_key", key));
             return Regex.Replace(match.Value, "(?<=\\bvalue[ \\t]*=[ \\t]*\\\")[^\\\"]*",
                 _ => SecretRedactionRules.Placeholder(aliases, "sensitive_key", originalValue),
@@ -250,6 +268,11 @@ internal sealed class KeyValueSecretRedactor : ISecretRedactor
             if (rawValue.TrimStart().StartsWith('{'))
                 return match.Value;
 
+            // Identifier-like values (token = ct, / CancellationToken = cancellationToken,)
+            // are code symbols, not secret literals.
+            if (SecretRedactionRules.IsIdentifierLike(rawValue))
+                return match.Value;
+
             if (SecretRedactionRules.IsConnectionStringKey(key))
                 return match.Groups["prefix"].Value + ConnectionStringSecretRedactor.RedactConnectionString(
                     match.Groups["value"].Value, findings, key, aliases);
@@ -268,6 +291,9 @@ internal sealed class KeyValueSecretRedactor : ISecretRedactor
                 return match.Value;
 
             var originalValue = match.Groups["value"].Value;
+            if (SecretRedactionRules.IsIdentifierLike(originalValue))
+                return match.Value;
+
             findings.Add(new RedactionFinding("sensitive_key", key));
             return $"\"{key}\": \"{SecretRedactionRules.Placeholder(aliases, "sensitive_key", originalValue)}\"";
         });

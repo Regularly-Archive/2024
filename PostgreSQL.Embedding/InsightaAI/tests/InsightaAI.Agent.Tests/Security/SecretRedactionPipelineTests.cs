@@ -218,6 +218,84 @@ public sealed class SecretRedactionPipelineTests
         Assert.Equal(2, distinct.Count);
     }
 
+    [Fact]
+    public void Redact_CodeFilePath_SkipsKeyShapedRules()
+    {
+        var result = _redactor.Redact(
+            "public void M(CancellationToken cancellationToken)\n{\n    token = cancellationToken,\n}",
+            new RedactionContext { ToolName = "read_file", SourcePath = "D:\\src\\Program.cs", Format = SecretContentFormat.PlainText });
+
+        Assert.Contains("token = cancellationToken,", result.Content);
+        Assert.Equal(0, result.RedactionCount);
+    }
+
+    [Fact]
+    public void Redact_CodeFilePath_StillRedactsPrivateKeyAndUriPassword()
+    {
+        var result = _redactor.Redact(
+            "var key = \"-----BEGIN PRIVATE KEY-----\\nMIIE\\n-----END PRIVATE KEY-----\";\nvar cs = \"postgres://app:sup3rs3cret@db.example/app\";",
+            new RedactionContext { ToolName = "read_file", SourcePath = "D:\\src\\Db.cs", Format = SecretContentFormat.PlainText });
+
+        Assert.DoesNotContain("MIIE", result.Content);
+        Assert.DoesNotContain("sup3rs3cret", result.Content);
+        Assert.Equal(2, result.RedactionCount);
+    }
+
+    [Fact]
+    public void Redact_CodeFilePath_StillAppliesCustomRules()
+    {
+        var pipeline = SecretRedactionPipeline.CreateDefault(
+            [new CustomRedactRule("vault_token", "hvs\\.[A-Za-z0-9]{16,}", CustomRedactMode.Regex)]);
+
+        var result = pipeline.Redact(
+            "var token = \"hvs.abcdef0123456789abcdef\";",
+            new RedactionContext { ToolName = "read_file", SourcePath = "D:\\src\\Vault.cs", Format = SecretContentFormat.PlainText });
+
+        Assert.DoesNotContain("hvs.abcdef0123456789", result.Content);
+        Assert.Contains("VAULT_TOKEN", result.Content);
+    }
+
+    [Fact]
+    public void Redact_IdentifierLikeValues_NotRedacted()
+    {
+        var result = _redactor.Redact(
+            "token = ct,\napiKey: \"Cts.Token\"\npwd: options.Password",
+            new RedactionContext { ToolName = "bash", Format = SecretContentFormat.PlainText });
+
+        Assert.Contains("token = ct,", result.Content);
+        Assert.Contains("Cts.Token", result.Content);
+        Assert.Contains("pwd: options.Password", result.Content);
+        Assert.Equal(0, result.RedactionCount);
+    }
+
+    [Fact]
+    public void Redact_DigitShapedValues_StillRedacted()
+    {
+        var result = _redactor.Redact(
+            "apikey = abc123\nsecret: hunter2",
+            new RedactionContext { ToolName = "bash", Format = SecretContentFormat.PlainText });
+
+        Assert.DoesNotContain("abc123", result.Content);
+        Assert.DoesNotContain("hunter2", result.Content);
+        Assert.Equal(2, result.RedactionCount);
+    }
+
+    [Fact]
+    public void Redact_QuotedJsonProperty_IdentifierValue_NotRedacted()
+    {
+        var untouched = _redactor.Redact(
+            "{ \"apiKey\": \"ct\" }",
+            new RedactionContext { ToolName = "bash", Format = SecretContentFormat.PlainText });
+        Assert.Equal(0, untouched.RedactionCount);
+
+        var redacted = _redactor.Redact(
+            "{ \"apiKey\": \"abc123\" }",
+            new RedactionContext { ToolName = "bash", Format = SecretContentFormat.PlainText });
+        // Exact count intentionally not asserted: multiple redactors hit the same value and each
+        // appends a finding (key-shape rules chain onto the placeholder the JSON redactor wrote).
+        Assert.DoesNotContain("abc123", redacted.Content);
+    }
+
     private static string ExtractPlaceholder(string content)
     {
         var match = Regex.Match(content, "\\[REDACTED_[A-Z0-9_]+\\]");
