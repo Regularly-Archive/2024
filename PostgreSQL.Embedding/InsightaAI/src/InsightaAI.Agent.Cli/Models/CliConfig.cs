@@ -128,6 +128,19 @@ public enum ReasoningStrategy
 /// <summary>工具安全策略配置</summary>
 public sealed class SecurityConfig
 {
+    /// <summary>
+    /// 敏感路径 glob 规则（L1，security.sensitive_paths）：命中即拒绝 read_file/write_file/
+    /// edit_file/grep/glob 的路径参数。默认内置四条防误操作底线（用户配置整体覆盖，配 [] 可关）。
+    /// </summary>
+    [JsonPropertyName("sensitive_paths")]
+    public List<string> SensitivePaths { get; set; } =
+    [
+        "**/.env",
+        "**/.ssh/**",
+        "~/.insighta/config.json",
+        "~/.insighta/auth.json"
+    ];
+
     [JsonPropertyName("deny_list")]
     public List<DenyEntry> DenyList { get; set; } = [];
 }

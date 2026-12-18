@@ -71,6 +71,7 @@ public sealed class AgentFactory : IAgentFactory
             ProjectName = options.ProjectName,
             WorkingDirectory = Directory.GetCurrentDirectory(),
             DenyRules = CreateDenyRules(options.Config.Security),
+            SensitivePaths = options.Config.Security.SensitivePaths,
             ParallelToolExecution = options.Config.ParallelToolExecution,
             ReasoningPreference = options.ThinkingPreference ?? ReasoningPreference.Default
         };
@@ -469,6 +470,7 @@ public sealed class AgentFactory : IAgentFactory
             UserId = cliDefaults.UserId,
             WorkingDirectory = cliDefaults.WorkingDirectory,
             DenyRules = cliDefaults.DenyRules,
+            SensitivePaths = cliDefaults.SensitivePaths,
             // 项目身份由宿主权威注入，子代理与 profile 一律继承（设计 §16.2）
             ProjectId = cliDefaults.ProjectId,
             ProjectName = cliDefaults.ProjectName
