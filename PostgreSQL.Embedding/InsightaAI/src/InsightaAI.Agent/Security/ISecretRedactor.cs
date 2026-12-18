@@ -14,6 +14,13 @@ public sealed record RedactionContext
     public required string ToolName { get; init; }
     public string? SourcePath { get; init; }
     public SecretContentFormat Format { get; init; } = SecretContentFormat.Unknown;
+
+    /// <summary>
+    /// Shared placeholder table injected by <see cref="SecretRedactionPipeline"/>; keeps
+    /// same-value-same-placeholder stable across calls for the pipeline's lifetime. When null,
+    /// each redactor falls back to an isolated per-call table.
+    /// </summary>
+    public SecretAliasTable? AliasTable { get; init; }
 }
 
 /// <summary>Content formats supported by format-aware redactors.</summary>

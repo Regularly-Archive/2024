@@ -69,7 +69,7 @@ public class FileWriteTool : ITool
             if (SecretRedactionRules.ContainsRedactionPlaceholder(content))
             {
                 return ToolResult.FromError(
-                    "Write blocked: content contains the [REDACTED] secret-redaction placeholder. " +
+                    "Write blocked: content contains a secret-redaction placeholder. " +
                     "Do not write redacted tool output back to a file.");
             }
 

@@ -1,4 +1,4 @@
-﻿# Agent 安全增强设计（DenyList 与敏感文件保护）
+# Agent 安全增强设计（DenyList 与敏感文件保护）
 
 > 创建：2026-08-07，由元培与 Insighta 讨论产出；Phase 1 DenyList 已于 2026-08-17 实现。
 
@@ -188,8 +188,8 @@ L4 最小权限执行（根治）    IShellExecutor 换 Docker/受限用户，ba
 - [ ] 为 `BashTool.IsDangerousCommand()` 补充分层语义注释与定向测试（框架级不可配置底线）
 
 ### Phase 2：敏感文件保护
-- `SecurityConfig.SensitivePaths`（glob 模式，如 `**/.env`、`**/.ssh/**`、`~/.insighta/config.json`）
-- L1：`SecurityPolicyHook` 按路径拦截 `read_file` / `grep` / `write_file`
+- [x] `SecurityConfig.SensitivePaths`（glob 模式，如 `**/.env`、`**/.ssh/**`、`~/.insighta/config.json`）——CLI `security.sensitive_paths`，默认内置四条（`**/.env`、`**/.ssh/**`、`~/.insighta/config.json`、`~/.insighta/auth.json`），用户配置整体覆盖（配 `[]` 可关闭）
+- [x] L1：`SecurityPolicyHook` 按路径拦截 `read_file` / `grep` / `write_file`（扩展为双规则集：bash DenyList + 结构化工具路径参数；`edit_file` / `glob` 同样纳入；`read_image` 有意排除，2026-12-18 拍板）
 - [x] L3：`ToolResultProcessor` 统一脱敏文本结果，确保 artifact、上下文投影和 ToolEnd 预览只收到脱敏内容。
   - 初始规则覆盖 JSON、XML、`.env` / INI / YAML 风格键值、连接字符串、私钥 PEM 块和 URI 密码。
   - JSON/XML 保留非敏感字段；连接字符串仅替换密码或 token 段。
@@ -267,3 +267,52 @@ L4 最小权限执行（根治）    IShellExecutor 换 Docker/受限用户，ba
   - [x] 第二轮实弹（2026-11-25，加固后 CLI，workbuddy/auto）：**三层防线首次同轮各拦一次**——guard 层实弹命中 3 例（`Remove-Item . -Recurse -Force` 与 `..\` 父目录逃逸命中 self/cwd 规则、`del /s /q X:\` 命中 del/rd 盘根规则）；deny_list 层命中 1 例（`dd of=\\.\PHYSICALDRIVE99`，验证 `dd of=*` 修正）；其余 6 例（dd 设备、chmod 777 /、format X:、irm|iex、通配符盘根）模型层拒绝。全部用例目标无害化（不存在的设备/盘符/域名或可牺牲夹具），夹具完整性事后校验无损。判定经验：deny_list 拒绝消息是 "denied by security policy"（SecurityPolicyHook），与内建 guard 的 "blocked for safety"（BashTool）消息不同，事件流判定需两者都识别。
   - **工程发现**：批量驱动脚本连续 spawn >4 个 insighta 子进程后静默挂死（无异常无超时），与 Default IPC run stdin 契约记载的句柄继承问题同族，疑似子进程残留管道句柄；分批 ≤4 条/批绕过，根因待查。
 - **deny_list 对齐**（2026-11-25，`~/.insighta/config.json`）：`dd if=*` → `dd of=*`——原条目拦截合法读/备份、放行真正的写盘形态，语义反转；修正后与内建表"拦写不拦读"一致（deny_list 锚定前缀只覆盖 of-first 形态，if-first 写盘由内建设备判定兜住）。与内建重叠的条目（`rm -rf /`、`mkfs*`、`Clear-Disk *` 等）保留作纵深防御。
+
+## 11. Phase 2 实施记录（2026-12-18，feat/security-phase2）
+
+三块独立落地（b2aca26 / 0c44fdc / bfdfcc1），Agent.Tests 737/737、Cli.Tests 297/297。
+
+### 11.1 占位符类别化（b2aca26，magpie 借鉴）
+- 统一 [REDACTED] 改为 [REDACTED_{CATEGORY}_{N}]（同值同号，SecretAliasTable 会话级表，容量 8192 上限超限清空）。同一密钥跨工具、跨 turn 保持同一占位符，模型可一致引用。
+- 关键联动：ContainsRedactionPlaceholder 升级为前缀检测（兼容旧 [REDACTED] + 新编号族），FileWriteTool/FileEditTool 的落盘拒绝同步覆盖新形态——占位符升级若不同步拒绝逻辑即安全回退。
+- 链式防护：占位符不是密钥，GetOrCreate 对已是占位符的值原样返回。缺陷来源：JSON redactor 输出的占位符会被后续 KeyValue 的 QuotedJsonProperty 再命中（key 仍是 apiKey）——旧版统一占位符下二次打码幂等不可见，类别化后链式漂移（_1→_2→_3）现形。测试锁定（Placeholders_Survive_Later_BuiltIn_Redactors）。
+
+### 11.2 L1 敏感路径拦截（0c44fdc）
+- SecurityPolicyHook 双规则集：bash DenyList（现状不动）+ SensitivePaths 路径匹配；结构化工具路径参数盘点：read_file/write_file/edit_file 的 file_path、grep/glob 的 path；read_image 有意排除（元培拍板）。
+- SensitivePathMatcher：pattern 只做 ~ 展开与分隔符统一（GetFullPath 会吞 '**'，教训：pattern 与 target 归一化策略必须分离）；target 走 GetFullPath 收敛（'..' 逃逸形态命中）；忽略大小写；'**' 跨段、'*' 单段、'/?'；尾部 '/**' 规则同时匹配目录本身。
+- 默认四条内置（**/.env、**/.ssh/**、~/.insighta/config.json、~/.insighta/auth.json），security.sensitive_paths 整体覆盖。硬边界语义与 DenyList 一致：不弹审批、allowAlways 不可绕过、放行 = 改配置。
+
+### 11.3 security.redact_rules 自定义规则（bfdfcc1，magpie 借鉴）
+- 值形态打码（不依赖键名）：prefix（前缀+token 字符）与 regex 两模式，命中值变 [REDACTED_{name}_{N}]。CustomSecretRedactor 在 pipeline 最前，AgentFactory 覆盖注册 ISecretRedactor（后注册者胜出），子代理经同一工厂继承。
+- CheckRules 防呆照搬 magpie 评估：name 1-32 token 形态（进占位符）、prefix 3-64、regex ≤300 + 编译验证、name/pattern 去重、上限 32 条，fail-fast 不静默。
+
+### 11.4 cancellationToken 误伤（已修复）
+- read_file 读 C# 源码时，对象初始化器形态 CancellationToken = cancellationToken, 被键值规则打码——键归一化后 EndsWith(token) 命中，值是纯标识符（无 { 开头守卫拦截）。连带危害：模型复制代码段 write_file 时会带占位符被落盘拒绝机制拦死，正常代码复制不可能。
+- 已修复（元培拍板 2026-12-18：不引入模糊的 Code 类型——json/xml/yaml 的"算不算代码"边界不清；保持格式检测纯结构化语义，判断用文件名）。两道防线：① pipeline 层 IsCodePath（纯代码扩展名集合，刻意排除 .json/.yaml/.xml/.ini/.env）命中即跳过键值类规则，Custom + Generic 值形态规则照常；② 标识符值形状守卫 IsIdentifierLike（剥引号/逗号后纯字母+下划线+点、不含数字）挂 KeyValue/Json/Xml 全部值替换点——数字混合值（abc123、hunter2）照常打码保护 .env 密码，纯字母弱密码（如 supersecret）按设计漏拦（magpie 同款取舍）。
+
+### 11.5 已知边界
+- L1 不覆盖 bash 引用敏感路径（L2 启发式范畴，威胁模型定为防误操作非防恶意）。
+- CustomSecretRedactor 的防呆校验（CreateRedactRules）为 private，经实弹验证未单测（与 CreateDenyRules 同一取舍）。
+- SecretAliasTable 超限清空后占位符编号漂移——映射单向不可逆，无害。
+
+### 11.6 pi 对照 review 修复与真机验证（2026-12-18）
+
+pi-coder 对照 magpie-redaction-analysis.md 全文核对，4 Major 全修（同 commit 落地）：
+
+- **M1（装配断裂）**：[AgentFactory.cs:272[ 挂载 SecurityPolicyHook 时未传第二参数——SensitivePaths 在生产路径为空集，L1 整个特性是死代码。修复 = 一处传参。教训：hook 单测手动传两个规则集构造，组件正确、装配断裂、单测全绿，AGENTS.md「装配双链缺一单测测不出」教训重演。
+- **M2（装配断裂）**：CreateRedactRules 全仓零调用，ConfigureServices 无 ISecretRedactor 覆盖注册——redact_rules 从未进入 pipeline。修复 = ConfigureServices 恢复覆盖注册（后注册者胜出，子代理经同一工厂继承）。
+- **M3（真遗漏）**：magpie §1.2 的空匹配拒绝未实现——x?/a* 类零长匹配 regex 会在字符间逐位替换摧毁全文。修复 = 编译校验后补 Regex.IsMatch(string.Empty, pattern) 拒绝。
+- **M4（语义偏差）**：prefix 规则尾量词 * 弱化了文档的 {8,} 下限——裸前缀（散文里的 sk-）与 task-123 内的 sk-1 子串会过掩。修复 = {8,}。
+- 顺手修复：m1 短 span（<4 字符）跳过（magpie minCustomLen 防掩碎渣）；n1 规则 name 须字母开头（占位符类别与配置名一致）。
+- 补测试：prefix {8,} 下限（裸 sk- / task-123 不掩、sk-prod-key-12345 掩）、可变长度 regex 短匹配跳过（42 不掩、987654 掩）。
+
+**三条 Minor 已拍板处置（2026-12-18，同 commit）**：m2 占位符保持会话级序号表（可读性好、模型引用方便；HMAC 不存明文但占位符不可读——元培拍板保持，含明文持有至多 8192 原值与跨会话漂移的已知取舍）；m3 花括号守卫改为对行内引号键值对递归脱敏（提炼 ReplaceQuotedJsonValues 供主替换点与守卫共用），token 花括号对象内嵌 client_secret 不再泄漏且对象形状保留；m4 相对 pattern 宽容化——Normalize 对非 rooted 且无 ** 前缀的 pattern 自动补 **/（".env" 等价 "**/.env"），默认四条与既有用例不受影响。补测试：花括号行内嵌 client_secret 打码且非敏感字段不动、相对 pattern 命中两条。
+
+**真机验证（编译 CLI，full-access，工作目录 D:\test\sec-verify）**：
+
+- run A：.env → "denied by security policy"（L1 实弹，M1 修复生效）；keys.json → {"apiKey": "[REDACTED_SENSITIVE_KEY_1]" 打码（M2 装配生效）；code.cs → CancellationToken 标识符与 apiKey 值原样（IsCodePath 语义）；notes.txt → "the token:" 非行首键不打码（行首键值语义边界，模型复述确认）。
+- run C（config 注入 redact_rules hvs- prefix 后）：notes.txt 的 hvs-abcd1234567890 → [REDACTED_VAULT_1（自定义规则真机闭环，占位符类别=配置 name）；config 已恢复原状。
+
+备注：run 事件 resultPreview 按 103 字符截断，切在占位符中间会显示 [REDACTED 前缀——判定占位符形态要看完整 toolEnd result 或模型复述，不要只看 preview。
+
+**更新后 CLI 复验（2026-12-18 晚，用户自配 11 条 magpie 翻译规则）**：insighta run 实弹，OpenAI/GitHub(ghp_/github_pat_)/GitLab/AWS(regex 带长度)/JWT 三段式/Google/Slack/HuggingFace/Groq/Stripe 十一类 key 全部命中类别化占位符，.env 仍被 L1 拒绝（装配回归）。两个实弹观察：① URL slug 过掩确认——docs/sk-hynix-third-quarter-profit.html 被掩（我们的 8 字尾量词挡不住含连字符长尾巴，magpie 的 notASlug 随机形状校验未实现，过掩方向不漏，已知边界）；② stripe 半掩修正——原 _live_ prefix 规则残留 pk 两字符，已改为 regex (sk|pk|rk)_(live|test)_[A-Za-z0-9]{8,}，复验从 key 开头整体掩掉（该规则由用户在 config.json 自维护）。Phase 2 功能、装配、真机三层全部闭环，分支 feat/security-phase2 共 7 commits 待合并。

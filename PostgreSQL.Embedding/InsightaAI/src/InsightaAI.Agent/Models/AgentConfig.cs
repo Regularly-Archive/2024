@@ -107,6 +107,12 @@ public sealed record AgentConfig
     public IReadOnlyList<DenyRule> DenyRules { get; init; } = [];
 
     /// <summary>
+    /// 敏感路径 glob 规则（L1）：命中即拒绝 read_file/write_file/edit_file/grep/glob 的路径参数。
+    /// 硬边界——不弹审批、allowAlways 不可绕过；放行需修改配置。
+    /// </summary>
+    public IReadOnlyList<string> SensitivePaths { get; init; } = [];
+
+    /// <summary>
     /// 当前 Agent 不可用的工具名称。这些工具不会暴露给 LLM，也不能被执行。
     /// </summary>
     public IReadOnlyList<string> ExcludedToolNames { get; init; } = [];
