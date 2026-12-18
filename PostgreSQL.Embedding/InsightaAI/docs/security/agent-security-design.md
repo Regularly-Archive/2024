@@ -314,3 +314,5 @@ pi-coder 对照 magpie-redaction-analysis.md 全文核对，4 Major 全修（同
 - run C（config 注入 redact_rules hvs- prefix 后）：notes.txt 的 hvs-abcd1234567890 → [REDACTED_VAULT_1（自定义规则真机闭环，占位符类别=配置 name）；config 已恢复原状。
 
 备注：run 事件 resultPreview 按 103 字符截断，切在占位符中间会显示 [REDACTED 前缀——判定占位符形态要看完整 toolEnd result 或模型复述，不要只看 preview。
+
+**更新后 CLI 复验（2026-12-18 晚，用户自配 11 条 magpie 翻译规则）**：insighta run 实弹，OpenAI/GitHub(ghp_/github_pat_)/GitLab/AWS(regex 带长度)/JWT 三段式/Google/Slack/HuggingFace/Groq/Stripe 十一类 key 全部命中类别化占位符，.env 仍被 L1 拒绝（装配回归）。两个实弹观察：① URL slug 过掩确认——docs/sk-hynix-third-quarter-profit.html 被掩（我们的 8 字尾量词挡不住含连字符长尾巴，magpie 的 notASlug 随机形状校验未实现，过掩方向不漏，已知边界）；② stripe 半掩修正——原 _live_ prefix 规则残留 pk 两字符，已改为 regex (sk|pk|rk)_(live|test)_[A-Za-z0-9]{8,}，复验从 key 开头整体掩掉（该规则由用户在 config.json 自维护）。Phase 2 功能、装配、真机三层全部闭环，分支 feat/security-phase2 共 7 commits 待合并。
