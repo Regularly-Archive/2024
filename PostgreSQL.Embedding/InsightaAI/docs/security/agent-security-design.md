@@ -306,7 +306,7 @@ pi-coder 对照 magpie-redaction-analysis.md 全文核对，4 Major 全修（同
 - 顺手修复：m1 短 span（<4 字符）跳过（magpie minCustomLen 防掩碎渣）；n1 规则 name 须字母开头（占位符类别与配置名一致）。
 - 补测试：prefix {8,} 下限（裸 sk- / task-123 不掩、sk-prod-key-12345 掩）、可变长度 regex 短匹配跳过（42 不掩、987654 掩）。
 
-**未修记档（Minor，待拍板）**：m2 占位符用会话级序号表而非 magpie §6.1 的 HMAC 短哈希（明文持有至多 8192 个原值、跨会话不稳定——决策本身未记录，本条即记录）；m3 值以 { 开头跳过的守卫无上下文门控，token: {"client_secret": "x"} 形态存在窄泄漏通道（IsCodePath 已覆盖代码文件，残余场景是 bash 输出/markdown）；m4 sensitive_paths 相对 pattern（如 ".env" 不带 **/）静默零匹配，建议配置解析层 fail-fast 或宽容化为 **/ 前缀。
+**三条 Minor 已拍板处置（2026-12-18，同 commit）**：m2 占位符保持会话级序号表（可读性好、模型引用方便；HMAC 不存明文但占位符不可读——元培拍板保持，含明文持有至多 8192 原值与跨会话漂移的已知取舍）；m3 花括号守卫改为对行内引号键值对递归脱敏（提炼 ReplaceQuotedJsonValues 供主替换点与守卫共用），token 花括号对象内嵌 client_secret 不再泄漏且对象形状保留；m4 相对 pattern 宽容化——Normalize 对非 rooted 且无 ** 前缀的 pattern 自动补 **/（".env" 等价 "**/.env"），默认四条与既有用例不受影响。补测试：花括号行内嵌 client_secret 打码且非敏感字段不动、相对 pattern 命中两条。
 
 **真机验证（编译 CLI，full-access，工作目录 D:\test\sec-verify）**：
 

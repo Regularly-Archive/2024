@@ -125,6 +125,20 @@ public sealed class SecretRedactionPipelineTests
     }
 
     [Fact]
+    public void Redact_BraceGuardedLine_Still_Masks_Inner_Quoted_Pairs()
+    {
+        var result = _redactor.Redact(
+            "token: {\"client_secret\": \"super-secret-99\", \"note\": \"plain\"}",
+            new RedactionContext { ToolName = "bash", Format = SecretContentFormat.PlainText });
+
+        // Review m3: the brace guard keeps the object shape but must still mask quoted
+        // sensitive pairs nested inside, while non-sensitive fields stay untouched.
+        Assert.Contains("client_secret", result.Content);
+        Assert.DoesNotContain("super-secret-99", result.Content);
+        Assert.Contains("\"note\": \"plain\"", result.Content);
+    }
+
+    [Fact]
     public void Redact_ReadFileWindowsLineNumberedKeyValue_RemovesSensitiveValues()
     {
         const string apiKey = "runtime-api-key";

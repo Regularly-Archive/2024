@@ -15,6 +15,8 @@ public sealed class SensitivePathMatcherTests
     [InlineData("**/.ssh/**", "C:\\Users\\x\\.SSH\\keys")]
     [InlineData("~/.insighta/config.json", "~/.insighta/config.json")]
     [InlineData("C:\\secret\\*", "C:\\secret\\keys")]
+    [InlineData(".env", "D:\\proj\\api\\.env")]
+    [InlineData("sub/creds.json", "D:\\proj\\sub\\creds.json")]
     public void Matches_Declared_Sensitive_Locations(string pattern, string target)
     {
         Assert.True(SensitivePathMatcher.Matches(pattern, target));

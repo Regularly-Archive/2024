@@ -264,9 +264,10 @@ internal sealed class KeyValueSecretRedactor : ISecretRedactor
 
             // 代码表达式守卫：值以 "{" 开头（JSX key={item.id}、对象字面量等）不可能是密钥字面量，
             // 且行号前缀（read_file 输出）会把行中属性误投影为行首键值对，跳过避免污染源码。
+            // 跳过时仍对行内引号键值对递归脱敏（token: {"client_secret": "x"}），review m3。
             var rawValue = match.Groups["value"].Value;
             if (rawValue.TrimStart().StartsWith('{'))
-                return match.Value;
+                return match.Groups["prefix"].Value + ReplaceQuotedJsonValues(rawValue, findings, aliases);
 
             // Identifier-like values (token = ct, / CancellationToken = cancellationToken,)
             // are code symbols, not secret literals.
@@ -284,19 +285,7 @@ internal sealed class KeyValueSecretRedactor : ISecretRedactor
                 aliases);
         });
 
-        redacted = QuotedJsonProperty.Replace(redacted, match =>
-        {
-            var key = match.Groups["key"].Value;
-            if (!SecretRedactionRules.IsSensitiveKey(key) || SecretRedactionRules.IsConnectionStringKey(key))
-                return match.Value;
-
-            var originalValue = match.Groups["value"].Value;
-            if (SecretRedactionRules.IsIdentifierLike(originalValue))
-                return match.Value;
-
-            findings.Add(new RedactionFinding("sensitive_key", key));
-            return $"\"{key}\": \"{SecretRedactionRules.Placeholder(aliases, "sensitive_key", originalValue)}\"";
-        });
+        redacted = ReplaceQuotedJsonValues(redacted, findings, aliases);
 
         redacted = ApplyLineEnding(redacted, lineEnding);
 
@@ -312,6 +301,26 @@ internal sealed class KeyValueSecretRedactor : ISecretRedactor
     }
 
     private static string NormalizeLineEndings(string text) => text.Replace("\r\n", "\n").Replace("\r", "\n");
+
+    /// <summary>
+    /// Masks quoted "sensitive-key": "value" pairs inside an arbitrary span. Shared by the
+    /// top-level pass and the '{'-prefixed-line guard so nested objects like
+    /// token: {"client_secret": "x"} are masked too instead of skipped whole (review m3).
+    /// </summary>
+    private static string ReplaceQuotedJsonValues(string text, List<RedactionFinding> findings, SecretAliasTable aliases) =>
+        QuotedJsonProperty.Replace(text, match =>
+        {
+            var key = match.Groups["key"].Value;
+            if (!SecretRedactionRules.IsSensitiveKey(key) || SecretRedactionRules.IsConnectionStringKey(key))
+                return match.Value;
+
+            var originalValue = match.Groups["value"].Value;
+            if (SecretRedactionRules.IsIdentifierLike(originalValue))
+                return match.Value;
+
+            findings.Add(new RedactionFinding("sensitive_key", key));
+            return $"\"{key}\": \"{SecretRedactionRules.Placeholder(aliases, "sensitive_key", originalValue)}\"";
+        });
 
     private static string CreateReplacementValue(string value, bool quotedJsonKey, SecretAliasTable aliases)
     {

@@ -64,7 +64,14 @@ public static class SensitivePathMatcher
         }
 
         if (isPattern)
-            return candidate.Replace('/', '\\');
+        {
+            candidate = candidate.Replace('/', '\\');
+            // Relative patterns (".env", "sub/creds.json") read as "anywhere below the root":
+            // prefix '**' so they match instead of silently never hitting (review finding m4).
+            if (!candidate.StartsWith("**") && !Path.IsPathRooted(candidate))
+                candidate = "**\\" + candidate;
+            return candidate;
+        }
 
         try
         {
