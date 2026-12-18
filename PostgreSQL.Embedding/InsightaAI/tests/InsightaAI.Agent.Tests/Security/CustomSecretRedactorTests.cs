@@ -1,4 +1,4 @@
-﻿using InsightaAI.Agent.Security;
+using InsightaAI.Agent.Security;
 
 namespace InsightaAI.Agent.Tests;
 
@@ -73,6 +73,34 @@ public sealed class CustomSecretRedactorTests
         Assert.DoesNotContain("sk-abc123xyz456", result.Content);
         // 唯一一次登记：后续 builtin redactor 对占位符原样放行，不会产生 SK_KEY_2。
         Assert.DoesNotContain("SK_KEY_2", result.Content);
+    }
+
+    [Fact]
+    public void Prefix_Rule_Requires_Token_Tail_Of_At_Least_Eight()
+    {
+        var pipeline = SecretRedactionPipeline.CreateDefault(
+            [new CustomRedactRule("sk_key", "sk-", CustomRedactMode.Prefix)]);
+
+        var result = pipeline.Redact(
+            "bare sk- stays, task-123 too, but sk-prod-key-12345 is a key.",
+            Context());
+
+        Assert.Contains("bare sk- stays", result.Content);
+        Assert.Contains("task-123 too", result.Content);
+        Assert.Contains("[REDACTED_SK_KEY_1]", result.Content);
+        Assert.Equal(1, result.RedactionCount);
+    }
+
+    [Fact]
+    public void Tiny_Regex_Matches_Are_Not_Redacted()
+    {
+        var pipeline = SecretRedactionPipeline.CreateDefault(
+            [new CustomRedactRule("short_id", "\\b[0-9]{2,8}\\b", CustomRedactMode.Regex)]);
+
+        var result = pipeline.Redact("id=42 stays; code=987654 redacts", Context());
+
+        Assert.Contains("id=42", result.Content);
+        Assert.Contains("[REDACTED_SHORT_ID_1]", result.Content);
     }
 
     private static RedactionContext Context() => new()

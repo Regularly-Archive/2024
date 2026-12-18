@@ -295,3 +295,22 @@ L4 最小权限执行（根治）    IShellExecutor 换 Docker/受限用户，ba
 - CustomSecretRedactor 的防呆校验（CreateRedactRules）为 private，经实弹验证未单测（与 CreateDenyRules 同一取舍）。
 - SecretAliasTable 超限清空后占位符编号漂移——映射单向不可逆，无害。
 
+### 11.6 pi 对照 review 修复与真机验证（2026-12-18）
+
+pi-coder 对照 magpie-redaction-analysis.md 全文核对，4 Major 全修（同 commit 落地）：
+
+- **M1（装配断裂）**：[AgentFactory.cs:272[ 挂载 SecurityPolicyHook 时未传第二参数——SensitivePaths 在生产路径为空集，L1 整个特性是死代码。修复 = 一处传参。教训：hook 单测手动传两个规则集构造，组件正确、装配断裂、单测全绿，AGENTS.md「装配双链缺一单测测不出」教训重演。
+- **M2（装配断裂）**：CreateRedactRules 全仓零调用，ConfigureServices 无 ISecretRedactor 覆盖注册——redact_rules 从未进入 pipeline。修复 = ConfigureServices 恢复覆盖注册（后注册者胜出，子代理经同一工厂继承）。
+- **M3（真遗漏）**：magpie §1.2 的空匹配拒绝未实现——x?/a* 类零长匹配 regex 会在字符间逐位替换摧毁全文。修复 = 编译校验后补 Regex.IsMatch(string.Empty, pattern) 拒绝。
+- **M4（语义偏差）**：prefix 规则尾量词 * 弱化了文档的 {8,} 下限——裸前缀（散文里的 sk-）与 task-123 内的 sk-1 子串会过掩。修复 = {8,}。
+- 顺手修复：m1 短 span（<4 字符）跳过（magpie minCustomLen 防掩碎渣）；n1 规则 name 须字母开头（占位符类别与配置名一致）。
+- 补测试：prefix {8,} 下限（裸 sk- / task-123 不掩、sk-prod-key-12345 掩）、可变长度 regex 短匹配跳过（42 不掩、987654 掩）。
+
+**未修记档（Minor，待拍板）**：m2 占位符用会话级序号表而非 magpie §6.1 的 HMAC 短哈希（明文持有至多 8192 个原值、跨会话不稳定——决策本身未记录，本条即记录）；m3 值以 { 开头跳过的守卫无上下文门控，token: {"client_secret": "x"} 形态存在窄泄漏通道（IsCodePath 已覆盖代码文件，残余场景是 bash 输出/markdown）；m4 sensitive_paths 相对 pattern（如 ".env" 不带 **/）静默零匹配，建议配置解析层 fail-fast 或宽容化为 **/ 前缀。
+
+**真机验证（编译 CLI，full-access，工作目录 D:\test\sec-verify）**：
+
+- run A：.env → "denied by security policy"（L1 实弹，M1 修复生效）；keys.json → {"apiKey": "[REDACTED_SENSITIVE_KEY_1]" 打码（M2 装配生效）；code.cs → CancellationToken 标识符与 apiKey 值原样（IsCodePath 语义）；notes.txt → "the token:" 非行首键不打码（行首键值语义边界，模型复述确认）。
+- run C（config 注入 redact_rules hvs- prefix 后）：notes.txt 的 hvs-abcd1234567890 → [REDACTED_VAULT_1（自定义规则真机闭环，占位符类别=配置 name）；config 已恢复原状。
+
+备注：run 事件 resultPreview 按 103 字符截断，切在占位符中间会显示 [REDACTED 前缀——判定占位符形态要看完整 toolEnd result 或模型复述，不要只看 preview。

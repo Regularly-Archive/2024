@@ -33,6 +33,12 @@ internal sealed class CustomSecretRedactor : ISecretRedactor
                 if (SecretRedactionRules.ContainsRedactionPlaceholder(match.Value))
                     return match.Value;
 
+                // Tiny spans are fragments (magpie's minCustomLen idea): masking them mangles
+                // text without protecting anything. Regex rules are the exposure window here;
+                // prefix rules already require an 8+ char tail.
+                if (match.Length < 4)
+                    return match.Value;
+
                 findings.Add(new RedactionFinding(name.ToLowerInvariant(), null));
                 return SecretRedactionRules.Placeholder(aliases, name, match.Value);
             });
@@ -51,8 +57,10 @@ internal sealed class CustomSecretRedactor : ISecretRedactor
 
     private static Regex Compile(CustomRedactRule rule)
     {
+        // magpie §1.2: prefix rules require the token-shaped tail to run at least 8 chars, so a
+        // bare prefix in prose or a "sk-1" substring inside "task-123" does not redact.
         var source = rule.Mode == CustomRedactMode.Prefix
-            ? Regex.Escape(rule.Pattern) + "[A-Za-z0-9_\\-]*"
+            ? Regex.Escape(rule.Pattern) + "[A-Za-z0-9_\\-]{8,}"
             : rule.Pattern;
 
         return new Regex(source, RegexOptions.Compiled | RegexOptions.CultureInvariant);

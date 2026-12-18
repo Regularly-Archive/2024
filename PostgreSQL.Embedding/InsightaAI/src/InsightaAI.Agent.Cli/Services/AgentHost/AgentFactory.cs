@@ -240,6 +240,10 @@ public sealed class AgentFactory : IAgentFactory
                 }
                 // 注册内置工具的容器服务（IFileSystem/IVisionService 等），供工具经 context.Services 解析
                 services.AddBuiltInToolServices();
+                // 覆盖 AgentBuilder 的默认注册：携带 security.redact_rules 自定义脱敏规则。
+                // 后注册者胜出（Microsoft DI 语义），子代理经同一工厂创建故同样生效。
+                services.AddSingleton<ISecretRedactor>(
+                    SecretRedactionPipeline.CreateDefault(CreateRedactRules(options.Config.Security)));
                 var visionModel = options.VisionModelOverride ?? options.Config.VisionModel;
                 if (!string.IsNullOrWhiteSpace(visionModel))
                 {
@@ -269,7 +273,7 @@ public sealed class AgentFactory : IAgentFactory
             })
             .Build();
 
-        agent.AddHook(new SecurityPolicyHook(agentConfig.DenyRules));
+        agent.AddHook(new SecurityPolicyHook(agentConfig.DenyRules, agentConfig.SensitivePaths));
         // Terminal approval gating is chat-owned (ChatApplication.CreateAgentAsync attaches
         // TerminalPermissionHook) and run-owned (RunApplication attaches IpcPermissionHook) —
         // the factory has zero knowledge of interaction channels. SecurityPolicyHook above
@@ -443,10 +447,10 @@ public sealed class AgentFactory : IAgentFactory
         return entries.Select(entry =>
         {
             if (string.IsNullOrWhiteSpace(entry.Name) ||
-                !Regex.IsMatch(entry.Name, "\\A[A-Za-z0-9_-]{1,32}\\z"))
+                !Regex.IsMatch(entry.Name, "\\A[A-Za-z][A-Za-z0-9_-]{0,31}\\z"))
             {
                 throw new InvalidOperationException(
-                    "security.redact_rules entries require a name of 1-32 chars (letters, digits, '-' or '_').");
+                    "security.redact_rules entries require a name starting with a letter, 1-32 chars total (letters, digits, '-' or '_').");
             }
 
             if (!seenNames.Add(entry.Name))
@@ -485,6 +489,12 @@ public sealed class AgentFactory : IAgentFactory
                         $"Invalid security.redact_rules regex '{entry.Pattern[..Math.Min(48, entry.Pattern.Length)]}…'.",
                         exception);
                 }
+
+                // Zero-length / empty-matching regexes would mask everywhere (magpie §1.2's
+                // "matches nothing at all" failure mode): reject them up front.
+                if (Regex.IsMatch(string.Empty, entry.Pattern, RegexOptions.CultureInvariant))
+                    throw new InvalidOperationException(
+                        "security.redact_rules regex must not match the empty string.");
             }
 
             return new CustomRedactRule(entry.Name, entry.Pattern, mode);
