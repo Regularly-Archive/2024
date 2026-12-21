@@ -93,7 +93,7 @@ v1 为 `ToolCallBlock` 加 `MalformedArgumentsJson` 标记字段 + ToolRegistry 
 - 位置：`AgentLoop.cs:340` 分派 if/else **之前**（选项 a，pi confirm 唯一 KISS 解——FinishReason 已在 `:172` 作用域；ToolExecutionContext 穿线四跳破坏分层）。
 - 条件：`response.FinishReason == MaxTokens`。EOF（流断且 provider 未发 stop_reason，`DefaultLlmClient` 兜底伪装 Complete）带内不可区分，不纳入拦截——以 Warning 留痕代替。
 - 动作：拒绝本轮**全部** tool calls；**必须逐调用伪造 `ToolResult.FromError` 消息**并走 `AgentLoop.cs:357-366` 同款追加（Anthropic tool_use/tool_result 配对硬约束，否则下一轮 400 毒化会话）；**必须合成 `AgentToolStartEvent` + `AgentToolEndEvent(IsError)` 事件对**（防 live/回放不对称——LAN 双渲染坑的镜像）。
-- 文案：执行层错误常量（元培拍板不走 PromptTemplate；#53 换行坑仅适用于模板化文本），与前置引导分段指引一致："the response hit the output token limit, so its arguments may be truncated. Re-issue with complete arguments: first write_file creates the file, subsequent writes use append:true, keep each segment under ~12KB of text."
+- 文案：执行层错误消息（元培拍板不走 PromptTemplate；#53 换行坑仅适用于模板化文本）。**预算注入**（元培拍板）：`BuildTruncatedToolCallMessage(request.MaxTokens)`——`AgentConfig.MaxTokens` 显式配置时文案含真实预算（"output token limit ({N} tokens)"），模型自己换算分段大小（模型对自身 tokenizer 的感知比静态字节数准，天然适配任意预算配置）；未配置时只说命中输出上限（Anthropic 通道此时实际走 adapter 的 4096 兜底，属协议内部细节，不注入猜测的数字）。分段机制指引（首写建文件、后续 append=true）恒定；不写静态字节数、不替模型做尺寸决定。
 - 拦截先于权限 prompt（不就注定被拒的调用问用户）；双路径天然覆盖（parallel/serial 同一分派点）；子代理共用 AgentLoop 语义自动一致。
 
 **2b. 静默点 Warning 日志（pi review P0-3 清单）**
@@ -104,7 +104,7 @@ v1 为 `ToolCallBlock` 加 `MalformedArgumentsJson` 标记字段 + ToolRegistry 
 - 合法空参工具（CaptureScreen 无 required）天然豁免；恰好补上 Reason=ToolCalls 下模型坏参的文案缺口；registry 层检测提供纵深（拦任意执行路径）。
 
 **2d. 前置引导（元培拍板，保留）**
-- `FileWriteTool.Definition.Description` 与 `core-instructions.txt` 增补：单次 content ~4-8KB；首次 `write_file(append:false)` 建文件，后续 `append:true` 追加；参数名保持 `content`。
+- `FileWriteTool.Definition.Description` 与 `core-instructions.txt` 增补机制性指引（预算注入定稿后同步收敛）：大 content 单次传参会被输出预算截断；首次 `write_file(append:false)` 建文件，后续 `append:true` 追加；分段大小对照自身输出预算规划，不写静态字节数。
 
 **2e. 首 chunk 丢 args 修复（pi review P2-10）**
 - 仿 Gemini `CompositeStreamEvent`：name+arguments 同 chunk 发 `[Start, Delta]` 复合事件。
@@ -123,7 +123,7 @@ v1 为 `ToolCallBlock` 加 `MalformedArgumentsJson` 标记字段 + ToolRegistry 
 
 ### 回归与验收
 
-- 全量单测 + lint 双绿；glm-5.3-flash 大文件实弹复现（观察 FinishReason / 拦截文案 / 分段成功路径）。
+- 全量单测 + lint 双绿；实弹已完成（2026-12-21，glm-5.3-flash 4096 主现场）：13KB 大写入触发 unparseable + rejecting 双 Warning 同秒成对、模型收到截断文案、按指引分段恢复成功；长恨歌文档（8.9KB 预算内一次成功 + read 后同轮并行两 edit 共存）；同文件对抗测试（单轮两 edit 两改动存活）。
 - TODO.md：更新 #59 根因结论，新增"同文件工具调用串行"条目记录设计与验收。
 
 ## 4. 关键边界与不做的事

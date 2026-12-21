@@ -1,4 +1,4 @@
-﻿# InsightaAI Agent - 待办事项
+# InsightaAI Agent - 待办事项
 
 > 愿景与期待详见 [VISION.md](VISION.md)
 
@@ -958,16 +958,16 @@ P5 项目内化主体已合入（87d3f1c + a8fdf76），pi 三路 review 的 4 M
 **根因（2026-12-21 实弹钉死，探针直证）**：glm-5.3-flash 单响应输出预算 4096 tokens，大 content（135KB 探针，需 ~34K tokens）在 tool call arguments delta 中途被 `finish_reason=max_tokens` 掐断 → 残缺 JSON 流经三家 adapter 公共汇点 `LlmStream.FinalizePendingToolCalls` 的静默 catch → 参数被替换 `{}` → 工具报 `Missing required parameter` → 模型重试同样大内容 → 循环挣扎。历史落盘对齐：`outputTokens=4096` 轮与 `write_file` 空 arguments 精确对应；37 次空参全部是大文件写、零次部分字段缺失。主现场 adapter 为 **Anthropic 兼容端点**（zhipu/glm-5.3-flash），非 OpenAI chat。
 
 **修复（v2 无字段方案，pi-coder 两轮 review + 主流框架调研背书；详见 tool-args-and-file-serialization-design.md）**：
-- [x] 消息级拦截：`FinishReason=MaxTokens` 且本轮有 tool calls → 全部拒绝（pi agent-loop 同款策略），逐调用伪造 tool_result 入历史（Anthropic tool_use/tool_result 配对硬约束）+ 合成 Start/End(IsError) 事件（防 live/回放不对称）；文案为常量（分段指引：首写建文件、后续 append、每段 ~12KB）
+- [x] 消息级拦截：`FinishReason=MaxTokens` 且本轮有 tool calls → 全部拒绝（pi agent-loop 同款策略），逐调用伪造 tool_result 入历史（Anthropic tool_use/tool_result 配对硬约束）+ 合成 Start/End(IsError) 事件（防 live/回放不对称）；文案带预算注入（见前置引导条目）
 - [x] 主汇点日志：`LlmStream.FinalizePendingToolCalls` catch 加 Warning（记录 args 长度，不再完全静默）；泵 EOF 兜底伪装 Complete 处加 Warning；logger 穿线 DefaultLlmClient → LlmStreamImpl
 - [x] Registry 空参检测：`{}` + schema required 非空 → 指向"参数捕获失败、整体重发"的改良文案；无 required 工具（capture_screen）豁免
-- [x] 前置引导：FileWriteTool.Description + core-instructions.txt 分段规则（压低发生率第一道防线）
+- [x] 前置引导：FileWriteTool.Description + core-instructions.txt 分段规则（压低发生率第一道防线）；拦截文案带预算注入（`BuildTruncatedToolCallMessage(request.MaxTokens)`：配置了 AgentConfig.MaxTokens 时告知真实预算让模型自己换算，未配置只说命中上限；静态 ~12KB 已移除——模型对自身 tokenizer 的感知比硬编码字节数准）
 - [x] OpenAI 首 chunk 复合事件：name+arguments 同 chunk 不再丢参数（CompositeStreamEvent，Gemini 同款）
 - [x] 同族问题 B（同文件编辑竞态）：执行器同文件分桶串行（BucketByFile）+ FileMutationGate 兜底 + write 后 RecordRead（write→edit 直通）——见设计文档 §2/§3 Phase 3
-- [x] 单测 15 项新增（ToolArgsTruncationGuardTests + ParallelFileBucketTests）+ 全量 1377 全绿 + lint 双绿
-- [ ] 实弹验收：元培用 exe 复现大文件写入，观察拦截触发与分段成功路径（Insighta 已自测，见下）
+- [x] 单测 16 项新增（ToolArgsTruncationGuardTests + ParallelFileBucketTests）+ 全量 1382 全绿 + lint 双绿
+- [x] 实弹验收：glm-5.3-flash 主现场全链路（2026-12-21）——大写入触发拦截（unparseable + rejecting 双 Warning 同秒）→ 模型按文案分段恢复成功；长恨歌 8.9KB 预算内一次成功 + read 后同轮并行两 edit 共存；同文件对抗测试通过
 
-**明确不做**：MalformedArgumentsJson 字段方案（v1，协议面改动大、与消息级信号重合）；adapter 层四处非流式 catch 的日志穿线（低频，后果在主汇点可见，收尾统一评估）；EofFallback 拦截（依赖 Phase 1 的 DoneEvent.Source，暂缓）。
+**明确不做**：MalformedArgumentsJson 字段方案（v1，协议面改动大、与消息级信号重合）；adapter 层四处非流式 catch 的日志穿线（低频，后果在主汇点可见，收尾统一评估）；EofFallback 拦截（带内不可区分，Warning 留痕代替）。
 
 ## 当前优先级
 

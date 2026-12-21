@@ -34,8 +34,10 @@ public class FileWriteTool : ITool
         {
             Name = Name,
             Description = "Create or write to a file. Supports overwrite and append modes. " +
-                "Keep each call's content under ~12KB of text: for large files, the first write_file creates the file, " +
-                "subsequent write_file calls set append=true to append segments. Oversized content may exceed the output token budget and get truncated.",
+                "Never pass very large content in a single call: your response output budget can " +
+                "truncate it mid-arguments and the call will fail. For large files, the first " +
+                "write_file creates the file, subsequent write_file calls set append=true to append " +
+                "segments; plan segment sizes against your output token budget.",
             Schema = JsonSerializer.SerializeToElement(new
             {
                 type = "object",

@@ -26,13 +26,28 @@ public sealed class AgentLoop
     /// <summary>
     /// 消息级截断拦截的错误文案。执行层错误消息常量（同族是 ToolRegistry 的
     /// "not found"/ToolArgumentReader 的 "Missing required parameter"），不是提示词模板。
-    /// 分段指引与 FileWriteTool.Description、core-instructions 的前置引导保持一致。
+    /// 拦截文案带预算注入（元培拍板）：request.MaxTokens 有值（AgentConfig.MaxTokens
+    /// 显式配置）时告诉模型真实预算，让它自己换算分段大小——模型对自身 tokenizer 的
+    /// 感知比静态字节数（如 ~12KB）准，且天然适配任意预算配置；无值时用中性措辞
+    /// （pi final review P1：对配置值/模型上限/adapter 兜底三种成因都为真——Anthropic
+    /// 通道无值时实际走 4096 兜底而非模型级上限，"model's maximum output limit" 会
+    /// 强化模型对自身上限的错误信念、诱发重复截断）。分段指引与 FileWriteTool.
+    /// Description、core-instructions 的前置引导保持机制性一致，尺寸决策不替模型做。
     /// </summary>
-    private const string TruncatedToolCallMessage =
-        "Tool call was not executed: the response hit the output token limit, so its arguments may have been truncated. " +
-        "Re-issue the tool call with complete arguments. " +
-        "For large content, split it into segments: the first write_file creates the file, " +
-        "subsequent write_file calls set append=true, and keep each segment under ~12KB of text.";
+    private static string BuildTruncatedToolCallMessage(int? maxTokens)
+    {
+        // > 0 守卫：CLI 的 model add / 交互向导缺 <= 0 校验（既有不对称），防御漏入
+        var cause = maxTokens is > 0 and int budget
+            ? $"the response hit its configured output token limit ({budget} tokens), so its arguments may have been truncated."
+            : "the response hit the output token limit, so its arguments may have been truncated.";
+        var sizing = maxTokens is > 0
+            ? "Plan each segment well under half of that budget."
+            : "Keep each segment reasonably small.";
+        return "Tool call was not executed: " + cause + " " +
+               "Re-issue the tool call with complete arguments. " +
+               "For large content, split it into segments: the first write_file creates the file, " +
+               "subsequent write_file calls set append=true. " + sizing;
+    }
 
     private readonly AgentConfig _config;
     private readonly ILlmClient _llmClient;
@@ -357,6 +372,7 @@ public sealed class AgentLoop
             // 保持 live 事件流与落盘历史对称（防 desktop 回放侧只见结果不见过程）。
             if (toolCalls.Length > 0 && response.FinishReason == DoneReason.MaxTokens)
             {
+                var truncatedMessage = BuildTruncatedToolCallMessage(request.MaxTokens);
                 _logger?.LogWarning(
                     "Round {Round} of agent {AgentId} finished with MaxTokens while holding {Count} tool call(s); rejecting all to avoid truncated arguments.",
                     round, _config.Id, toolCalls.Length);
@@ -377,7 +393,7 @@ public sealed class AgentLoop
                         ToolCallId = toolCall.Id,
                         ToolName = toolCall.Name,
                         IsError = true,
-                        ResultPreview = TruncatedToolCallMessage
+                        ResultPreview = truncatedMessage
                     };
 
                     await context.AddMessageAsync(new Message
@@ -385,7 +401,7 @@ public sealed class AgentLoop
                         Role = MessageRole.ToolResult,
                         ToolCallId = toolCall.Id,
                         ToolName = toolCall.Name,
-                        Content = [new TextBlock { Text = TruncatedToolCallMessage }],
+                        Content = [new TextBlock { Text = truncatedMessage }],
                         ToolResultState = new ToolResultState()
                     });
                 }

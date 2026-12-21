@@ -29,7 +29,7 @@ public sealed class ToolArgsTruncationGuardTests
     // ---------- 消息级拦截（AgentLoop 集成） ----------
 
     private static async Task<(List<AgentEvent> Events, MockLlmClient Mock, AgentTurnEndEvent TurnEnd)> RunAgentAsync(
-        MockLlmClient mock)
+        MockLlmClient mock, int? maxTokens = null)
     {
         var storageDir = Path.Combine(Path.GetTempPath(), $"insighta-trunc-{Guid.NewGuid():N}");
         Directory.CreateDirectory(storageDir);
@@ -45,7 +45,8 @@ public sealed class ToolArgsTruncationGuardTests
             Id = "truncation-guard-agent",
             Name = "Truncation Guard",
             Model = "test-model",
-            MaxToolRounds = 5
+            MaxToolRounds = 5,
+            MaxTokens = maxTokens
         };
         var agent = new Agent(config, serviceProvider);
         var storage = serviceProvider.GetRequiredService<ISessionManager>();
@@ -81,6 +82,10 @@ public sealed class ToolArgsTruncationGuardTests
         var end = Assert.Single(events.OfType<AgentToolEndEvent>());
         Assert.True(end.IsError);
         Assert.Contains("truncated", end.ResultPreview, StringComparison.OrdinalIgnoreCase);
+        // 未配置 MaxTokens → 中性措辞（对配置值/模型上限/adapter 兜底三种成因都为真），
+        // 不注入猜测的数字（pi final review P1）
+        Assert.Contains("the response hit the output token limit", end.ResultPreview);
+        Assert.DoesNotContain("token limit (", end.ResultPreview);
 
         // 第二轮请求中 assistant tool_use 与伪造 tool_result 严格配对（Anthropic 硬约束）
         Assert.Equal(2, mockClient.Requests.Count);
@@ -96,6 +101,26 @@ public sealed class ToolArgsTruncationGuardTests
         Assert.Equal(AgentStatus.Completed, turnEnd.Result!.Status);
         Assert.False(turnEnd.Result.WasTruncated);
         Assert.Equal(TurnEndReason.Natural, turnEnd.Result.Reason);
+    }
+
+    [Fact]
+    public async Task MaxTokensWithConfiguredBudget_Should_InjectBudgetIntoMessage()
+    {
+        // 显式配置输出预算（元培拍板：文案取 request.MaxTokens，让模型自己换算
+        // 分段大小，不注入静态字节数）
+        var mock = new MockLlmClient(
+            firstResponseToolCalls: [CreateWriteCall("huge content")],
+            firstFinishReason: DoneReason.MaxTokens,
+            toolCallsFinishReason: DoneReason.MaxTokens,
+            secondResponse: "Done after retry.");
+
+        var (events, _, _) = await RunAgentAsync(mock, maxTokens: 2048);
+
+        var end = Assert.Single(events.OfType<AgentToolEndEvent>());
+        Assert.True(end.IsError);
+        Assert.Contains("output token limit (2048 tokens)", end.ResultPreview);
+        Assert.Contains("well under half of that budget", end.ResultPreview);
+        Assert.DoesNotContain("12KB", end.ResultPreview);
     }
 
     [Fact]
