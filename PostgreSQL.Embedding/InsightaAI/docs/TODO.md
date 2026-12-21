@@ -953,20 +953,21 @@ P5 项目内化主体已合入（87d3f1c + a8fdf76），pi 三路 review 的 4 M
 - [ ] 实弹验证：真实限流或 magpie 模拟 429，观察宽退避等待序列与恢复（待排期）
 - [ ] 明确不做（中立性边界，见设计文档 §4/§7）：业务码分流、事件字段扩展、SSE finish_reason 识别、跨模型 fallback、主动节流；另有 409 白名单**暂缓**（端点实测未出现、语义未知，与中立性无关）与配额耗尽的**不重试分流**不做（无法识别厂商码，照常走满 5 次重试后 Failed）
 
-### 59. write_file 大内容 JSON 参数绑定失败（2026-12-15 元培报告，bug 线索待查）
+### 59. write_file 大内容 JSON 参数绑定失败（2026-12-15 元培报告；根因实证 + 修复完成 2026-12-21，待元培实弹验收）
 
-**现象**：`write_file` 工具的 `content` 特别大时，JSON 绑定似乎拿不到参数（工具参数反序列化失败/为空）。复现阈值未知。
+**根因（2026-12-21 实弹钉死，探针直证）**：glm-5.3-flash 单响应输出预算 4096 tokens，大 content（135KB 探针，需 ~34K tokens）在 tool call arguments delta 中途被 `finish_reason=max_tokens` 掐断 → 残缺 JSON 流经三家 adapter 公共汇点 `LlmStream.FinalizePendingToolCalls` 的静默 catch → 参数被替换 `{}` → 工具报 `Missing required parameter` → 模型重试同样大内容 → 循环挣扎。历史落盘对齐：`outputTokens=4096` 轮与 `write_file` 空 arguments 精确对应；37 次空参全部是大文件写、零次部分字段缺失。主现场 adapter 为 **Anthropic 兼容端点**（zhipu/glm-5.3-flash），非 OpenAI chat。
 
-**排查方向**（不锁死，按嫌疑排序）：
-1. **LLM 输出截断**：模型生成超大文件内容时逼近 max_tokens → tool call arguments JSON 被截断 → 反序列化失败（WasTruncated 语义可能相关，见 #24）；嫌疑最大，因为大 content 与输出上限天然相关。
-2. **流式聚合器丢片段**：`ToolCallStartEvent`/`ToolCallEndEvent` 的 arguments delta 拼接在大 payload / 多 chunk 下丢失片段（参考 #55 Gemini 单 chunk 多 functionCall 的 adapter 差异先例）。
-3. **System.Text.Json 绑定限制**：MaxDepth / 大字符串处理的隐性上限。
-4. **adapter 特定**：单一模型/协议复现还是全 adapter？（智谱 / magpie / Anthropic 对比）
-5. **IPC/事件流通道**：若 desktop 场景复现，检查 run JSONL 通道对大 payload 的处理。
+**修复（v2 无字段方案，pi-coder 两轮 review + 主流框架调研背书；详见 tool-args-and-file-serialization-design.md）**：
+- [x] 消息级拦截：`FinishReason=MaxTokens` 且本轮有 tool calls → 全部拒绝（pi agent-loop 同款策略），逐调用伪造 tool_result 入历史（Anthropic tool_use/tool_result 配对硬约束）+ 合成 Start/End(IsError) 事件（防 live/回放不对称）；文案为常量（分段指引：首写建文件、后续 append、每段 ~12KB）
+- [x] 主汇点日志：`LlmStream.FinalizePendingToolCalls` catch 加 Warning（记录 args 长度，不再完全静默）；泵 EOF 兜底伪装 Complete 处加 Warning；logger 穿线 DefaultLlmClient → LlmStreamImpl
+- [x] Registry 空参检测：`{}` + schema required 非空 → 指向"参数捕获失败、整体重发"的改良文案；无 required 工具（capture_screen）豁免
+- [x] 前置引导：FileWriteTool.Description + core-instructions.txt 分段规则（压低发生率第一道防线）
+- [x] OpenAI 首 chunk 复合事件：name+arguments 同 chunk 不再丢参数（CompositeStreamEvent，Gemini 同款）
+- [x] 同族问题 B（同文件编辑竞态）：执行器同文件分桶串行（BucketByFile）+ FileMutationGate 兜底 + write 后 RecordRead（write→edit 直通）——见设计文档 §2/§3 Phase 3
+- [x] 单测 15 项新增（ToolArgsTruncationGuardTests + ParallelFileBucketTests）+ 全量 1377 全绿 + lint 双绿
+- [ ] 实弹验收：元培用 exe 复现大文件写入，观察拦截触发与分段成功路径（Insighta 已自测，见下）
 
-**排查入口**：抓一次现场（复现时的 CLI 日志 + tool call 原始 arguments 长度 vs 绑定后参数）、写复现脚本（构造大 content 的工具调用）、对比同一 content 在小/大两种尺寸下的行为差异。
-
-**优先级**：待排期（先挂账；下次实际遇到时抓现场，不要凭空复现浪费排查时间）。
+**明确不做**：MalformedArgumentsJson 字段方案（v1，协议面改动大、与消息级信号重合）；adapter 层四处非流式 catch 的日志穿线（低频，后果在主汇点可见，收尾统一评估）；EofFallback 拦截（依赖 Phase 1 的 DoneEvent.Source，暂缓）。
 
 ## 当前优先级
 

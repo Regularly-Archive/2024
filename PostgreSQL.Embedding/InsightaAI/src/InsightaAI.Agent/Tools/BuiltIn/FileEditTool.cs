@@ -15,16 +15,19 @@ public class FileEditTool : ITool
     private readonly IFileSystem _fileSystem;
     private readonly IPathValidator _pathValidator;
     private readonly FileReadState _readState;
+    private readonly FileMutationGate? _mutationGate;
 
     public string Name => "edit_file";
 
     public ToolDefinition Definition { get; }
 
-    public FileEditTool(IFileSystem fileSystem, IPathValidator pathValidator, FileReadState readState)
+    public FileEditTool(IFileSystem fileSystem, IPathValidator pathValidator, FileReadState readState,
+        FileMutationGate? mutationGate = null)
     {
         _fileSystem = fileSystem;
         _pathValidator = pathValidator;
         _readState = readState;
+        _mutationGate = mutationGate;
 
         Definition = new ToolDefinition
         {
@@ -98,100 +101,130 @@ public class FileEditTool : ITool
                 return ToolResult.FromError($"File not found: {filePath}");
             }
 
-            // 2. 获取文件当前修改时间
-            var fileInfo = new FileInfo(Path.GetFullPath(filePath));
-            var currentLastModified = fileInfo.LastWriteTimeUtc;
-
-            // 3. 检查文件是否已读取
-            var readInfo = _readState.GetReadInfo(filePath);
-            if (readInfo == null)
+            // 0→1.5：进同文件锁域（tool-args-and-file-serialization-design.md §2 层 2）。
+            // freshness 检查（mtime/readInfo）必须锁内重取：锁外缓存复用会让锁白加
+            //（pi R6 洞 1）。锁域覆盖 freshness → 替换 → 写入 → RecordRead 全程，
+            // using 异常展开时释放（acquire 在 WaitAsync 侧取消不会进入 using）。
+            IDisposable? gateLease = null;
+            try
             {
-                return ToolResult.FromError(
-                    $"File has not been read yet. Please use read_file to read '{filePath}' first.");
-            }
-
-            // 4. 检查文件是否被修改过
-            if (_readState.IsFileModifiedSinceRead(filePath, currentLastModified))
-            {
-                return ToolResult.FromError(
-                    $"File '{filePath}' has been modified since it was last read. " +
-                    "Please use read_file to read it again before editing.");
-            }
-
-            // 5. 使用缓存的内容进行编辑（保证原子性）
-            var normalizedContent = NormalizeLineEndings(readInfo.Content);
-            var normalizedOldString = NormalizeLineEndings(oldString);
-            var normalizedNewString = NormalizeLineEndings(newString);
-
-            var originalEncoding = _fileSystem.DetectEncoding(filePath);
-            var originalLineEndingStyle = DetectLineEndingStyle(readInfo.Content);
-            var originalLineEnding = ResolveOutputLineEnding(originalLineEndingStyle);
-
-            // 6. 执行替换
-            if (replaceAll)
-            {
-                // 替换所有匹配
-                var count = CountOccurrences(normalizedContent, normalizedOldString);
-                if (count == 0)
+                if (_mutationGate is not null)
                 {
-                    return ToolResult.FromError(
-                        $"No matches found for old_string in '{filePath}'.\n" +
-                        "Make sure the string matches exactly, including whitespace and indentation.");
+                    gateLease = await _mutationGate.EnterAsync(
+                        FileReadState.NormalizeKey(filePath), context.CancellationToken);
                 }
 
-                var newContent = normalizedContent.Replace(normalizedOldString, normalizedNewString);
-                newContent = ApplyLineEnding(newContent, originalLineEnding);
-
-                // 写入文件
-                await _fileSystem.WriteFileAsync(filePath, newContent, originalEncoding, context.CancellationToken);
-
-                // 更新读取状态
-                var newFileInfo = new FileInfo(Path.GetFullPath(filePath));
-                _readState.RecordRead(filePath, newContent, newFileInfo.LastWriteTimeUtc);
-
-                return ToolResult.FromText(
-                    $"The file '{filePath}' has been updated successfully. " +
-                    $"All {count} occurrences were replaced.");
+                return await EditLockedAsync(
+                    filePath, oldString, newString, replaceAll, context);
             }
-            else
+            finally
             {
-                // 替换第一个匹配
-                var index = normalizedContent.IndexOf(normalizedOldString, StringComparison.Ordinal);
-                if (index == -1)
-                {
-                    return ToolResult.FromError(
-                        $"No match found for old_string in '{filePath}'.\n" +
-                        "Make sure the string matches exactly, including whitespace and indentation.\n" +
-                        "Tip: Use read_file to view the exact content of the file.");
-                }
-
-                // 检查是否有多个匹配
-                var secondIndex = normalizedContent.IndexOf(normalizedOldString, index + normalizedOldString.Length, StringComparison.Ordinal);
-                if (secondIndex != -1)
-                {
-                    return ToolResult.FromError(
-                        $"Multiple matches found for old_string in '{filePath}'.\n" +
-                        "Please provide more context to make the match unique, or use replace_all: true.");
-                }
-
-                // 执行替换
-                var newContent = normalizedContent.Remove(index, normalizedOldString.Length).Insert(index, normalizedNewString);
-                newContent = ApplyLineEnding(newContent, originalLineEnding);
-
-                // 写入文件
-                await _fileSystem.WriteFileAsync(filePath, newContent, originalEncoding, context.CancellationToken);
-
-                // 更新读取状态
-                var newFileInfo = new FileInfo(Path.GetFullPath(filePath));
-                _readState.RecordRead(filePath, newContent, newFileInfo.LastWriteTimeUtc);
-
-                return ToolResult.FromText(
-                    $"The file '{filePath}' has been updated successfully.");
+                gateLease?.Dispose();
             }
         }
         catch (Exception ex)
         {
             return ToolResult.FromError($"Failed to edit file: {ex.Message}");
+        }
+    }
+
+    /// <summary>锁域内的实际编辑流程（调用方已持有同文件闸门锁）。</summary>
+    private async Task<ToolResult> EditLockedAsync(
+        string filePath,
+        string oldString,
+        string newString,
+        bool replaceAll,
+        ToolExecutionContext context)
+    {
+        // 2. 获取文件当前修改时间
+        var fileInfo = new FileInfo(Path.GetFullPath(filePath));
+        var currentLastModified = fileInfo.LastWriteTimeUtc;
+
+        // 3. 检查文件是否已读取
+        var readInfo = _readState.GetReadInfo(filePath);
+        if (readInfo == null)
+        {
+            return ToolResult.FromError(
+                $"File has not been read yet. Please use read_file to read '{filePath}' first.");
+        }
+
+        // 4. 检查文件是否被修改过
+        if (_readState.IsFileModifiedSinceRead(filePath, currentLastModified))
+        {
+            return ToolResult.FromError(
+                $"File '{filePath}' has been modified since it was last read. " +
+                "Please use read_file to read it again before editing.");
+        }
+
+        // 5. 使用缓存的内容进行编辑（保证原子性）
+        var normalizedContent = NormalizeLineEndings(readInfo.Content);
+        var normalizedOldString = NormalizeLineEndings(oldString);
+        var normalizedNewString = NormalizeLineEndings(newString);
+
+        var originalEncoding = _fileSystem.DetectEncoding(filePath);
+        var originalLineEndingStyle = DetectLineEndingStyle(readInfo.Content);
+        var originalLineEnding = ResolveOutputLineEnding(originalLineEndingStyle);
+
+        // 6. 执行替换
+        if (replaceAll)
+        {
+            // 替换所有匹配
+            var count = CountOccurrences(normalizedContent, normalizedOldString);
+            if (count == 0)
+            {
+                return ToolResult.FromError(
+                    $"No matches found for old_string in '{filePath}'.\n" +
+                    "Make sure the string matches exactly, including whitespace and indentation.");
+            }
+
+            var newContent = normalizedContent.Replace(normalizedOldString, normalizedNewString);
+            newContent = ApplyLineEnding(newContent, originalLineEnding);
+
+            // 写入文件
+            await _fileSystem.WriteFileAsync(filePath, newContent, originalEncoding, context.CancellationToken);
+
+            // 更新读取状态
+            var newFileInfo = new FileInfo(Path.GetFullPath(filePath));
+            _readState.RecordRead(filePath, newContent, newFileInfo.LastWriteTimeUtc);
+
+            return ToolResult.FromText(
+                $"The file '{filePath}' has been updated successfully. " +
+                $"All {count} occurrences were replaced.");
+        }
+        else
+        {
+            // 替换第一个匹配
+            var index = normalizedContent.IndexOf(normalizedOldString, StringComparison.Ordinal);
+            if (index == -1)
+            {
+                return ToolResult.FromError(
+                    $"No match found for old_string in '{filePath}'.\n" +
+                    "Make sure the string matches exactly, including whitespace and indentation.\n" +
+                    "Tip: Use read_file to view the exact content of the file.");
+            }
+
+            // 检查是否有多个匹配
+            var secondIndex = normalizedContent.IndexOf(normalizedOldString, index + normalizedOldString.Length, StringComparison.Ordinal);
+            if (secondIndex != -1)
+            {
+                return ToolResult.FromError(
+                    $"Multiple matches found for old_string in '{filePath}'.\n" +
+                    "Please provide more context to make the match unique, or use replace_all: true.");
+            }
+
+            // 执行替换
+            var newContent = normalizedContent.Remove(index, normalizedOldString.Length).Insert(index, normalizedNewString);
+            newContent = ApplyLineEnding(newContent, originalLineEnding);
+
+            // 写入文件
+            await _fileSystem.WriteFileAsync(filePath, newContent, originalEncoding, context.CancellationToken);
+
+            // 更新读取状态
+            var newFileInfo = new FileInfo(Path.GetFullPath(filePath));
+            _readState.RecordRead(filePath, newContent, newFileInfo.LastWriteTimeUtc);
+
+            return ToolResult.FromText(
+                $"The file '{filePath}' has been updated successfully.");
         }
     }
 

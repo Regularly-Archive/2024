@@ -395,14 +395,31 @@ public class OpenAIAdapter : IProviderAdapter
             var name = function.TryGetProperty("name", out var nameElement) ? nameElement.GetString() : null;
             var arguments = function.TryGetProperty("arguments", out var argsElement) ? argsElement.GetString() : null;
 
-            // 第一个 chunk: 有 name → ToolCallStartEvent
+            // 第一个 chunk: 有 name → ToolCallStartEvent。首 chunk 可能同时携带完整
+            // arguments（部分网关不做增量流式）——只发 Start 会把参数整体丢弃（聚合器
+            // pending 停在空串，执行时 "{}" 缺参，#59 同族路径）。用复合事件表达
+            // Start+Delta，泵边界展开后与增量形态同构（GeminiAdapter 同款机制）。
             if (!string.IsNullOrEmpty(name))
             {
-                return new ToolCallStartEvent
+                var start = new ToolCallStartEvent
                 {
                     ContentIndex = index,
                     ToolName = name,
                     ToolCallId = toolCallId
+                };
+
+                if (string.IsNullOrEmpty(arguments))
+                {
+                    return start;
+                }
+
+                return new CompositeStreamEvent
+                {
+                    Events = new List<StreamEvent>
+                    {
+                        start,
+                        new ToolCallDeltaEvent { ContentIndex = index, ArgumentsDelta = arguments }
+                    }
                 };
             }
 

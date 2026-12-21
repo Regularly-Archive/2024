@@ -24,6 +24,8 @@
 
   <ItemGroup>
     <ProjectReference Include="..\InsightaAI.Tests.Shared\InsightaAI.Tests.Shared.csproj" />
+    <!-- OpenAIStreamToolCallTests 反射直调 OpenAIAdapter.ParseToolCallStreamDelta -->
+    <ProjectReference Include="..\..\src\InsightaAI.LLM.OpenAI\InsightaAI.LLM.OpenAI.csproj" />
   </ItemGroup>
 
   <ItemGroup>

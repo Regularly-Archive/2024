@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json;
 using InsightaAI.LLM.Models;
+using Microsoft.Extensions.Logging;
 
 namespace InsightaAI.LLM.Abstractions;
 
@@ -36,6 +37,7 @@ public interface LlmStream : IAsyncEnumerable<StreamEvent>, IDisposable
 public class LlmStreamImpl : LlmStream
 {
     private readonly IAsyncEnumerable<StreamEvent> _events;
+    private readonly ILogger? _logger;
     private readonly CancellationTokenSource _cts = new();
     private readonly List<StreamEvent> _cachedEvents = new();
     private bool _isCompleted;
@@ -46,9 +48,10 @@ public class LlmStreamImpl : LlmStream
     public bool IsCompleted => _isCompleted;
     public bool IsAborted => _isAborted;
 
-    public LlmStreamImpl(IAsyncEnumerable<StreamEvent> events)
+    public LlmStreamImpl(IAsyncEnumerable<StreamEvent> events, ILogger? logger = null)
     {
         _events = events;
+        _logger = logger;
     }
 
     public async IAsyncEnumerator<StreamEvent> GetAsyncEnumerator(CancellationToken cancellationToken = default)
@@ -95,10 +98,10 @@ public class LlmStreamImpl : LlmStream
         }
 
         // 从缓存的事件中构建响应
-        return BuildResponseFromEvents(_cachedEvents);
+        return BuildResponseFromEvents(_cachedEvents, _logger);
     }
 
-    private static LlmResponse BuildResponseFromEvents(List<StreamEvent> events)
+    private static LlmResponse BuildResponseFromEvents(List<StreamEvent> events, ILogger? logger = null)
     {
         // 使用字典按 ContentIndex 累积内容，最后按顺序合并
         var textBlocks = new Dictionary<int, StringBuilder>();
@@ -177,13 +180,13 @@ public class LlmStreamImpl : LlmStream
                     {
                         usage = done.Usage;
                     }
-                    FinalizePendingToolCalls(finalToolCalls, pendingToolCalls);
+                    FinalizePendingToolCalls(finalToolCalls, pendingToolCalls, logger);
                     break;
             }
         }
 
         // 确保所有待处理的工具调用都被添加
-        FinalizePendingToolCalls(finalToolCalls, pendingToolCalls);
+        FinalizePendingToolCalls(finalToolCalls, pendingToolCalls, logger);
 
         // 按 ContentIndex 顺序合并所有内容块
         var content = new List<ContentBlock>();
@@ -219,7 +222,10 @@ public class LlmStreamImpl : LlmStream
         };
     }
 
-    private static void FinalizePendingToolCalls(List<ToolCallBlock> target, Dictionary<int, ToolCallBlock> pending)
+    private static void FinalizePendingToolCalls(
+        List<ToolCallBlock> target,
+        Dictionary<int, ToolCallBlock> pending,
+        ILogger? logger = null)
     {
         foreach (var kvp in pending.OrderBy(x => x.Key))
         {
@@ -235,8 +241,15 @@ public class LlmStreamImpl : LlmStream
             {
                 parsedArgs = JsonSerializer.Deserialize<JsonElement>(argsStr);
             }
-            catch
+            catch (JsonException ex)
             {
+                // 参数残缺不再完全静默（#59）：截断的参数 JSON 解析失败后照旧替换为 {}
+                // 保持协议安全（回传 provider 的 input 必须是对象），但必须留下诊断信号——
+                // 原始参数已不可恢复，args 长度是判断"截断 vs 丢弃"的关键线索。上游
+                // AgentLoop 对 FinishReason=MaxTokens 有消息级拦截，本日志覆盖其余成因。
+                logger?.LogWarning(
+                    "Tool call '{ToolName}' ({ToolCallId}) had unparseable arguments ({Length} chars, error: {Reason}); replaced with empty object.",
+                    toolCall.Name, toolCall.Id, argsStr.Length, ex.Message);
                 parsedArgs = JsonSerializer.SerializeToElement(new { });
             }
 

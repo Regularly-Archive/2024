@@ -24,6 +24,8 @@ public static class BuiltInToolsExtensions
         services.TryAddSingleton<IPathValidator, LocalPathValidator>();
         services.TryAddSingleton<IVisionService, VisionService>();
         services.TryAddSingleton<IScreenCaptureService, ScreenCaptureService>();
+        // 同文件变更串行化闸门（per-agent 单例；与 FileReadState 同生命周期语义）
+        services.TryAddSingleton<FileMutationGate, FileMutationGate>();
 
         return services;
     }
@@ -45,20 +47,23 @@ public static class BuiltInToolsExtensions
         IShellExecutor? shellExecutor = null,
         IFileSystem? fileSystem = null,
         IPathValidator? pathValidator = null,
-        bool parallelToolExecution = true)
+        bool parallelToolExecution = true,
+        FileMutationGate? mutationGate = null)
     {
         // 使用提供的实现或创建默认实现
         shellExecutor ??= new LocalShellExecutor();
         fileSystem ??= new LocalFileSystem();
         pathValidator ??= new LocalPathValidator();
+        mutationGate ??= new FileMutationGate();
 
         // 创建共享的文件读取状态
         var readState = new FileReadState();
 
-        // 注册接口模式的工具
-        registry.Register(new FileReadTool(fileSystem, readState));
-        registry.Register(new FileWriteTool(fileSystem, pathValidator));
-        registry.Register(new FileEditTool(fileSystem, pathValidator, readState));
+        // 注册接口模式的工具（三文件工具共享 gate：同文件操作串行化，
+        // tool-args-and-file-serialization-design.md §2 层 2）
+        registry.Register(new FileReadTool(fileSystem, readState, mutationGate));
+        registry.Register(new FileWriteTool(fileSystem, pathValidator, readState, mutationGate));
+        registry.Register(new FileEditTool(fileSystem, pathValidator, readState, mutationGate));
         registry.Register(new GrepTool(fileSystem));
         registry.Register(new GlobTool(fileSystem));
         registry.Register(new BashTool(shellExecutor));
@@ -87,8 +92,9 @@ public static class BuiltInToolsExtensions
         var shellExecutor = serviceProvider.GetService<IShellExecutor>() ?? new LocalShellExecutor();
         var fileSystem = serviceProvider.GetService<IFileSystem>() ?? new LocalFileSystem();
         var pathValidator = serviceProvider.GetService<IPathValidator>() ?? new LocalPathValidator();
+        var mutationGate = serviceProvider.GetService<FileMutationGate>();
 
-        return registry.AddBuiltInTools(shellExecutor, fileSystem, pathValidator, parallelToolExecution);
+        return registry.AddBuiltInTools(shellExecutor, fileSystem, pathValidator, parallelToolExecution, mutationGate);
     }
 }
 

@@ -23,6 +23,17 @@ public sealed class AgentLoop
     /// <summary>连续无可见正文增量（no-progress）的最大次数，超过即止损放弃。</summary>
     private const int MaxNoProgressRounds = 2;
 
+    /// <summary>
+    /// 消息级截断拦截的错误文案。执行层错误消息常量（同族是 ToolRegistry 的
+    /// "not found"/ToolArgumentReader 的 "Missing required parameter"），不是提示词模板。
+    /// 分段指引与 FileWriteTool.Description、core-instructions 的前置引导保持一致。
+    /// </summary>
+    private const string TruncatedToolCallMessage =
+        "Tool call was not executed: the response hit the output token limit, so its arguments may have been truncated. " +
+        "Re-issue the tool call with complete arguments. " +
+        "For large content, split it into segments: the first write_file creates the file, " +
+        "subsequent write_file calls set append=true, and keep each segment under ~12KB of text.";
+
     private readonly AgentConfig _config;
     private readonly ILlmClient _llmClient;
     private readonly ToolRegistry _toolRegistry;
@@ -334,6 +345,53 @@ public sealed class AgentLoop
                     context, totalUsage, stopwatch, round, assistantMessage, wasTruncated,
                     endReason, unfinishedSummary);
                 yield break;
+            }
+
+            // 消息级截断拦截（tool-args-and-file-serialization-design.md §3 Phase 2a）：
+            // FinishReason=MaxTokens 时本轮 tool calls 的参数极可能被输出预算截断——残缺
+            // JSON 已在 LLM 流聚合层被静默替换为 {}（LlmStream.FinalizePendingToolCalls），
+            // 照常执行只会得到 Missing required parameter 并诱发重试循环。全部拒绝并回喂
+            // 明确文案，让模型分段重发（pi agent-loop 同款策略；Registry 层空参检测是它的
+            // 非截断场景保底）。伪结果必须逐调用入历史：Anthropic 要求 assistant tool_use
+            // 与 tool_result 严格配对，只拒不补会 400 毒化会话；同时合成 Start/End 事件，
+            // 保持 live 事件流与落盘历史对称（防 desktop 回放侧只见结果不见过程）。
+            if (toolCalls.Length > 0 && response.FinishReason == DoneReason.MaxTokens)
+            {
+                _logger?.LogWarning(
+                    "Round {Round} of agent {AgentId} finished with MaxTokens while holding {Count} tool call(s); rejecting all to avoid truncated arguments.",
+                    round, _config.Id, toolCalls.Length);
+
+                foreach (var toolCall in toolCalls)
+                {
+                    yield return new AgentToolStartEvent
+                    {
+                        AgentId = _config.Id,
+                        ToolCallId = toolCall.Id,
+                        ToolName = toolCall.Name,
+                        Arguments = toolCall.Arguments.GetRawText()
+                    };
+
+                    yield return new AgentToolEndEvent
+                    {
+                        AgentId = _config.Id,
+                        ToolCallId = toolCall.Id,
+                        ToolName = toolCall.Name,
+                        IsError = true,
+                        ResultPreview = TruncatedToolCallMessage
+                    };
+
+                    await context.AddMessageAsync(new Message
+                    {
+                        Role = MessageRole.ToolResult,
+                        ToolCallId = toolCall.Id,
+                        ToolName = toolCall.Name,
+                        Content = [new TextBlock { Text = TruncatedToolCallMessage }],
+                        ToolResultState = new ToolResultState()
+                    });
+                }
+
+                yield return CreateRoundEndEvent(round, hasToolCalls: true);
+                continue;
             }
 
             // 执行工具

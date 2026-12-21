@@ -1,4 +1,4 @@
-using InsightaAI.LLM.Abstractions;
+﻿using InsightaAI.LLM.Abstractions;
 using InsightaAI.Agent.Abstractions;
 using InsightaAI.LLM.Models;
 
@@ -17,6 +17,7 @@ public class MockLlmClient : ILlmClient
     private readonly DoneReason _firstFinishReason;
     private readonly DoneReason _secondFinishReason;
     private readonly bool _shortCircuitTitleRequests;
+    private readonly DoneReason? _toolCallsFinishReason;
     private int _callCount = 0;
 
     public int CallCount => _callCount;
@@ -32,7 +33,8 @@ public class MockLlmClient : ILlmClient
         ToolCallBlock[]? alwaysToolCalls = null,
         DoneReason firstFinishReason = DoneReason.Complete,
         DoneReason secondFinishReason = DoneReason.Complete,
-        bool shortCircuitTitleRequests = false)
+        bool shortCircuitTitleRequests = false,
+        DoneReason? toolCallsFinishReason = null)
     {
         _response = response ?? "Default response";
         _firstResponseToolCalls = firstResponseToolCalls;
@@ -41,6 +43,7 @@ public class MockLlmClient : ILlmClient
         _firstFinishReason = firstFinishReason;
         _secondFinishReason = secondFinishReason;
         _shortCircuitTitleRequests = shortCircuitTitleRequests;
+        _toolCallsFinishReason = toolCallsFinishReason;
     }
 
     public LlmStream Streaming(LlmRequest request)
@@ -69,7 +72,7 @@ public class MockLlmClient : ILlmClient
         {
             toolCalls = _firstResponseToolCalls;
             text = "";
-            finishReason = DoneReason.ToolCalls;
+            finishReason = _toolCallsFinishReason ?? DoneReason.ToolCalls;
         }
         else
         {
@@ -111,7 +114,7 @@ public class MockLlmClient : ILlmClient
             Model = request.Model,
             Content = content.ToArray(),
             FinishReason = _firstResponseToolCalls != null && _callCount == 1
-                ? DoneReason.ToolCalls
+                ? (_toolCallsFinishReason ?? DoneReason.ToolCalls)
                 : (_callCount == 1 ? _firstFinishReason : _secondFinishReason),
             Usage = new TokenUsage { InputTokens = 10, OutputTokens = 20 }
         });
