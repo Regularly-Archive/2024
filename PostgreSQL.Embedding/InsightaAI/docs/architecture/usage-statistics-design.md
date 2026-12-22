@@ -147,7 +147,7 @@ insighta usage top --by session|model|project [--from <ts>] [--to <ts>]
                    [--limit 10] [--json]
 ```
 
-- **区间只有 `--from/--to` 一种形态**（元培拍板 v4 定名：CLI 不做预设枚举与互斥语义）。`--period today|7d` 这类预设由 desktop 侧换算成时间戳传入；CLI 缺省值 = 当日（本地日界 00:00 → 当前时刻），仅为终端人类用户兜底，desktop 永远显式传参。
+- **区间只有 `--from/--to` 一种形态**（元培拍板 v4 定名：CLI 不做预设枚举与互斥语义）。`--period today|7d` 这类预设由 desktop 侧换算成时间戳传入；CLI 缺省值 = 当日 UTC（00:00 UTC → 当前时刻），仅为终端人类用户兜底，desktop 永远显式传参。
 - **时区语义（v7：桶统一 UTC）**：`--from/--to` 传纯日期（如 `2026-12-22`）按 **UTC 日界**解析——from = 当日 00:00 UTC、to = 当日 23:59:59.999 UTC；带时区偏移的 ISO 8601 时间戳（如 `2026-12-22T09:00:00+08:00`）按其自带偏移解析为 UTC 后查询。区间语义 **含 from、含 to**（闭区间）。本地「今日」由 desktop 先换算成 UTC 时间戳再传入。
 - **`--bucket` 时序序列（元培拍板：五档）**：`15min | 1h | 1d | 1w | 1mo`。**拼写纪律**：分钟用 `min`、月用 `mo`——`m` 同时是 minute 和 month 的惯用缩写（`15m` 已把 `m` 钉死为分钟），五档共存时 `1m` 自相矛盾，一律不用。
   - **对齐点（v7 统一 UTC，避免本地时区/Julian/Unix 反复换算错误）**：`15min/1h` 对 UTC 整点/15 分边界；`1d` 对 UTC 日界 00:00；`1w` 对 **UTC ISO 周（周一 00:00）**；`1mo` 对 **UTC 自然月首日 00:00**。`series[].from/to` 均为 UTC，本地展示由 desktop 层处理。
@@ -198,6 +198,20 @@ insighta usage top --by session|model|project [--from <ts>] [--to <ts>]
 - `packages/backend/src/insighta/usage-catalog.ts`：spawn `insighta usage ... --json`，与 `session-catalog.ts` 同构；IPC 通道走 `CHANNEL_TABLE` 四处同步纪律（INDEX.md 硬约束）。
 - renderer 用量视图：totals 卡片 + `--bucket` 序列趋势图 + 三个 Top N 表；数据全部来自命令契约，desktop 零 SQLite / 零 JSONL 访问。
 - 工作分支与实施节奏由 desktop 仓排期，主库只保证命令契约先行。
+
+### 6.4 PR-2 实现映射（命令层，对照 PR-1 已落地的 store 契约）
+
+命令层只做「解析/投影/输出」，聚合逻辑全部复用 `ITokenUsageStore`（PR-1 已实现 `SummaryAsync` / `TopAsync`，不重写 SQL）。
+
+- **注册**：`UsageCommand` 类（构造器接 `IServiceScopeFactory`），`Program.cs` 注册 `rootCommand.AddCommand(UsageCommand.Create(scopeFactory))`；`--json` 输出选项与 `SessionsCommand` 同构（camelCase / `WriteIndented` / `UnsafeRelaxedJsonEscaping` / ignore null）。
+- **时间解析**：`--from/--to` 先试 `DateTimeOffset.Parse(...)` 带偏移 ISO；纯日期（`yyyy-MM-dd`）按 UTC 日界解析（from=00:00:00Z、to=23:59:59.9999999Z）；非法输入 → stderr + exit 1（`--json` 只用于成功投影）。缺省：from=当日 UTC 00:00、to=当前 UTC 时刻。
+- **summary**：`--project/--session` 直接传 `SummaryAsync` 同名过滤参数；`--bucket` 字符串原样传（`15min|1h|1d|1w|1mo`，store 内做白名单校验）；结果投影为 §6.2 JSON 信封（totals 加 `cacheHitRatio`，series 无 ratio 字段）；文本模式用 Spectre 表格输出 totals + 序列（`--bucket` 未指定时只输出 totals）。`Σseries == totals` 由 store 查询结构保证，命令层不重复计算。
+- **top**：`--by` 三值映射 store 的 dimension `session|model|project`，`--limit` 默认 10 传 `TopAsync`；`ITokenUsageStore.TopAsync` 返回 `{key, tokens..., turns}`，命令层按 dimension 做投影 join：
+  - `session`：join `ISessionStore` 取 title/model（按 key 查；删会话回退 "已删除会话"，model 显示会话当前值而非行级快照，§6.2 已注明）；
+  - `project`：join `IProjectStore` 取 name（失败回退 id 原文）；
+  - `model`：key 即显示值，无 join。
+  - 输出 JSON 信封 `{version, dimension, items}`；文本模式 Spectre 表格。
+- **测试**：命令契约测试沿用 `McpCommandTests` 的「temp 库 + 注入 store」模式——验证 JSON 信封 version、camelCase 字段名、非法参数 exit 1、top 各维度 join 投影、summary 的 series/totals 透传。禁止写真实 `~/.insighta/insighta.db`。
 
 ## 7. 测试与验收
 
