@@ -56,6 +56,13 @@ public class ModelEntry
     public string ModelId { get; set; } = "";
 
     /// <summary>
+    /// Provider 标识（运行时由 models.json 键 "{provider}/{model_key}" 解析填充，不落盘）。
+    /// 与 ModelId 拼接即用户感知的模型标签，供 token 用量按模型分组；缺省 null 表示来源未确定。
+    /// </summary>
+    [JsonIgnore]
+    public string? ProviderId { get; set; }
+
+    /// <summary>
     /// 模型开关：禁用后不参与运行时选择（primary/secondary/vision 或 run --model 指向它时启动报错）。
     /// 缺省 true，旧 models.json 无此字段时保持可用。
     /// </summary>
@@ -658,6 +665,13 @@ public class CliConfig
             var models = JsonSerializer.Deserialize<Dictionary<string, ModelEntry>>(modelsJson, CreateJsonOptions());
             if (models != null)
             {
+                // 模型标签的 provider 部分来自 models.json 键（唯一权威）：两个厂商提供同一
+                // model_id 时各自 key 不同，绝不按 ModelId 反查（会张冠李戴）。
+                foreach (var (modelRef, entry) in models)
+                {
+                    if (modelRef.Contains('/'))
+                        entry.ProviderId = ParseModelReference(modelRef).ProviderName;
+                }
                 config.Models = models;
             }
         }

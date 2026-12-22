@@ -47,6 +47,12 @@ public sealed record AgentConfig
     /// <summary>使用的模型</summary>
     public required string Model { get; init; }
 
+    /// <summary>
+    /// 模型提供方标识（可选）。与 Model 拼接为 "{provider}/{modelId}" 用户感知标签，
+    /// 用于 token 用量按模型分组；null = 宿主未提供（旧调用方/无 provider 语境）。
+    /// </summary>
+    public string? Provider { get; init; }
+
     /// <summary>温度</summary>
     public double? Temperature { get; init; }
 

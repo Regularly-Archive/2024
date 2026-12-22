@@ -1,6 +1,6 @@
 ﻿# 用量统计与 usage 命令设计（usage-statistics）
 
-> 状态：**草案 v4**（2026-12-22；统计方向经元培拍板收束：turn 粒度、from/to 统一区间、累计+序列双形态；v4 定名 `--from/--to` 并写死「窗口过滤先行 + 桶序列裁剪到窗口」的冲突策略，见 §6.1）
+> 状态：**草案 v7**（2026-12-22；对照 PR-1 实现同步：turn 粒度、from/to 区间、累计+序列、五档时间桶**统一 UTC 对齐**、小窗口裁剪、Store/Hook 吸收进 Agent 框架、Provider 通过 `ModelEntry.ProviderId` + `AgentConfig.Provider` 显式传递、测试强制临时数据库并清理。见 §5.1/§5.2/§6.1/§7）
 > Review：pi-coder 2026-12-22 一轮（**needs-changes：2 Major / 4 Minor / 3 Nit，已全部核实属实并处置**，session `d563663f894e`）+ 二轮增量复审（1 Minor / 1 Nit：`run.exit` 帧不存在改终态帧表述、「午界」笔误，**已处置**，session `b43be991136f`）。M1 Gemini 缓存解析、M2 hook fire-and-forget 语义为事实性修正；其余为契约完备性补强。
 > 关联：`session-storage-sqlite-design.md`（insighta.db 与命令契约先例）、`docs/observability/observability-design.md`（实时观测栈）、`context-usage-event-design.md`（用量口径）、AGENTS.md「当前待办」#6/#8
 > 需求来源：desktop 用量视图——① 一段时间内 token 用量与缓存命中数（当日 / 最近 7 天 / 自定义区间）；② 按会话、模型、项目的 Top N 用量。边界约束：desktop 不直接依赖底层存储，经 CLI 命令契约取数。
@@ -106,15 +106,23 @@ CREATE INDEX IF NOT EXISTS idx_token_usages_project  ON token_usages(project_id,
 | 组件 | 位置 | 职责 |
 |---|---|---|
 | `SqliteTokenUsageStore` | `src/InsightaAI.Agent/Storage/Usage/` | 建表 + `AppendAsync(TokenUsageRecord)` + 聚合查询（`SummaryAsync` / `TopAsync`，SQL 下推 GROUP BY + 时间窗） |
-| `TokenUsageRecorderAgentHook` | `src/InsightaAI.Agent.Cli/Hooks/`（或 Diagnostics 旁） | `IAgentEventHook`；`SetSessionContext(sessionId, projectId, modelLabel)` 注入身份（modelLabel = `{provider}/{modelId}`）；`OnAgentTurnEndedAsync` 读 `context.GetEvent<AgentTurnEndEvent>().Result.Usage` 写一行 |
-| `ITokenUsageStore` 抽象 | 同 `SqliteTokenUsageStore` | 契约与实现分离，命令层与 hook 层只依赖抽象（同 ISessionStore 纪律）；测试用临时库路径注入 |
+| `TokenUsageRecorderAgentHook` | `src/InsightaAI.Agent/Hooks/` | `IFlushableAgentHook`；构造时注入身份（sessionId / projectId / modelLabel = `{provider}/{modelId}`）；`OnAgentTurnEndedAsync` 读 `context.GetEvent<AgentTurnEndEvent>().Result.Usage` 写一行；`FlushAsync()` 收束 fire-and-forget 写入 |
+| `ITokenUsageStore` 抽象 | `src/InsightaAI.Agent/Storage/Usage/` | 契约与实现分离，命令层与 hook 层只依赖抽象（同 ISessionStore 纪律）；测试用临时库路径注入 |
+
+**落点（元培拍板 2026-12-22，v6 对照实现）**：Store 与 Hook 全部吸收进 Agent 框架内部 `InsightaAI.Agent`（已直接引用 Microsoft.Data.Sqlite，`SqliteSessionStore`/`SqliteProjectStore` 与 `IAgentEventHook` 均在此程序集）。CLI 只负责：注册 `ITokenUsageStore` singleton 指向 `~/.insighta/insighta.db`、`AgentFactory` 构造并注册 hook、Run/Chat 退出路径 drain。公共收束接口 `IFlushableAgentHook : IAgentEventHook` 与 `Agent.FlushAgentEventHooksAsync()` 同在框架内，供所有 fire-and-forget 写入型 hook 复用。
 
 命名三点一线（同 sessions ↔ SessionRecord ↔ SqliteSessionStore 惯例）：`token_usages` ↔ `TokenUsageRecord` ↔ `SqliteTokenUsageStore`；与 LLM 层 `TokenUsage`（每请求模型）同名族是有意的——record 就是 TokenUsage 的持久化形态。
 
 ### 5.2 注册与生命周期
 
-- `AgentFactory.CreateAsync` 末尾无条件注册（`agent.AddAgentHook(new TokenUsageRecorderAgentHook(...))`）：本地 SQLite 写入无外部依赖，**不走 `INSIGHTA_TELEMETRY` 门**（该门只管 OTLP 外发）；是否提供 config 关闭项见 D5。
-- **model 列是 `{provider}/{modelId}` 拼接标签（元培拍板 2026-12-22，不单设 provider 列）**：系统内模型引用本就是 `provider/modelId` 形式（`CliConfig.ParseModelReference`、`SessionsCommand.cs:454` 的 `session.Provider/session.Model` 拼接），不同厂商可提供同名模型（如 opencode 的 deepseek-v4-flash 与官方 deepseek-v4-flash）。用户真正感知的是「哪个供应商提供的哪个模型」这个整体标签，按拼接值分组即可自然区分二者，且同为 deepseek 的用量都会排在靠前位置——无需 provider+model 双维分组。**不扩展 `AgentCreationOptions.Provider`**：模型标签在宿主创建点已完整（如 `ChatApplication.cs:188` 的 `providerName` + `model.ModelId`），只需把标签传给 hook 身份注入。
+- `AgentFactory.CreateAsync` 末尾注册 CLI 宿主构造的 `TokenUsageRecorderAgentHook`（hook 类本身在 `InsightaAI.Agent.Hooks`，store 在 `InsightaAI.Agent.Storage.Usage`）：本地 SQLite 写入无外部依赖，**不走 `INSIGHTA_TELEMETRY` 门**（该门只管 OTLP 外发）；是否提供 config 关闭项见 D5。
+- **model 列是 `{provider}/{modelId}` 拼接标签（不单设 provider 列）**：不同厂商可提供同名模型（opencode 的 deepseek-v4-flash 与官方 deepseek-v4-flash），用户感知的是整体标签，按拼接值分组即可自然区分，且同为 deepseek 的用量都排在靠前位置。
+  - **Provider 传递链（v6 实现修正，替换早期「按 ModelId 反查」方案）**：反查会在多 provider 同 modelId 时张冠李戴，已废弃并删除 `ResolveModelLabel`。现链路为：
+    1. `ModelEntry.ProviderId`（`[JsonIgnore]`，运行时字段）在 `CliConfig.Load` 中从 `models.json` 键 `{provider}/{modelKey}` 解析填充——key 是 provider 的唯一权威来源；
+    2. `AgentFactory.CreateAsync` 构造 `AgentConfig` 时写入 `Provider = options.Model.ProviderId`、`Model = options.Model.ModelId`；
+    3. `AgentConfig.Provider` 为可空 additive 字段（`with` 复制自动保留），旧调用方不传时退化为仅 `modelId`；
+    4. hook 在 factory 中用 `agentConfig.Provider/model` 或 `model` 构造 modelLabel，注入 `TokenUsageRecorderAgentHook`。
+  - **链路核查**：`ChatApplication`（启动与 `/model` 切换）、`RunApplication`（`--model` / session model / primary_model）、子代理均经 `GetModel`/`EnsureModelUsable` 从 `Models` 字典取 entry，ProviderId 已在 Load 时填充；手工构造 `ModelEntry` 的测试场景退化为 model-only 标签，可接受。
 - **写入时机与退出竞态（M2 修正，关键）**：Agent 层 turn-end hook 是 fire-and-forget（`TriggerTurnEndedHooks` → `_ = SafeInvokeHookAsync(...)`，`Agent.cs:447-462`）——hook 任务不被 await，仅触发调度先于 `yield return`。chat 常驻进程无碍；**run 是单发进程，事件流结束即退出，不处置则 SQLite 写与进程退出竞态必丢末轮行**。机制设计：
   - hook 内部对写库任务 await 完成后置完成信号，`TokenUsageRecorderAgentHook.FlushAsync()` 等待全部已触发的写入收束（内部 Task 集合 + WhenAll，零轮询）；
   - `RunApplication` 在**进程收束路径**统一 drain：终态帧（`run.completed / run.cancelled / run.failed`，`RunJsonlWriter.cs:92-95`）发出前 `await FlushAsync()`，且必须覆盖全部退出路径——RunApplication 的 4 处终态调用点（RunApplication.cs:356/370/392/411）与 transport-gone 路径（帧发不出、进程仍以 130/非零码退出，:375-420；建议 finally 语义挂点，不依赖帧发送成功）；`ChatApplication` 在会话循环退出（含异常退出路径）处同样 drain；
@@ -140,9 +148,9 @@ insighta usage top --by session|model|project [--from <ts>] [--to <ts>]
 ```
 
 - **区间只有 `--from/--to` 一种形态**（元培拍板 v4 定名：CLI 不做预设枚举与互斥语义）。`--period today|7d` 这类预设由 desktop 侧换算成时间戳传入；CLI 缺省值 = 当日（本地日界 00:00 → 当前时刻），仅为终端人类用户兜底，desktop 永远显式传参。
-- **时区语义**：`--from/--to` 传纯日期（如 `2026-12-22`）按**本地时区日界**解析——from = 当日 00:00 本地、to = 当日 23:59:59.999 本地，再换算 UTC 查询；带时区偏移的 ISO 8601 时间戳（如 `2026-12-22T09:00:00+08:00`）按其自带偏移解析。to 若为纯日期即含当日全天。区间语义 **含 from、含 to**（闭区间）。
+- **时区语义（v7：桶统一 UTC）**：`--from/--to` 传纯日期（如 `2026-12-22`）按 **UTC 日界**解析——from = 当日 00:00 UTC、to = 当日 23:59:59.999 UTC；带时区偏移的 ISO 8601 时间戳（如 `2026-12-22T09:00:00+08:00`）按其自带偏移解析为 UTC 后查询。区间语义 **含 from、含 to**（闭区间）。本地「今日」由 desktop 先换算成 UTC 时间戳再传入。
 - **`--bucket` 时序序列（元培拍板：五档）**：`15min | 1h | 1d | 1w | 1mo`。**拼写纪律**：分钟用 `min`、月用 `mo`——`m` 同时是 minute 和 month 的惯用缩写（`15m` 已把 `m` 钉死为分钟），五档共存时 `1m` 自相矛盾，一律不用。
-  - **对齐点**：`15min/1h` 对本地时区整点/15 分边界（本地偏移以分钟数传入 SQL）；`1d` 对本地日界；`1w` 对**本地 ISO 周（周一 00:00）**；`1mo` 对**自然月首日本地 00:00**。
+  - **对齐点（v7 统一 UTC，避免本地时区/Julian/Unix 反复换算错误）**：`15min/1h` 对 UTC 整点/15 分边界；`1d` 对 UTC 日界 00:00；`1w` 对 **UTC ISO 周（周一 00:00）**；`1mo` 对 **UTC 自然月首日 00:00**。`series[].from/to` 均为 UTC，本地展示由 desktop 层处理。
   - **空桶填零**输出连续时间轴，desktop 免补零；桶数 < 2 时序列退化为单点，desktop 自行降级为纯 totals 展示（不视为错误）。
   - **Σseries == totals**（契约测试锁定）；月级趋势直接用 `1mo` 序列，desktop 不再自行聚合。
   - **小窗口 × 大桶的冲突策略（v4 拍板，核心原则：过滤先行、桶裁剪到窗口）**：桶是分组维度、窗口是过滤维度，两者正交——
@@ -152,8 +160,8 @@ insighta usage top --by session|model|project [--from <ts>] [--to <ts>]
     4. **窗口跨多个桶**：正常多桶输出，首尾桶裁剪、中间桶完整。
     5. **自洽保证**：因为过滤先于分组，Σseries 恒等于 totals，与小窗口场景无关（契约测试用窄窗口断言）。
   - **SQL 实现（2026-12-22 实测，Python sqlite3 3.35.5）**：五档全部 SQL 下推 GROUP BY，无内存分桶——
-    - `15min/1h`：`CAST(julianday(created_at)*86400 / N AS INT)*N` 整除分桶。**不用 `unixepoch()`**——它是 SQLite 3.38 才加入的，旧环境（如 Python 3.35.5 内置）无此函数；julianday 方案兼容到 3.35 以下。
-    - `1d`：`date(created_at, '+8 hours')`；`1w`：`date(created_at, '+8 hours', '-' || ((CAST(strftime('%w',created_at,'+8 hours') AS INT)+6)%7) || ' days')`（`%w` 周日=0，+6 mod 7 回退到周一）；`1mo`：`date(created_at, '+8 hours', 'start of month')`。
+    - `15min/1h`：`CAST(strftime('%s', created_at) AS INTEGER) / N * N` 整除分桶。`strftime('%s')` 返回 UTC epoch 秒，兼容 SQLite 3.35 以下；**不用 `unixepoch()`**（3.38+）也**不用 `julianday()`**（儒略日秒刻度与 Unix 秒换算易错，UTC 化后无必要）。
+    - `1d`：`date(created_at)`；`1w`：`date(date(created_at), '-' || ((CAST(strftime('%w', date(created_at)) AS INT)+6)%7) || ' days')`（`%w` 周日=0，+6 mod 7 回退到周一）；`1mo`：`date(created_at, 'start of month')`。全部 UTC。
     - 空桶填充用 `WITH RECURSIVE` 生成桶序列 + `LEFT JOIN` + `COALESCE(SUM(...),0)`；固定桶按 `+900/+3600` 秒推进，日历桶按 `date(b, '+1 month')` / `+7 days` 逐桶推进（月长不等，不能乘法）。**桶序列的 lo/hi 从 `from/to` 计算**（`lo = bucket_of(from)`、`hi = bucket_of(to)`），不是从首行/末行计算；JOIN 的行侧必须保留 `[from,to]` 过滤条件（§上「过滤先行」）。实测脚本：`ego/xhs-note-20261222-0558/sqlite-bucket-clip-test.py`。
     - 索引：`EXPLAIN QUERY PLAN` 实证 `created_at` B-tree 索引被 ISO 时间戳范围查询命中（`SEARCH ... USING INDEX`），分桶查询形态索引友好。
 - 时间解析复用项目内已有的 DateTime 解析习惯（`DateTime "O"` / ISO 8601）；非法输入 exit code + stderr（变更类子命令信号惯例，`--json` 仅供成功投影）。
@@ -193,14 +201,17 @@ insighta usage top --by session|model|project [--from <ts>] [--to <ts>]
 
 ## 7. 测试与验收
 
-### 7.1 单元测试
+### 7.1 单元测试（强制临时数据库）
 
-- `SqliteTokenUsageStore`：temp 路径建库；Append/Summary/Top 的时间窗边界（UTC 存储换算）、分组正确性、空库/无项目 NULL 分组。
-- `TokenUsageRecorderAgentHook`：Completed/Failed 两路各写一行且字段正确；Usage 为 null 的防御（turn 理论上必有 usage，但 failed 路径断言不抛）。
-- 命令契约测试：沿 McpCommandTests 的「命令行为不触碰真实 ~/.insighta」模式，注入 temp 库断言 JSON 形态（信封 version、字段名 camelCase、排序稳定性）。
-- `FlushAsync` 收束语义：模拟 turn-end 触发后立即 flush，断言写入不丢（锁 run 退出竞态 M2 修复）；flush 幂等（多次调用安全）。
-- 判别性用例：`--bucket` 非法值（如 `7m`、`1m` 歧义拼写）报错；`top` 缺 `--by` 报错；纯日期 `--from/--to` 的本地日界换算断言（UTC+8 固定偏移夹具）；**Σseries == totals 自洽断言**；空桶填零与首尾不满桶（部分覆盖）断言；缺省区间 = 当日断言。
-- 五档桶专项：`1w` 跨周（周日/周一边界）断言；`1mo` 跨月与闰年 2 月断言；`15min/1h` 用 julianday 整除的边界断言（桶起点归属）；空库/单桶退化断言；`created_at` 范围查询的 EXPLAIN QUERY PLAN 索引命中断言。
+**测试纪律（PR-1 起执行）**：所有涉及 `SqliteTokenUsageStore` / `TokenUsageRecorderAgentHook` 的测试必须使用临时数据库文件（如 `Path.Combine(Path.GetTempPath(), $"usage-test-{Guid.NewGuid():N}.db")`），测试结束在 `finally` 中删除 `.db` 以及 SQLite 可能产生的 `.db-wal` / `.db-shm` 旁文件。**禁止测试写入真实 `~/.insighta/insighta.db`**（避免污染用户数据、并发跑测试互相干扰）。建议封装 `TempUsageDatabase : IDisposable` 测试夹具统一创建/清理。
+
+- `SqliteTokenUsageStore`：temp 库建表；Append/Summary/Top 的时间窗边界（UTC 存储换算）、分组正确性、空库/无项目 NULL 分组、Top by session/model/project 排序与并列稳定性。
+- `TokenUsageRecorderAgentHook`：Completed/Failed 两路各写一行且字段正确；写库失败仅记录日志不抛；`FlushAsync` 收束语义（turn-end 触发后立即 flush，断言写入不丢）；flush 幂等（多次调用安全）。
+- `Agent.FlushAgentEventHooksAsync`：遍历 `IFlushableAgentHook`；单个 hook 异常不影响其余 hook；无 flushable hook 时是 no-op。
+- `AgentFactory` 模型标签装配：`ModelEntry.ProviderId` 已填充时 hook 写 `{provider}/{modelId}`；无 ProviderId 时退化为 `modelId`；不得按 ModelId 反查 provider（多厂商同 modelId 判别用例）。
+- `CliConfig` 加载：`models.json` 各 key 的 provider 部分被写入 `ModelEntry.ProviderId`；非法/缺 `/` 的 key 不填充。
+- 判别性用例：`--bucket` 非法值（如 `7m`、`1m` 歧义拼写）报错；`top` 缺 `--by` 报错；纯日期 `--from/--to` 的 UTC 日界换算断言；**Σseries == totals 自洽断言**；空桶填零与首尾不满桶（部分覆盖）断言；缺省区间 = 当日断言。
+- 五档桶专项：`1w` 跨周（UTC 周日/周一边界）断言；`1mo` 跨月与闰年 2 月断言；`15min/1h` 用 `strftime('%s')` 整除的边界断言（桶起点归属）；空库/单桶退化断言；`created_at` 范围查询的 EXPLAIN QUERY PLAN 索引命中断言；**桶边界不受本机时区影响**断言（进程 TZ 变化或固定 UTC 期望）。
 - **小窗口撞桶专项**：窗口窄于桶（如 40min 窗口 + 1h 桶）→ 单桶 + 裁剪后的 from/to + 只计窗口内行（窗口外同行不计）断言；跨桶窗口首尾裁剪、中间完整断言；窄窗口下 Σseries == totals 断言。
 
 ### 7.2 实弹验收
@@ -212,13 +223,13 @@ insighta usage top --by session|model|project [--from <ts>] [--to <ts>]
 
 ## 8. 决策点汇总
 
-> **2026-12-22 元培拍板**：D1 = turn 级（按 turn 统计可接受，调用次数不是重点、token 才是）；统计方向收束为——区间统一 `--from/--to`（v4 定名，desktop 侧换算预设，CLI 无互斥语义）、summary 双形态（累计 + `--bucket` 时序序列）、top 加 `--by` 分组受时间窗约束；小窗口撞桶策略 = 过滤先行 + 桶序列裁剪到窗口（§6.1）。§6 契约已按此更新。
+> **2026-12-22 元培拍板**：D1 = turn 级（按 turn 统计可接受，调用次数不是重点、token 才是）；统计方向收束为——区间统一 `--from/--to`（v4 定名，desktop 侧换算预设，CLI 无互斥语义）、summary 双形态（累计 + `--bucket` 时序序列）、top 加 `--by` 分组受时间窗约束；小窗口撞桶策略 = 过滤先行 + 桶序列裁剪到窗口（§6.1）；**v7：桶与区间统一 UTC 对齐，本地展示交给 desktop**（§6.1/D3）。§6 契约已按此更新。
 
 | # | 决策 | 状态/结论 |
 |---|---|---|
 | D1 | 采集粒度 turn vs LLM 请求 | **已拍板：turn**（§3.2 框架；rounds 字段保留主循环调用次数） |
 | D2 | 会话删除是否级联删用量行 | **不级联**（保留统计完整性） |
-| D3 | 「当日」日界 | **本地时区**；CLI 仅作缺省兜底（desktop 显式传参），DB 存 UTC |
+| D3 | 「当日」日界 | **UTC**；CLI 仅作缺省兜底（desktop 显式传 UTC 时间戳），DB 存 UTC；桶也统一 UTC 对齐 |
 | D4 | usage 缺失（流式未返回）记 0 的不可区分问题 | v1 **维持 0 并文档标注**，与待办 #8 联动后续解决 |
 | D5 | 是否提供 config 关闭项（如 `usage_tracking`） | **默认开、暂不暴露开关**（本地写入无隐私外发面；有需求再加） |
 | D6 | 辅助调用（标题/摘要/记忆/视觉） | v1 **不计入**，source 字段预留 |
@@ -227,6 +238,6 @@ insighta usage top --by session|model|project [--from <ts>] [--to <ts>]
 
 ## 9. 实施切分（建议两个 PR，均走新分支）
 
-1. **主库 PR-1**：TokenUsage 落库链路——`ITokenUsageStore/SqliteTokenUsageStore` + `TokenUsageRecorderAgentHook`（含 `FlushAsync`）+ 宿主传 `{provider}/{modelId}` 标签 + factory 注册 + **RunApplication / ChatApplication 退出 drain 点** + 单测；不动命令面。
+1. **主库 PR-1**：TokenUsage 落库链路——Agent 框架内的 `ITokenUsageStore/SqliteTokenUsageStore`（`Storage/Usage/`）+ `TokenUsageRecorderAgentHook`（`Hooks/`，含 `FlushAsync`）+ 宿主传 `{provider}/{modelId}` 标签 + factory 注册 + **RunApplication / ChatApplication 退出 drain 点** + 单测；不动命令面。
 2. **主库 PR-2**：`usage` 命令 + CliStrings 双语资源 + 契约测试 + AGENTS.md 增补。
 3. **desktop 侧**：usage-catalog + IPC 通道 + UI（独立排期，消费 PR-2 契约）。

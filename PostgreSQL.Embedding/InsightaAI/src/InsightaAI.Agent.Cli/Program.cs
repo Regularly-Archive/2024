@@ -10,6 +10,7 @@ using InsightaAI.Agent.Cli.Services.AgentHost;
 using InsightaAI.Agent.Storage;
 using InsightaAI.Agent.Storage.Sessions;
 using InsightaAI.Agent.Storage.Projects;
+using InsightaAI.Agent.Storage.Usage;
 using InsightaAI.Agents.Subagents.Catalog;
 using InsightaAI.LLM.Anthropic;
 using InsightaAI.LLM.Extensions;
@@ -74,6 +75,16 @@ public class Program
             return new SqliteProjectStore(
                 Path.Combine(insightaRoot, "insighta.db"),
                 sp.GetRequiredService<ILogger<SqliteProjectStore>>());
+        });
+        // Token 用量存储：与 sessions/projects 同库（insighta.db token_usages 表，WAL）。
+        // AgentFactory 可选注入，用作 turn 结束 hook 的落库通道；命令层与后续 usage 命令共用同一抽象。
+        hostBuilder.Services.AddSingleton<ITokenUsageStore>(sp =>
+        {
+            var insightaRoot = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".insighta");
+            return new SqliteTokenUsageStore(
+                Path.Combine(insightaRoot, "insighta.db"),
+                sp.GetRequiredService<ILogger<SqliteTokenUsageStore>>());
         });
         hostBuilder.Services.AddScoped<IAgentFactory, AgentFactory>();
         hostBuilder.Services.AddScoped<IChatApplication, ChatApplication>();

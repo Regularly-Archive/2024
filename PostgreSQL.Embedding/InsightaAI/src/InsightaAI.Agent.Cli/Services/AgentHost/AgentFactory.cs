@@ -15,6 +15,7 @@ using InsightaAI.Agent.Mcp.Local;
 using InsightaAI.Agent.Skills;
 using InsightaAI.Agent.Storage.Sessions;
 using InsightaAI.Agent.Storage.Todos;
+using InsightaAI.Agent.Storage.Usage;
 using InsightaAI.Agent.Security;
 using InsightaAI.Agent.Extensions;
 using InsightaAI.Agent.Stop;
@@ -36,11 +37,13 @@ public sealed class AgentFactory : IAgentFactory
     private readonly ISessionManager _sessionManager;
     private readonly ILoggerFactory _loggerFactory;
     private readonly InsightaAI.LLM.LlmClientFactory _llmClientFactory;
+    private readonly ITokenUsageStore? _tokenUsageStore;
 
     public AgentFactory(
         ISessionManager sessionManager,
         ILoggerFactory loggerFactory,
-        InsightaAI.LLM.LlmClientFactory llmClientFactory)
+        InsightaAI.LLM.LlmClientFactory llmClientFactory,
+        ITokenUsageStore? tokenUsageStore = null)
     {
         ArgumentNullException.ThrowIfNull(sessionManager);
         ArgumentNullException.ThrowIfNull(loggerFactory);
@@ -48,6 +51,7 @@ public sealed class AgentFactory : IAgentFactory
         _sessionManager = sessionManager;
         _loggerFactory = loggerFactory;
         _llmClientFactory = llmClientFactory;
+        _tokenUsageStore = tokenUsageStore;
     }
 
     public async Task<Agent> CreateAsync(
@@ -64,6 +68,7 @@ public sealed class AgentFactory : IAgentFactory
             Name = "InsightaAI CLI",
             CustomInstructions = options.Config.CustomInstructions,
             Model = options.Model.ModelId,
+            Provider = options.Model.ProviderId,
             MaxTokens = options.Model.MaxTokens,
             MaxToolRounds = options.Config.MaxToolRounds,
             UserId = userId,
@@ -311,6 +316,21 @@ public sealed class AgentFactory : IAgentFactory
         if (environment.Get("INSIGHTA_TELEMETRY") == "1")
         {
             agent.AddTelemetry(options.SessionId);
+        }
+
+        // token 用量采集：框架内 hook + store，CLI 宿主仅在此装配。
+        // 模型标签取 models.json 键 "{provider}/{modelId}"（用户感知的模型身份），与 Provider 无关。
+        if (_tokenUsageStore is not null && !string.IsNullOrWhiteSpace(options.SessionId))
+        {
+            var modelLabel = string.IsNullOrWhiteSpace(agentConfig.Provider)
+                ? agentConfig.Model
+                : $"{agentConfig.Provider}/{agentConfig.Model}";
+            agent.AddAgentHook(new TokenUsageRecorderAgentHook(
+                _tokenUsageStore,
+                options.SessionId,
+                options.ProjectId,
+                modelLabel,
+                _loggerFactory.CreateLogger<TokenUsageRecorderAgentHook>()));
         }
 
         return agent;

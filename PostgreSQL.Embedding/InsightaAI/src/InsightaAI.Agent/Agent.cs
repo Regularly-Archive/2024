@@ -210,6 +210,32 @@ public class Agent : IDisposable
     }
 
     /// <summary>
+    /// 等待所有实现了 <see cref="IFlushableAgentHook"/> 的事件钩子收束后台工作。
+    /// 供宿主在进程退出路径显式 drain（fire-and-forget 钩子与单发 run 进程退出的竞态防护）。
+    /// 幂等、best-effort：单个钩子异常不阻断其余钩子与主退出路径。
+    /// </summary>
+    public async Task FlushAgentEventHooksAsync()
+    {
+        IFlushableAgentHook[] flushable;
+        lock (_agentHooks)
+        {
+            flushable = _agentHooks.OfType<IFlushableAgentHook>().ToArray();
+        }
+
+        foreach (var hook in flushable)
+        {
+            try
+            {
+                await hook.FlushAsync().ConfigureAwait(false);
+            }
+            catch (Exception)
+            {
+                // 钩子实现自身保证不抛；此处为防御深度，退出路径绝不因统计失败而失败。
+            }
+        }
+    }
+
+    /// <summary>
     /// 添加用户输入后置 Hook。Hook 以 fire-and-forget 方式执行，不能拦截当前输入。
     /// </summary>
     public Agent AddUserPromptHook(IUserPromptEventHook hook)

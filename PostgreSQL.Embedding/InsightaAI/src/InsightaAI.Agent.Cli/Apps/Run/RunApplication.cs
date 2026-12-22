@@ -400,6 +400,10 @@ public sealed class RunApplication
         }
         finally
         {
+            // token 用量 hook 为 fire-and-forget（Agent.cs），单发 run 进程退出前统一 drain，
+            // 否则末轮写入与进程退出竞态会丢行（usage-statistics-design.md §5.2 M2）。
+            if (agent is not null)
+                await agent.FlushAgentEventHooksAsync().ConfigureAwait(false);
             ipcHook?.CancelAll();
             ipcAsk?.CancelAll();
             agent?.Dispose();

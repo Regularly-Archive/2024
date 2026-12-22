@@ -268,6 +268,8 @@ public sealed class ChatApplication : IChatApplication
     {
         var currentAgent = agent;
 
+        try
+        {
         while (true)
         {
             // 管道/重定向 stdin 下 chat 无输入通道（设计现状：chat 无非交互入口）。
@@ -354,6 +356,12 @@ public sealed class ChatApplication : IChatApplication
 
             // 执行 Agent（消息持久化由 Agent 经 ISessionManager 自动处理）
             await ExecuteAgentAsync(currentAgent, userInput, context);
+        }
+        }
+        finally
+        {
+            // 会话退出（正常 break / 异常）统一 drain 当前 agent 的 token 用量写入。
+            await currentAgent.FlushAgentEventHooksAsync().ConfigureAwait(false);
         }
     }
 
@@ -481,7 +489,8 @@ public sealed class ChatApplication : IChatApplication
             return currentAgent;
         }
 
-        // 释放旧 agent
+        // 释放旧 agent 前 drain 未收束的 token 用量写入（/model 切换会替换 agent 实例）。
+        await currentAgent.FlushAgentEventHooksAsync().ConfigureAwait(false);
         currentAgent.Dispose();
 
         // thinking 优先级：显式参数（null 值代表显式 default）> 缺省则沿用会话 override 链。
