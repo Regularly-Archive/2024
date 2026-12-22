@@ -121,6 +121,7 @@ public class Program
         rootCommand.AddCommand(new SkillsCommand().Create());
         rootCommand.AddCommand(new McpCommand().Create());
         rootCommand.AddCommand(new ProjectCommand().Create());
+        rootCommand.AddCommand(UsageCommand.Create(scopeFactory));
         rootCommand.AddCommand(host.Services.GetRequiredService<SubagentsCommand>().Create());
 
         // 如果没有子命令，默认运行 chat（无参直进交互是保留的核心习惯）；

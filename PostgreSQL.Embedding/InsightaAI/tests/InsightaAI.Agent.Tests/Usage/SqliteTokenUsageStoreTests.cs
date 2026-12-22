@@ -120,6 +120,49 @@ public class SqliteTokenUsageStoreTests
     }
 
     [Fact]
+    public async Task Top_With_Sessions_And_Projects_Tables_Joins_Title_Model_Name()
+    {
+        using var db = new TempUsageDatabase();
+        // 临时库建 join 表（最小列集，与生产 sessions/projects 表 join 列一致）。
+        db.ExecuteSql("""
+            CREATE TABLE sessions (id TEXT PRIMARY KEY, title TEXT, provider TEXT NOT NULL, model TEXT NOT NULL);
+            CREATE TABLE projects (id TEXT PRIMARY KEY, name TEXT);
+            INSERT INTO sessions VALUES ('s1', '演示会话', 'workbuddy', 'auto');
+            INSERT INTO projects VALUES ('p1', '日常空间');
+            """);
+        var t0 = new DateTime(2026, 12, 22, 0, 0, 0, DateTimeKind.Utc);
+        await db.Store.AppendAsync(Rec("s1", "workbuddy/auto", "p1", t0, 100, 10, 20, 2));
+
+        var bySession = await db.Store.TopAsync("session", t0.AddMinutes(-1), t0.AddMinutes(1));
+        Assert.Equal("s1", bySession[0].Key);
+        Assert.Equal("演示会话", bySession[0].Title);
+        Assert.Equal("workbuddy/auto", bySession[0].Model);
+
+        var byProject = await db.Store.TopAsync("project", t0.AddMinutes(-1), t0.AddMinutes(1));
+        Assert.Equal("p1", byProject[0].Key);
+        Assert.Equal("日常空间", byProject[0].ProjectName);
+    }
+
+    [Fact]
+    public async Task Top_Without_Sessions_Projects_Tables_Degrades_Without_Join()
+    {
+        using var db = new TempUsageDatabase();
+        var t0 = new DateTime(2026, 12, 22, 0, 0, 0, DateTimeKind.Utc);
+        await db.Store.AppendAsync(Rec("s1", "m", "p1", t0, 100, 10, 20, 2));
+
+        // 临时库只有 token_usages（无 sessions/projects）：join 表缺失应降级而非抛 no such table。
+        var bySession = await db.Store.TopAsync("session", t0.AddMinutes(-1), t0.AddMinutes(1));
+        Assert.Equal("s1", bySession[0].Key);
+        Assert.Equal(100, bySession[0].InputTokens);
+        Assert.Null(bySession[0].Title);
+        Assert.Null(bySession[0].Model);
+
+        var byProject = await db.Store.TopAsync("project", t0.AddMinutes(-1), t0.AddMinutes(1));
+        Assert.Equal("p1", byProject[0].Key);
+        Assert.Null(byProject[0].ProjectName);
+    }
+
+    [Fact]
     public async Task Buckets_Are_Utc_Aligned_Regardless_Of_Machine_Timezone()
     {
         using var db = new TempUsageDatabase();

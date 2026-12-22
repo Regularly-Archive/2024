@@ -108,25 +108,41 @@ public sealed class SqliteTokenUsageStore : ITokenUsageStore
         CancellationToken cancellationToken = default)
     {
         if (limit <= 0) throw new ArgumentOutOfRangeException(nameof(limit));
-        var column = dimension switch
+        var (column, joinSql, extraCols, extraGroup, joinTable) = dimension switch
         {
-            "session" => "session_id",
-            "model" => "model",
-            "project" => "project_id",
+            "session" => ("session_id",
+                "LEFT JOIN sessions s ON s.id = t.session_id",
+                ", s.title, CASE WHEN s.provider IS NULL OR s.provider = '' THEN s.model ELSE s.provider || '/' || s.model END",
+                ", s.title, s.provider, s.model", "sessions"),
+            "model" => ("model", "", ", NULL, NULL", "", (string?)null),
+            "project" => ("project_id",
+                "LEFT JOIN projects p ON p.id = t.project_id",
+                ", p.name, NULL", ", p.name", "projects"),
             _ => throw new ArgumentException($"Unsupported dimension '{dimension}'.", nameof(dimension))
         };
 
         await using var connection = new SqliteConnection(_connectionString);
         await connection.OpenAsync(cancellationToken);
+
+        // 缺 join 表（临时库 / 旧库只有 token_usages）时降级为无 join：key 分组照常，title/model/name 为 null。
+        if (joinTable is not null && !await TableExistsAsync(connection, joinTable, cancellationToken))
+        {
+            joinSql = "";
+            extraCols = ", NULL, NULL";
+            extraGroup = "";
+        }
+
         await using var command = connection.CreateCommand();
         command.CommandText = $"""
-            SELECT {column} AS k,
-                   COALESCE(SUM(input_tokens), 0), COALESCE(SUM(output_tokens), 0),
-                   COALESCE(SUM(cache_hit_tokens), 0), COUNT(*)
-            FROM token_usages
-            {RangeWhere(null, null)}
-            GROUP BY {column}
-            ORDER BY (SUM(input_tokens) + SUM(output_tokens)) DESC, k ASC
+            SELECT t.{column} AS k,
+                   COALESCE(SUM(t.input_tokens), 0), COALESCE(SUM(t.output_tokens), 0),
+                   COALESCE(SUM(t.cache_hit_tokens), 0), COUNT(*)
+                   {extraCols}
+            FROM token_usages t
+            {joinSql}
+            WHERE t.created_at >= $from AND t.created_at <= $to
+            GROUP BY t.{column}{extraGroup}
+            ORDER BY (SUM(t.input_tokens) + SUM(t.output_tokens)) DESC, k ASC
             LIMIT $limit;
             """;
         BindRange(command, from, to, null, null);
@@ -138,10 +154,24 @@ public sealed class SqliteTokenUsageStore : ITokenUsageStore
         {
             // project_id 为 NULL 时归「无项目」组（空字符串稳定展示）。
             var key = reader.IsDBNull(0) ? "" : reader.GetString(0);
+            var title = reader.IsDBNull(5) ? null : reader.GetString(5);
+            var model = reader.IsDBNull(6) ? null : reader.GetString(6);
             items.Add(new TokenUsageTopItem(key,
-                reader.GetInt64(1), reader.GetInt64(2), reader.GetInt64(3), reader.GetInt32(4)));
+                reader.GetInt64(1), reader.GetInt64(2), reader.GetInt64(3), reader.GetInt32(4),
+                Title: dimension == "session" ? title : null,
+                Model: dimension == "session" ? model : null,
+                ProjectName: dimension == "project" ? title : null));
         }
         return items;
+    }
+
+    private static async Task<bool> TableExistsAsync(
+        SqliteConnection connection, string table, CancellationToken ct)
+    {
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = $name LIMIT 1;";
+        command.Parameters.AddWithValue("$name", table);
+        return await command.ExecuteScalarAsync(ct) is not null;
     }
 
     private async Task<TokenUsageTotals> QueryTotalsAsync(

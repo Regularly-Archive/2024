@@ -69,4 +69,10 @@ public sealed record TokenUsageTopItem(
     long InputTokens,
     long OutputTokens,
     long CacheHitTokens,
-    int Turns);
+    int Turns,
+    /// <summary>session 维度：会话标题；已删除会话为 null。</summary>
+    string? Title = null,
+    /// <summary>session 维度：{provider}/{model}（会话当前值）；已删除会话为 null。</summary>
+    string? Model = null,
+    /// <summary>project 维度：项目名称；未注册/已删除项目为 null。</summary>
+    string? ProjectName = null);

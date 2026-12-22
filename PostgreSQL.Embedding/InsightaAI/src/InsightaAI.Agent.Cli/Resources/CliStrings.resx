@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <root>
   <!-- 
     Microsoft ResX Schema 
@@ -1018,5 +1018,50 @@
   </data>
   <data name="McpListAuthNone" xml:space="preserve">
     <value>-</value>
+  </data>
+  <data name="UsageDescription" xml:space="preserve">
+    <value>Show token usage statistics</value>
+  </data>
+  <data name="UsageSummaryDescription" xml:space="preserve">
+    <value>Show cumulative token usage and optional time series</value>
+  </data>
+  <data name="UsageTopDescription" xml:space="preserve">
+    <value>Show top N token usage by session, model or project</value>
+  </data>
+  <data name="UsageFromOption" xml:space="preserve">
+    <value>Start of the UTC time range (ISO 8601 or yyyy-MM-dd)</value>
+  </data>
+  <data name="UsageToOption" xml:space="preserve">
+    <value>End of the UTC time range (ISO 8601 or yyyy-MM-dd)</value>
+  </data>
+  <data name="UsageBucketOption" xml:space="preserve">
+    <value>Bucket size: 15min | 1h | 1d | 1w | 1mo</value>
+  </data>
+  <data name="UsageProjectOption" xml:space="preserve">
+    <value>Filter by project id</value>
+  </data>
+  <data name="UsageSessionOption" xml:space="preserve">
+    <value>Filter by session id</value>
+  </data>
+  <data name="UsageByOption" xml:space="preserve">
+    <value>Group by: session | model | project</value>
+  </data>
+  <data name="UsageLimitOption" xml:space="preserve">
+    <value>Maximum number of items (default: 10)</value>
+  </data>
+  <data name="UsageInvalidTimeRange" xml:space="preserve">
+    <value>Invalid time range: {0}</value>
+  </data>
+  <data name="UsageInvalidBucket" xml:space="preserve">
+    <value>Invalid bucket &apos;{0}&apos;. Allowed: 15min, 1h, 1d, 1w, 1mo.</value>
+  </data>
+  <data name="UsageInvalidDimension" xml:space="preserve">
+    <value>Invalid --by value &apos;{0}&apos;. Allowed: session, model, project.</value>
+  </data>
+  <data name="UsageInvalidLimit" xml:space="preserve">
+    <value>--limit must be a positive integer.</value>
+  </data>
+  <data name="UsageDeletedSession" xml:space="preserve">
+    <value>(deleted session)</value>
   </data>
 </root>

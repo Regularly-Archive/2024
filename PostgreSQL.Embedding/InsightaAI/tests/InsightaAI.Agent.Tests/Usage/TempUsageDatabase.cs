@@ -28,4 +28,15 @@ internal sealed class TempUsageDatabase : IDisposable
             }
         }
     }
+
+    /// <summary>在临时库执行建表/seed SQL（用于建 sessions/projects 等 join 表）。</summary>
+    public void ExecuteSql(string sql)
+    {
+        using var connection = new Microsoft.Data.Sqlite.SqliteConnection(
+            new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder { DataSource = Path }.ToString());
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        command.ExecuteNonQuery();
+    }
 }
