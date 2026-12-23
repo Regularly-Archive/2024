@@ -986,6 +986,16 @@ P5 项目内化主体已合入（87d3f1c + a8fdf76），pi 三路 review 的 4 M
 - [ ] 共用解析器 + 畸形 claim 隔离态
 - [ ] 畸形 claim 不占容量 / 可诊断测试
 
+### 63. usage 落库丢行追踪——手动停会话的 turn 无痕迹（2026-12-23 实弹发现）
+
+- **现象**：`insighta usage` 实弹对账时发现 turn 数对不上（预期 2 行实际 1 行）：元培手动停止会话一次，被停的 turn 没有落库——turn-end hook 未走完，fire-and-forget 写入随进程终止，且**事后无从发现**（不知道丢了哪些轮、丢了多少 token）。usage-statistics-design.md §D7 的「进程硬杀丢行」已知限制在真实使用中升级为痛点：手动停是高频操作（等烦了/问错了都停），静默丢数对「用量统计」的可信度伤害大。
+- **方案 A（round 粒度落行，推荐）**：每次 LLM 调用返回后立即写一行（不再等 turn-end），`token_usages` 加 `turn_id`/`round_index`/`status`(running|completed|aborted) 列。手动停时已完成 round 全在库，丢行窗口缩至「响应未返回的那一次调用」（usage 本地无从知晓，理论极限）；token 统计更精确（每行 = 一次真实调用），SUM 类聚合天然兼容；代价：schema 加列 + turns 语义微调，查询侧 SQL 基本不动。
+- **方案 B（in_progress 占位行）**：turn 开始先落一行 status=in_progress，结束时更新终态。可精确追踪被中断的 turn（崩溃后留痕），但不记录被停轮的 token 数（仍丢消耗，只是可追踪）。代价小。
+- **方案 C = A + B**。
+- **节奏（2026-12-23 与元培对齐）**：先合并 `feat/usage-statistics` 分支（6 commit，v8 契约，实弹已验证），本条作为新需求**开新分支**实施（schema 变更不混入即将合并的分支）。
+- [ ] 元培拍板方案 A/B/C
+- [ ] 开分支实施 + store 迁移（现有行回填 turn_id 或兼容 NULL）+ 查询语义核对
+
 
 ## 当前优先级
 
