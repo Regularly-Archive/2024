@@ -1,0 +1,86 @@
+﻿namespace InsightaAI.Agent.Storage.Usage;
+
+/// <summary>
+/// Token 用量存储契约（usage-statistics-design.md §5.1）。
+/// writer（hook）与 reader（usage 命令）共享同一抽象，测试可注入临时库路径实现。
+/// </summary>
+public interface ITokenUsageStore
+{
+    /// <summary>追加一条 turn 级用量记录。</summary>
+    Task AppendAsync(TokenUsageRecord record, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// 区间累计与可选分桶时序序列。
+    /// from/to 均为 UTC（闭区间）；bucket 为 null 时仅返回 totals（无 series）。
+    /// 合法 bucket：15min | 1h | 1d | 1w | 1mo。
+    /// </summary>
+    Task<TokenUsageSummary> SummaryAsync(
+        DateTime from,
+        DateTime to,
+        string? bucket = null,
+        string? projectId = null,
+        string? sessionId = null,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// 按维度取区间内用量 Top N。
+    /// dimension 为 session | model | project；排序键 input+output 降序，并列按 key 字典序。
+    /// </summary>
+    Task<IReadOnlyList<TokenUsageTopItem>> TopAsync(
+        string dimension,
+        DateTime from,
+        DateTime to,
+        int limit = 10,
+        CancellationToken cancellationToken = default);
+}
+
+/// <summary>区间累计用量。</summary>
+public sealed record TokenUsageTotals(
+    long InputTokens,
+    long OutputTokens,
+    long CacheHitTokens,
+    int Turns,
+    int Rounds)
+{
+    /// <summary>缓存命中率（input 为 0 时为 0）。</summary>
+    public double CacheHitRatio => InputTokens > 0 ? (double)CacheHitTokens / InputTokens : 0;
+}
+
+/// <summary>一个时间桶内的用量；from/to 为裁剪到查询窗口后的有效展示区间（UTC）。</summary>
+public sealed record TokenUsageBucket(
+    DateTime From,
+    DateTime To,
+    long InputTokens,
+    long OutputTokens,
+    long CacheHitTokens,
+    int Turns,
+    int Rounds)
+{
+    /// <summary>缓存命中率（input 为 0 时为 0）。</summary>
+    public double CacheHitRatio => InputTokens > 0 ? (double)CacheHitTokens / InputTokens : 0;
+}
+
+/// <summary>summary 查询结果。</summary>
+public sealed record TokenUsageSummary(
+    DateTime From,
+    DateTime To,
+    TokenUsageTotals Totals,
+    IReadOnlyList<TokenUsageBucket>? Series);
+
+/// <summary>Top N 单项。</summary>
+public sealed record TokenUsageTopItem(
+    string Key,
+    long InputTokens,
+    long OutputTokens,
+    long CacheHitTokens,
+    int Turns,
+    /// <summary>session 维度：会话标题；已删除会话为 null。</summary>
+    string? Title = null,
+    /// <summary>session 维度：{provider}/{model}（会话当前值）；已删除会话为 null。</summary>
+    string? Model = null,
+    /// <summary>project 维度：项目名称；未注册/已删除项目为 null。</summary>
+    string? ProjectName = null)
+{
+    /// <summary>缓存命中率（input 为 0 时为 0）。</summary>
+    public double CacheHitRatio => InputTokens > 0 ? (double)CacheHitTokens / InputTokens : 0;
+}

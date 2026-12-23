@@ -268,92 +268,100 @@ public sealed class ChatApplication : IChatApplication
     {
         var currentAgent = agent;
 
-        while (true)
+        try
         {
-            // 管道/重定向 stdin 下 chat 无输入通道（设计现状：chat 无非交互入口）。
-            // 前置判别直接退出——渲染器的真异常不应走到下方 catch 被误诊为
-            // "stdin 不可用"（pi review M2）；catch 降级为中途断开的防御深度。
-            if (Console.IsInputRedirected)
+            while (true)
             {
-                _renderer.ShowWarning(CliStrings.Format("ChatStdinUnavailableFormat", "stdin is redirected"));
-                break;
+                // 管道/重定向 stdin 下 chat 无输入通道（设计现状：chat 无非交互入口）。
+                // 前置判别直接退出——渲染器的真异常不应走到下方 catch 被误诊为
+                // "stdin 不可用"（pi review M2）；catch 降级为中途断开的防御深度。
+                if (Console.IsInputRedirected)
+                {
+                    _renderer.ShowWarning(CliStrings.Format("ChatStdinUnavailableFormat", "stdin is redirected"));
+                    break;
+                }
+
+                // 清空控制台输入缓冲区，防止 agent 执行期间残留的按键（如 ESC）泄漏到 prompt
+                while (Terminal.SupportsKeyAvailable && Console.KeyAvailable)
+                {
+                    Console.ReadKey(intercept: true);
+                }
+
+                string? userInput;
+                try
+                {
+                    userInput = _renderer.PromptUser(SlashCommands);
+                }
+                catch (Exception ex) when (ex is InvalidOperationException or IOException)
+                {
+                    // 前置 IsInputRedirected 检查已覆盖管道 stdin 场景；此 catch 只兜输入通道
+                    // 中途断开/意外 IO 异常（TODO #29）。OCE 不是这两种异常的子类，
+                    // 自然穿透走外层取消语义。
+                    _renderer.ShowWarning(CliStrings.Format("ChatStdinUnavailableFormat", ex.Message));
+                    break;
+                }
+
+                // Ctrl+C cancels the prompt and returns null. Exit the chat session rather than
+                // treating it as an empty message and immediately prompting again.
+                if (userInput is null)
+                    break;
+
+                if (string.IsNullOrWhiteSpace(userInput))
+                    continue;
+
+                // MultiLineTextPrompt returns while the caret is still at the end of the submitted
+                // input. The first line break closes the user message; the second separates it from
+                // the next assistant or system event.
+                AnsiConsole.WriteLine();
+                AnsiConsole.WriteLine();
+
+                if (userInput.Equals(CommandExit, StringComparison.OrdinalIgnoreCase) ||
+                    userInput.Equals(CommandQuit, StringComparison.OrdinalIgnoreCase))
+                {
+                    break;
+                }
+
+                if (userInput.Equals(CommandClear, StringComparison.OrdinalIgnoreCase))
+                {
+                    await session.ClearAsync();
+                    Terminal.Clear();
+                    _renderer.ShowWarning(CliStrings.ChatContextCleared);
+                    continue;
+                }
+
+                if (userInput.StartsWith("/compact", StringComparison.OrdinalIgnoreCase))
+                {
+                    await HandleCompactCommandAsync(userInput, currentAgent, session);
+                    continue;
+                }
+
+                if (userInput.StartsWith(CommandModel, StringComparison.OrdinalIgnoreCase))
+                {
+                    // 透传会话级策略（ExecuteAsync 解析一次，整条会话不变）：重建 Agent 必须显式
+                    // 带上，否则 AgentCreationOptions 默认 Default 会把 FullAccess 会话静默改回审批制。
+                    currentAgent = await HandleModelSwitchAsync(userInput, currentAgent, config, auth, session, summaryService, toolRegistry, skillRegistry, mcpRegistry, userId, permissionPolicy);
+                    continue;
+                }
+
+                // Title generation is auxiliary work. It must not delay the next user prompt
+                // after the main agent response has already completed.
+                _ = session.GenerateTitleIfNeededAsync(summaryService, userInput);
+
+                // 构建上下文（用户消息由 Agent 自动持久化）
+                var context = new AgentContext
+                {
+                    SessionId = session.SessionId,
+                    History = await session.GetLlmHistoryAsync()
+                };
+
+                // 执行 Agent（消息持久化由 Agent 经 ISessionManager 自动处理）
+                await ExecuteAgentAsync(currentAgent, userInput, context);
             }
-
-            // 清空控制台输入缓冲区，防止 agent 执行期间残留的按键（如 ESC）泄漏到 prompt
-            while (Terminal.SupportsKeyAvailable && Console.KeyAvailable)
-            {
-                Console.ReadKey(intercept: true);
-            }
-
-            string? userInput;
-            try
-            {
-                userInput = _renderer.PromptUser(SlashCommands);
-            }
-            catch (Exception ex) when (ex is InvalidOperationException or IOException)
-            {
-                // 前置 IsInputRedirected 检查已覆盖管道 stdin 场景；此 catch 只兜输入通道
-                // 中途断开/意外 IO 异常（TODO #29）。OCE 不是这两种异常的子类，
-                // 自然穿透走外层取消语义。
-                _renderer.ShowWarning(CliStrings.Format("ChatStdinUnavailableFormat", ex.Message));
-                break;
-            }
-
-            // Ctrl+C cancels the prompt and returns null. Exit the chat session rather than
-            // treating it as an empty message and immediately prompting again.
-            if (userInput is null)
-                break;
-
-            if (string.IsNullOrWhiteSpace(userInput))
-                continue;
-
-            // MultiLineTextPrompt returns while the caret is still at the end of the submitted
-            // input. The first line break closes the user message; the second separates it from
-            // the next assistant or system event.
-            AnsiConsole.WriteLine();
-            AnsiConsole.WriteLine();
-
-            if (userInput.Equals(CommandExit, StringComparison.OrdinalIgnoreCase) ||
-                userInput.Equals(CommandQuit, StringComparison.OrdinalIgnoreCase))
-            {
-                break;
-            }
-
-            if (userInput.Equals(CommandClear, StringComparison.OrdinalIgnoreCase))
-            {
-                await session.ClearAsync();
-                Terminal.Clear();
-                _renderer.ShowWarning(CliStrings.ChatContextCleared);
-                continue;
-            }
-
-            if (userInput.StartsWith("/compact", StringComparison.OrdinalIgnoreCase))
-            {
-                await HandleCompactCommandAsync(userInput, currentAgent, session);
-                continue;
-            }
-
-            if (userInput.StartsWith(CommandModel, StringComparison.OrdinalIgnoreCase))
-            {
-                // 透传会话级策略（ExecuteAsync 解析一次，整条会话不变）：重建 Agent 必须显式
-                // 带上，否则 AgentCreationOptions 默认 Default 会把 FullAccess 会话静默改回审批制。
-                currentAgent = await HandleModelSwitchAsync(userInput, currentAgent, config, auth, session, summaryService, toolRegistry, skillRegistry, mcpRegistry, userId, permissionPolicy);
-                continue;
-            }
-
-            // Title generation is auxiliary work. It must not delay the next user prompt
-            // after the main agent response has already completed.
-            _ = session.GenerateTitleIfNeededAsync(summaryService, userInput);
-
-            // 构建上下文（用户消息由 Agent 自动持久化）
-            var context = new AgentContext
-            {
-                SessionId = session.SessionId,
-                History = await session.GetLlmHistoryAsync()
-            };
-
-            // 执行 Agent（消息持久化由 Agent 经 ISessionManager 自动处理）
-            await ExecuteAgentAsync(currentAgent, userInput, context);
+        }
+        finally
+        {
+            // 会话退出（正常 break / 异常）统一 drain 当前 agent 的 token 用量写入。
+            await currentAgent.FlushAgentEventHooksAsync().ConfigureAwait(false);
         }
     }
 
@@ -481,7 +489,8 @@ public sealed class ChatApplication : IChatApplication
             return currentAgent;
         }
 
-        // 释放旧 agent
+        // 释放旧 agent 前 drain 未收束的 token 用量写入（/model 切换会替换 agent 实例）。
+        await currentAgent.FlushAgentEventHooksAsync().ConfigureAwait(false);
         currentAgent.Dispose();
 
         // thinking 优先级：显式参数（null 值代表显式 default）> 缺省则沿用会话 override 链。

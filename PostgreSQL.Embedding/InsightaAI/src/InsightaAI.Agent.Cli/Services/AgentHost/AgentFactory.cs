@@ -15,6 +15,7 @@ using InsightaAI.Agent.Mcp.Local;
 using InsightaAI.Agent.Skills;
 using InsightaAI.Agent.Storage.Sessions;
 using InsightaAI.Agent.Storage.Todos;
+using InsightaAI.Agent.Storage.Usage;
 using InsightaAI.Agent.Security;
 using InsightaAI.Agent.Extensions;
 using InsightaAI.Agent.Stop;
@@ -36,11 +37,13 @@ public sealed class AgentFactory : IAgentFactory
     private readonly ISessionManager _sessionManager;
     private readonly ILoggerFactory _loggerFactory;
     private readonly InsightaAI.LLM.LlmClientFactory _llmClientFactory;
+    private readonly ITokenUsageStore? _tokenUsageStore;
 
     public AgentFactory(
         ISessionManager sessionManager,
         ILoggerFactory loggerFactory,
-        InsightaAI.LLM.LlmClientFactory llmClientFactory)
+        InsightaAI.LLM.LlmClientFactory llmClientFactory,
+        ITokenUsageStore? tokenUsageStore = null)
     {
         ArgumentNullException.ThrowIfNull(sessionManager);
         ArgumentNullException.ThrowIfNull(loggerFactory);
@@ -48,6 +51,7 @@ public sealed class AgentFactory : IAgentFactory
         _sessionManager = sessionManager;
         _loggerFactory = loggerFactory;
         _llmClientFactory = llmClientFactory;
+        _tokenUsageStore = tokenUsageStore;
     }
 
     public async Task<Agent> CreateAsync(
@@ -64,6 +68,7 @@ public sealed class AgentFactory : IAgentFactory
             Name = "InsightaAI CLI",
             CustomInstructions = options.Config.CustomInstructions,
             Model = options.Model.ModelId,
+            Provider = options.Model.ProviderId,
             MaxTokens = options.Model.MaxTokens,
             MaxToolRounds = options.Config.MaxToolRounds,
             UserId = userId,
@@ -313,7 +318,31 @@ public sealed class AgentFactory : IAgentFactory
             agent.AddTelemetry(options.SessionId);
         }
 
+        // token 用量采集：框架内 hook + store，CLI 宿主仅在此装配。
+        // 模型标签使用已解析的 provider 和实际 modelId。
+        if (_tokenUsageStore is not null && !string.IsNullOrWhiteSpace(options.SessionId))
+        {
+            var modelLabel = BuildModelLabel(agentConfig.Provider, agentConfig.Model);
+            agent.AddAgentHook(new TokenUsageRecorderAgentHook(
+                _tokenUsageStore,
+                options.SessionId,
+                options.ProjectId,
+                modelLabel,
+                _loggerFactory.CreateLogger<TokenUsageRecorderAgentHook>()));
+        }
+
         return agent;
+    }
+
+    /// <summary>
+    /// 用户感知的模型标签 "{provider}/{modelId}"；provider 缺失（手工构造的 ModelEntry /
+    /// 旧调用方）时退化为裸 modelId。禁止按 ModelId 反查 provider（多厂商同 modelId 会张冠李戴）。
+    /// </summary>
+    public static string BuildModelLabel(string? provider, string model)
+    {
+        if (string.IsNullOrWhiteSpace(model))
+            throw new ArgumentException("Model id must not be empty.", nameof(model));
+        return string.IsNullOrWhiteSpace(provider) ? model : $"{provider}/{model}";
     }
 
     /// <summary>
@@ -547,6 +576,7 @@ public sealed class AgentFactory : IAgentFactory
                 ? Math.Min(profileMaxTokens, cliMaxTokens)
                 : profile.MaxTokens ?? cliDefaults.MaxTokens,
             MaxToolRounds = Math.Min(profile.MaxToolRounds, cliDefaults.MaxToolRounds),
+            Provider = cliDefaults.Provider,
             UserId = cliDefaults.UserId,
             WorkingDirectory = cliDefaults.WorkingDirectory,
             DenyRules = cliDefaults.DenyRules,
