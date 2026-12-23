@@ -36,7 +36,7 @@ public class SqliteTokenUsageStoreTests
         Assert.Equal(70, summary.Totals.OutputTokens);
         Assert.Equal(95, summary.Totals.CacheHitTokens);
         Assert.Equal(3, summary.Totals.Turns);
-        Assert.Equal(6, summary.Totals.LlmCalls);
+        Assert.Equal(6, summary.Totals.Rounds);
         Assert.Null(summary.Series);
 
         var byModel = await db.Store.TopAsync("model", from, to);
@@ -67,7 +67,7 @@ public class SqliteTokenUsageStoreTests
         Assert.Equal(summary.Totals.OutputTokens, summary.Series.Sum(b => b.OutputTokens));
         Assert.Equal(summary.Totals.CacheHitTokens, summary.Series.Sum(b => b.CacheHitTokens));
         Assert.Equal(summary.Totals.Turns, summary.Series.Sum(b => b.Turns));
-        Assert.Equal(summary.Totals.LlmCalls, summary.Series.Sum(b => b.LlmCalls));
+        Assert.Equal(summary.Totals.Rounds, summary.Series.Sum(b => b.Rounds));
         Assert.Contains(summary.Series, b => b.InputTokens == 0); // 空桶存在
     }
 
@@ -91,7 +91,7 @@ public class SqliteTokenUsageStoreTests
         Assert.Equal(from, bucket.From); // 裁剪到窗口
         Assert.Equal(to, bucket.To);
         Assert.Equal(300, bucket.InputTokens);
-        Assert.Equal(4, bucket.LlmCalls);
+        Assert.Equal(4, bucket.Rounds);
         Assert.Equal(summary.Totals.InputTokens, summary.Series.Sum(b => b.InputTokens));
     }
 

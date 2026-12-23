@@ -40,7 +40,7 @@ public sealed record TokenUsageTotals(
     long OutputTokens,
     long CacheHitTokens,
     int Turns,
-    int LlmCalls)
+    int Rounds)
 {
     /// <summary>缓存命中率（input 为 0 时为 0）。</summary>
     public double CacheHitRatio => InputTokens > 0 ? (double)CacheHitTokens / InputTokens : 0;
@@ -54,7 +54,11 @@ public sealed record TokenUsageBucket(
     long OutputTokens,
     long CacheHitTokens,
     int Turns,
-    int LlmCalls);
+    int Rounds)
+{
+    /// <summary>缓存命中率（input 为 0 时为 0）。</summary>
+    public double CacheHitRatio => InputTokens > 0 ? (double)CacheHitTokens / InputTokens : 0;
+}
 
 /// <summary>summary 查询结果。</summary>
 public sealed record TokenUsageSummary(
@@ -75,4 +79,8 @@ public sealed record TokenUsageTopItem(
     /// <summary>session 维度：{provider}/{model}（会话当前值）；已删除会话为 null。</summary>
     string? Model = null,
     /// <summary>project 维度：项目名称；未注册/已删除项目为 null。</summary>
-    string? ProjectName = null);
+    string? ProjectName = null)
+{
+    /// <summary>缓存命中率（input 为 0 时为 0）。</summary>
+    public double CacheHitRatio => InputTokens > 0 ? (double)CacheHitTokens / InputTokens : 0;
+}

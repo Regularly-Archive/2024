@@ -74,7 +74,7 @@ public sealed class SqliteTokenUsageStore : ITokenUsageStore
 
         // totals 由 series 求和得出（非独立 SQL）——从结构上保证 Σseries == totals 自洽断言。
         long input = 0, output = 0, cacheHit = 0;
-        int turns = 0, llmCalls = 0;
+        int turns = 0, rounds = 0;
         if (series is not null)
         {
             foreach (var b in series)
@@ -83,7 +83,7 @@ public sealed class SqliteTokenUsageStore : ITokenUsageStore
                 output += b.OutputTokens;
                 cacheHit += b.CacheHitTokens;
                 turns += b.Turns;
-                llmCalls += b.LlmCalls;
+                rounds += b.Rounds;
             }
         }
         else
@@ -93,11 +93,11 @@ public sealed class SqliteTokenUsageStore : ITokenUsageStore
             output = totals.OutputTokens;
             cacheHit = totals.CacheHitTokens;
             turns = totals.Turns;
-            llmCalls = totals.LlmCalls;
+            rounds = totals.Rounds;
         }
 
         return new TokenUsageSummary(from, to,
-            new TokenUsageTotals(input, output, cacheHit, turns, llmCalls), series);
+            new TokenUsageTotals(input, output, cacheHit, turns, rounds), series);
     }
 
     public async Task<IReadOnlyList<TokenUsageTopItem>> TopAsync(
@@ -252,14 +252,14 @@ public sealed class SqliteTokenUsageStore : ITokenUsageStore
                      COALESCE(SUM(output_tokens), 0) AS output,
                      COALESCE(SUM(cache_hit_tokens), 0) AS cache_hit,
                      COUNT(*) AS turns,
-                     COALESCE(SUM(rounds), 0) AS calls
+                     COALESCE(SUM(rounds), 0) AS rounds
               FROM token_usages
               {{RangeWhere(projectId, sessionId)}}
               GROUP BY {{bucketExpr}}
             )
             SELECT buckets.b,
                    COALESCE(agg.input, 0), COALESCE(agg.output, 0),
-                   COALESCE(agg.cache_hit, 0), COALESCE(agg.turns, 0), COALESCE(agg.calls, 0),
+                   COALESCE(agg.cache_hit, 0), COALESCE(agg.turns, 0), COALESCE(agg.rounds, 0),
                    {{stepSql}} AS next_bucket
             FROM buckets LEFT JOIN agg USING (b)
             ORDER BY buckets.b ASC;

@@ -43,7 +43,7 @@ public class TokenUsageRecorderAgentHookTests
         Assert.Equal(500, summary.Totals.InputTokens);
         Assert.Equal(100, summary.Totals.OutputTokens);
         Assert.Equal(200, summary.Totals.CacheHitTokens);
-        Assert.Equal(3, summary.Totals.LlmCalls);
+        Assert.Equal(3, summary.Totals.Rounds);
         var topModel = await db.Store.TopAsync("model", DateTime.UtcNow.AddMinutes(-1), DateTime.UtcNow.AddMinutes(1));
         Assert.Equal("opencode/deepseek-v4-flash", topModel[0].Key);
 

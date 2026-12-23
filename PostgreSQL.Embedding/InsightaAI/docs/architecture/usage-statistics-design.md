@@ -1,7 +1,8 @@
 ﻿# 用量统计与 usage 命令设计（usage-statistics）
 
-> 状态：**草案 v7**（2026-12-22；对照 PR-1 实现同步：turn 粒度、from/to 区间、累计+序列、五档时间桶**统一 UTC 对齐**、小窗口裁剪、Store/Hook 吸收进 Agent 框架、Provider 通过 `ModelEntry.ProviderId` + `AgentConfig.Provider` 显式传递、测试强制临时数据库并清理。见 §5.1/§5.2/§6.1/§7）
+> 状态：**草案 v8**（2026-12-23；元培评审四条落地：`llmCalls→rounds` 更名、series/top 全粒度 `cacheHitRatio`、series 桶改 `{time, 指标列}` 绘图友好宽表（ECharts/Chart.js 直绑，空桶填零保证时间轴连续）、明确 `--bucket` 缺省仅返回 totals。见 §6.2/§6.4。v7 见 git 历史：turn 粒度、五档时间桶统一 UTC、小窗口裁剪、Provider 显式传递、测试强制临时库）
 > Review：pi-coder 2026-12-22 一轮（**needs-changes：2 Major / 4 Minor / 3 Nit，已全部核实属实并处置**，session `d563663f894e`）+ 二轮增量复审（1 Minor / 1 Nit：`run.exit` 帧不存在改终态帧表述、「午界」笔误，**已处置**，session `b43be991136f`）。M1 Gemini 缓存解析、M2 hook fire-and-forget 语义为事实性修正；其余为契约完备性补强。
+> 实弹：2026-12-23 复验通过——run（zhipu/glm-5.3-flash）落库↔读取逐位一致（8,517/65/1 round）；三窗口对账（12-22 基线 190,836/1,629/147,840 复现）；Σseries==totals；top 三维度 join + ratio 手算吻合。基线记录勘误：昨报「77 turns」系 77.47% 前缀误抄，库中 12-22 恒为 5 turn 行（turn 粒度），SQL 自 2bdf0db 起未变。
 > 关联：`session-storage-sqlite-design.md`（insighta.db 与命令契约先例）、`docs/observability/observability-design.md`（实时观测栈）、`context-usage-event-design.md`（用量口径）、AGENTS.md「当前待办」#6/#8
 > 需求来源：desktop 用量视图——① 一段时间内 token 用量与缓存命中数（当日 / 最近 7 天 / 自定义区间）；② 按会话、模型、项目的 Top N 用量。边界约束：desktop 不直接依赖底层存储，经 CLI 命令契约取数。
 
@@ -171,24 +172,26 @@ insighta usage top --by session|model|project [--from <ts>] [--to <ts>]
 { "version": 1,
   "range": { "from": "...", "to": "..." },
   "totals": { "inputTokens": 0, "outputTokens": 0, "cacheHitTokens": 0,
-              "cacheHitRatio": 0.0, "turns": 0, "llmCalls": 0 },
-  "series": [ { "from": "...", "to": "...", "inputTokens": 0, "outputTokens": 0,
-                "cacheHitTokens": 0, "turns": 0, "llmCalls": 0 } ] }
+              "cacheHitRatio": 0.0, "turns": 0, "rounds": 0 },
+  "series": [ { "time": "2026-12-22T08:00:00.0000000Z", "inputTokens": 0, "outputTokens": 0,
+                "cacheHitTokens": 0, "cacheHitRatio": 0.0, "turns": 0, "rounds": 0 } ] }
 
 // top --by session（join sessions 表取 title/model 投影；join 失败（已删除）回退 "已删除会话"。
 // title/model 是 sessions 表当前值而非行级快照——会话内 /model 切换后 model 显示最新值，
 // 与行级 model 快照可能不同；desktop 展示层语义以「会话当前属性」理解）
 { "version": 1, "dimension": "session",
   "items": [ { "key": "<sessionId>", "title": "...", "model": "...",
-               "inputTokens": 0, "outputTokens": 0, "cacheHitTokens": 0, "turns": 0 } ] }
+               "inputTokens": 0, "outputTokens": 0, "cacheHitTokens": 0,
+               "cacheHitRatio": 0.0, "turns": 0 } ] }
 // --by project：key=projectId，关联到项目时另含 projectName
 // --by model：key=model 字符串
 ```
 
-- **`llmCalls = Σrounds`**：主循环每个 round 恰好一次主模型 LLM 调用，turn 行的 rounds 字段即调用次数——turn 粒度不丢调用次数（元培关切）；辅助调用次数不在（D6 预留）。命名用 llmCalls 让 desktop 无需知道 round↔调用的等价关系。
-- series 各桶求和恒等于 totals（自洽断言），desktop 的趋势图与数字卡永远对得上账；`series[].from/to` 是裁剪到窗口后的有效展示区间（首尾桶可能被裁剪，中间桶为完整桶边界）。
+- **`rounds`**（v8 更名，原 `llmCalls`）：主循环每个 round 恰好一次主模型 LLM 调用，turn 行的 rounds 字段即调用次数——turn 粒度不丢调用次数（元培关切）；辅助调用次数不在（D6 预留）。v8 起 JSON 直接暴露 `rounds`，与 CLI 文本/库表列名一致，desktop 不需要维护两套名词。
+- **series 桶形态（v8，绘图友好）**：每桶 `{time, inputTokens, outputTokens, cacheHitTokens, cacheHitRatio, turns, rounds}`——`time` 为桶起点 ISO UTC（15min 档输出 00:00/00:15/00:30 连续桶）。这是主流图表库的直接绑定形态：ECharts `dataset.source`（dimensions: time + 指标列）或 Chart.js `parsing.yAxisKey` 宽表，input/output/cache 三列天然支持堆叠柱状/叠加折线；桶终点由 time + 档位推导，不重复输出 `to`。
+- series 各桶求和恒等于 totals（自洽断言），desktop 的趋势图与数字卡永远对得上账；首尾桶裁剪到查询窗口，中间桶为完整桶边界；空桶填零保证时间轴连续可绘。
 - 排序键 = input + output 总量（缓存命中是 input 子集不重复计）；并列按 key 字典序稳定排序。
-- 字段只增不改：desktop 契约纪律（messageCount 教训）——新增字段可，改名/删除需过 desktop 对齐。
+- 字段只增不改：desktop 契约纪律（messageCount 教训）——新增字段可，改名/删除需过 desktop 对齐。`llmCalls→rounds`、series `from/to→time` 属 v8 契约首次发布前的更名（desktop 尚未消费），此后遵循本纪律。
 
 ### 6.3 desktop 侧集成点（另库实施，本文只圈边界）
 
@@ -202,7 +205,7 @@ insighta usage top --by session|model|project [--from <ts>] [--to <ts>]
 
 - **注册**：`UsageCommand` 类（构造器接 `IServiceScopeFactory`），`Program.cs` 注册 `rootCommand.AddCommand(UsageCommand.Create(scopeFactory))`；`--json` 输出选项与 `SessionsCommand` 同构（camelCase / `WriteIndented` / `UnsafeRelaxedJsonEscaping` / ignore null）。
 - **时间解析**：`--from/--to` 纯日期（`yyyy-MM-dd`）按 UTC 日界解析（from=00:00:00Z、to=23:59:59.9999999Z）；其余输入经 `DateTimeOffset.TryParse` + `AssumeUniversal|AdjustToUniversal`——无偏移时间戳（`2026-12-22T09:00:00`）按 **UTC** 解释（不静默落本机时区），带显式偏移的按其偏移换算；非法输入 → stderr + exit 1（`--json` 只用于成功投影）。缺省：from=当日 UTC 00:00、to=当前 UTC 时刻。
-- **summary**：`--project/--session` 直接传 `SummaryAsync` 同名过滤参数；`--bucket` 字符串原样传（`15min|1h|1d|1w|1mo`，store 内做白名单校验）；结果投影为 §6.2 JSON 信封（totals 加 `cacheHitRatio`，series 无 ratio 字段）；文本模式用 Spectre 表格输出 totals + 序列（`--bucket` 未指定时只输出 totals）。`Σseries == totals` 由 store 查询结构保证，命令层不重复计算。
+- **summary**：`--project/--session` 直接传 `SummaryAsync` 同名过滤参数；`--bucket` 字符串原样传（`15min|1h|1d|1w|1mo`，store 内做白名单校验）；结果投影为 §6.2 JSON 信封（totals / series / top items 均带 `cacheHitRatio`）；文本模式用 Spectre 表格输出 totals + 序列（`--bucket` 未指定时只输出 totals）。`Σseries == totals` 由 store 查询结构保证，命令层不重复计算。
 - **top**：`--by` 三值映射 store 的 dimension `session|model|project`，`--limit` 默认 10 传 `TopAsync`。**join 实现在 store 侧**（v6 修订，替换早期「命令层经 ISessionStore/IProjectStore join」方案——ISessionStore 不进公共容器，且同库同文件直接 SQL join 更简单）：`TopAsync` 按维度 `LEFT JOIN sessions/projects` 取 title / `{provider}/{model}` / name，列别名 `join_title/join_model`，读取用 `GetOrdinal` 不依赖列序；**缺 join 表时降级**为无 join 查询（`TableExistsAsync` 检查 sqlite_master——临时库/旧库只有 token_usages 也能跑），title/model/name 为 null。会话未命名时用会话 ID 作为标题，关联不到会话时显示「已删除会话」。
   - 输出 JSON 信封 `{version, dimension, items}`；文本模式 Spectre 表格。
 - **测试（已兑现清单，PR-2 处置 commit 起生效）**：
@@ -229,7 +232,7 @@ insighta usage top --by session|model|project [--from <ts>] [--to <ts>]
 
 ### 7.2 实弹验收
 
-- `insighta chat` 真实一轮（有工具调用、≥2 round）→ `insighta usage summary --from/--to 今日 --json` 的 tokens 与终端 EventRenderer 显示值对账一致；llmCalls 与实际 LLM 调用次数一致；cacheHit 与模型缓存行为吻合（Anthropic / Gemini 主模型 > 0）。
+- `insighta chat` 真实一轮（有工具调用、≥2 round）→ `insighta usage summary --from/--to 今日 --json` 的 tokens 与终端 EventRenderer 显示值对账一致；rounds 与实际主模型调用次数一致；cacheHit 与模型缓存行为吻合（Anthropic / Gemini 主模型 > 0）。
 - `insighta run` 一轮 → 同样落行（验证 run 通道经 factory 生效），且**进程退出后行不丢**（M2 实弹核心项）。
 - delegate 一轮 → 父、子两个 session 各有行；子会话用量经 `token_usages.session_id` join `sessions.parent_session_id` 可关联到父会话。
 - CLI 更新部署走 install-tool.ps1 后实弹（装配缺口单测验不出，纪律）。

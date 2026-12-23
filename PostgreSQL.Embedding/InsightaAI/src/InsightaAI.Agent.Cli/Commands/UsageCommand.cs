@@ -206,24 +206,25 @@ public sealed class UsageCommand
             table.AddRow("Cache hit tokens", doc.Totals.CacheHitTokens.ToString("N0"));
             table.AddRow("Cache hit ratio", doc.Totals.CacheHitRatio.ToString("P2"));
             table.AddRow("Turns", doc.Totals.Turns.ToString());
-            table.AddRow("LLM calls", doc.Totals.LlmCalls.ToString());
+            table.AddRow("Rounds", doc.Totals.Rounds.ToString());
             AnsiConsole.Write(table);
 
             if (doc.Series is { Count: > 0 })
             {
                 var series = new Table().Border(TableBorder.Rounded);
-                series.AddColumn("From (UTC)");
-                series.AddColumn("To (UTC)");
+                series.AddColumn("Bucket (UTC)");
                 series.AddColumn("Input");
                 series.AddColumn("Output");
                 series.AddColumn("Cache hit");
+                series.AddColumn("Hit %");
                 series.AddColumn("Turns");
-                series.AddColumn("LLM calls");
+                series.AddColumn("Rounds");
                 foreach (var b in doc.Series)
                 {
-                    series.AddRow(b.From, b.To,
+                    series.AddRow(b.Time,
                         b.InputTokens.ToString("N0"), b.OutputTokens.ToString("N0"),
-                        b.CacheHitTokens.ToString("N0"), b.Turns.ToString(), b.LlmCalls.ToString());
+                        b.CacheHitTokens.ToString("N0"), b.CacheHitRatio.ToString("P1"),
+                        b.Turns.ToString(), b.Rounds.ToString());
                 }
                 AnsiConsole.Write(series);
             }
@@ -251,7 +252,8 @@ public sealed class UsageCommand
                 by == "session" ? item.Title ?? (item.Model is null ? CliStrings.UsageDeletedSession : item.Key) : null,
                 item.Model,
                 item.ProjectName,
-                item.InputTokens, item.OutputTokens, item.CacheHitTokens, item.Turns)).ToList();
+                item.InputTokens, item.OutputTokens, item.CacheHitTokens,
+                Math.Round(item.CacheHitRatio, 4), item.Turns)).ToList();
 
             var doc = new UsageTopDocument(1, by, enriched);
             if (json)
@@ -309,11 +311,11 @@ public sealed record UsageSummaryDocument(
         new UsageRangeJson(Format(s.From), Format(s.To)),
         new UsageTotalsJson(s.Totals.InputTokens, s.Totals.OutputTokens,
             s.Totals.CacheHitTokens, Math.Round(s.Totals.CacheHitRatio, 4),
-            s.Totals.Turns, s.Totals.LlmCalls),
+            s.Totals.Turns, s.Totals.Rounds),
         includeSeries && s.Series is not null
             ? s.Series.Select(b => new UsageBucketJson(
-                Format(b.From), Format(b.To), b.InputTokens, b.OutputTokens,
-                b.CacheHitTokens, b.Turns, b.LlmCalls)).ToList()
+                Format(b.From), b.InputTokens, b.OutputTokens,
+                b.CacheHitTokens, Math.Round(b.CacheHitRatio, 4), b.Turns, b.Rounds)).ToList()
             : null);
 
     private static string Format(DateTime utc) =>
@@ -324,11 +326,17 @@ public sealed record UsageRangeJson(string From, string To);
 
 public sealed record UsageTotalsJson(
     long InputTokens, long OutputTokens, long CacheHitTokens,
-    double CacheHitRatio, int Turns, int LlmCalls);
+    double CacheHitRatio, int Turns, int Rounds);
 
+/// <summary>
+/// 时序桶投影：time 为桶起点（ISO UTC），各指标为该桶内的值——主流图表库（ECharts
+/// dataset.source / Chart.js parsing.yAxisKey）可直接绑定 time + 指标列做堆叠柱/叠加折线。
+/// 桶终点可由 time + bucket 档位推导，不重复输出。
+/// </summary>
 public sealed record UsageBucketJson(
-    string From, string To,
-    long InputTokens, long OutputTokens, long CacheHitTokens, int Turns, int LlmCalls);
+    string Time,
+    long InputTokens, long OutputTokens, long CacheHitTokens,
+    double CacheHitRatio, int Turns, int Rounds);
 
 /// <summary>usage top --json 投影契约（camelCase 字段名由测试锁定）。</summary>
 public sealed record UsageTopDocument(
@@ -342,4 +350,5 @@ public sealed record UsageTopItem(
     long InputTokens,
     long OutputTokens,
     long CacheHitTokens,
+    double CacheHitRatio,
     int Turns);

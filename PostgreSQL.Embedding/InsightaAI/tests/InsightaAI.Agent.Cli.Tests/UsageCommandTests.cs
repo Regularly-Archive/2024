@@ -107,7 +107,7 @@ public sealed class UsageCommandTests : IDisposable
         Assert.Equal(50, totals.GetProperty("cacheHitTokens").GetInt64());
         Assert.Equal(0.5, totals.GetProperty("cacheHitRatio").GetDouble(), precision: 4);
         Assert.Equal(1, totals.GetProperty("turns").GetInt32());
-        Assert.Equal(3, totals.GetProperty("llmCalls").GetInt32());
+        Assert.Equal(3, totals.GetProperty("rounds").GetInt32());
         Assert.False(root.TryGetProperty("series", out _)); // 未传 bucket 时 series 被省略
     }
 
@@ -127,12 +127,20 @@ public sealed class UsageCommandTests : IDisposable
         long sumIn = 0, sumOut = 0;
         foreach (var b in series.EnumerateArray())
         {
+            // 桶形态：time 为桶起点（ISO UTC），无 to 字段（可由 time + 档位推导）。
+            Assert.False(b.TryGetProperty("to", out _));
+            Assert.True(b.GetProperty("time").GetString()!.EndsWith("Z"));
             sumIn += b.GetProperty("inputTokens").GetInt64();
             sumOut += b.GetProperty("outputTokens").GetInt64();
         }
         Assert.Equal(totals.GetProperty("inputTokens").GetInt64(), sumIn);
         Assert.Equal(totals.GetProperty("outputTokens").GetInt64(), sumOut);
         Assert.Equal(300, sumIn);
+        // 桶级缓存命中率：找 input=100 的桶（08 桶 cache=50/input=100 → 0.5）；空桶 ratio=0。
+        var filled = series.EnumerateArray()
+            .First(b => b.GetProperty("inputTokens").GetInt64() == 100);
+        Assert.Equal(0.5, filled.GetProperty("cacheHitRatio").GetDouble(), precision: 4);
+        Assert.Equal(0, series[0].GetProperty("cacheHitRatio").GetDouble());
     }
 
     [Fact]
@@ -165,6 +173,8 @@ public sealed class UsageCommandTests : IDisposable
         Assert.Equal("s2", items[0].GetProperty("title").GetString());
         Assert.Equal("s3", items[1].GetProperty("key").GetString());
         Assert.Equal(Localization.CliStrings.UsageDeletedSession, items[1].GetProperty("title").GetString());
+        // item 级缓存命中率（s2: cache=50/input=60 → 0.8333）。
+        Assert.Equal(0.8333, items[0].GetProperty("cacheHitRatio").GetDouble(), precision: 4);
     }
 
     [Fact]
