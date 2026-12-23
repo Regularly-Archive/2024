@@ -137,10 +137,60 @@ public class SqliteTokenUsageStoreTests
         Assert.Equal("s1", bySession[0].Key);
         Assert.Equal("演示会话", bySession[0].Title);
         Assert.Equal("workbuddy/auto", bySession[0].Model);
+        Assert.False(bySession[0].Deleted);
 
         var byProject = await db.Store.TopAsync("project", t0.AddMinutes(-1), t0.AddMinutes(1));
         Assert.Equal("p1", byProject[0].Key);
         Assert.Equal("日常空间", byProject[0].ProjectName);
+        Assert.False(byProject[0].Deleted);
+    }
+
+    [Fact]
+    public async Task Top_Marks_Deleted_When_Join_Misses_But_Table_Exists()
+    {
+        using var db = new TempUsageDatabase();
+        // join 表存在，但用量行挂的 id 不在表内 = 已删除（s2 命中、s3 未命中对照）。
+        db.ExecuteSql("""
+            CREATE TABLE sessions (id TEXT PRIMARY KEY, title TEXT, provider TEXT NOT NULL, model TEXT NOT NULL);
+            CREATE TABLE projects (id TEXT PRIMARY KEY, name TEXT);
+            INSERT INTO sessions VALUES ('s2', NULL, 'workbuddy', 'auto');
+            INSERT INTO projects VALUES ('p1', '日常空间');
+            """);
+        var t0 = new DateTime(2026, 12, 22, 0, 0, 0, DateTimeKind.Utc);
+        await db.Store.AppendAsync(Rec("s2", "workbuddy/auto", "p1", t0, 100, 10, 20, 2));
+        await db.Store.AppendAsync(Rec("s3", "workbuddy/auto", "p9", t0, 50, 5, 0, 1));
+
+        var bySession = await db.Store.TopAsync("session", t0.AddMinutes(-1), t0.AddMinutes(1));
+        Assert.False(bySession[0].Deleted); // s2：在表内但未命名 → 不是 deleted
+        Assert.Null(bySession[0].Title);
+        Assert.Equal("workbuddy/auto", bySession[0].Model);
+        Assert.True(bySession[1].Deleted); // s3：join 未命中 → deleted
+        Assert.Null(bySession[1].Title);
+
+        var byProject = await db.Store.TopAsync("project", t0.AddMinutes(-1), t0.AddMinutes(1));
+        Assert.Equal(2, byProject.Count);
+        Assert.False(byProject[0].Deleted); // p1 命中
+        Assert.True(byProject[1].Deleted);  // p9 未命中
+        Assert.Null(byProject[1].ProjectName);
+    }
+
+    [Fact]
+    public async Task Top_Session_Model_Comes_From_Row_Snapshot_Not_Sessions_Current_Value()
+    {
+        using var db = new TempUsageDatabase();
+        // sessions 表当前值与用量行快照分歧：top 的 model 必须显示行快照（MIN 保证多模型会话取值确定），
+        // 且 /model 切换不追溯改写历史统计的模型标签。
+        db.ExecuteSql("""
+            CREATE TABLE sessions (id TEXT PRIMARY KEY, title TEXT, provider TEXT NOT NULL, model TEXT NOT NULL);
+            INSERT INTO sessions VALUES ('s1', '演示会话', 'workbuddy', 'old-model');
+            """);
+        var t0 = new DateTime(2026, 12, 22, 0, 0, 0, DateTimeKind.Utc);
+        await db.Store.AppendAsync(Rec("s1", "workbuddy/new-model-b", "p1", t0, 100, 10, 20, 2));
+        await db.Store.AppendAsync(Rec("s1", "workbuddy/new-model-a", "p1", t0, 50, 5, 0, 1));
+
+        var bySession = await db.Store.TopAsync("session", t0.AddMinutes(-1), t0.AddMinutes(1));
+        Assert.Equal(1, bySession.Count);
+        Assert.Equal("workbuddy/new-model-a", bySession[0].Model); // MIN(行快照) ≠ sessions 当前值 old-model
     }
 
     [Fact]
@@ -155,11 +205,14 @@ public class SqliteTokenUsageStoreTests
         Assert.Equal("s1", bySession[0].Key);
         Assert.Equal(100, bySession[0].InputTokens);
         Assert.Null(bySession[0].Title);
-        Assert.Null(bySession[0].Model);
+        // model 仍来自行快照 t.model（降级不丢模型口径）；无表可关联不算 deleted。
+        Assert.Equal("m", bySession[0].Model);
+        Assert.False(bySession[0].Deleted);
 
         var byProject = await db.Store.TopAsync("project", t0.AddMinutes(-1), t0.AddMinutes(1));
         Assert.Equal("p1", byProject[0].Key);
         Assert.Null(byProject[0].ProjectName);
+        Assert.False(byProject[0].Deleted);
     }
 
     [Fact]

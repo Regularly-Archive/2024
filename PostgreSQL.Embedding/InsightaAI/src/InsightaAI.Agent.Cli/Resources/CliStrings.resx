@@ -1061,7 +1061,7 @@
   <data name="UsageInvalidLimit" xml:space="preserve">
     <value>--limit must be a positive integer.</value>
   </data>
-  <data name="UsageDeletedSession" xml:space="preserve">
-    <value>(deleted session)</value>
+  <data name="UsageDeletedRowFormat" xml:space="preserve">
+    <value>{0} (deleted)</value>
   </data>
 </root>

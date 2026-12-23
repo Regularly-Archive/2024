@@ -74,12 +74,17 @@ public sealed record TokenUsageTopItem(
     long OutputTokens,
     long CacheHitTokens,
     int Turns,
-    /// <summary>session 维度：会话标题；已删除会话为 null。</summary>
+    /// <summary>session 维度：会话标题（null = 会话未命名或关联不到；是否已删除看 Deleted）。</summary>
     string? Title = null,
-    /// <summary>session 维度：{provider}/{model}（会话当前值）；已删除会话为 null。</summary>
+    /// <summary>session 维度：用量行 model 快照（t.model，恒有值）；与 --by model 分组口径一致。</summary>
     string? Model = null,
-    /// <summary>project 维度：项目名称；未注册/已删除项目为 null。</summary>
-    string? ProjectName = null)
+    /// <summary>project 维度：项目名称（null = 无名称或关联不到；是否已删除看 Deleted）。</summary>
+    string? ProjectName = null,
+    /// <summary>
+    /// 关联表存在但 LEFT JOIN 未命中 = 会话/项目已删除（true）。
+    /// 降级路径（join 表不存在）不算 deleted：无表可关联 ≠ 已删除。
+    /// </summary>
+    bool Deleted = false)
 {
     /// <summary>缓存命中率（input 为 0 时为 0）。</summary>
     public double CacheHitRatio => InputTokens > 0 ? (double)CacheHitTokens / InputTokens : 0;

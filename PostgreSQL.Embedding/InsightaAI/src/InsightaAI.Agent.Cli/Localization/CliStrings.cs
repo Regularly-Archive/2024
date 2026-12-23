@@ -318,5 +318,5 @@ public static class CliStrings
     public static string UsageByOption => Get(nameof(UsageByOption));
     public static string UsageLimitOption => Get(nameof(UsageLimitOption));
     public static string UsageInvalidLimit => Get(nameof(UsageInvalidLimit));
-    public static string UsageDeletedSession => Get(nameof(UsageDeletedSession));
+    public static string UsageDeletedRowFormat => Get(nameof(UsageDeletedRowFormat));
 }

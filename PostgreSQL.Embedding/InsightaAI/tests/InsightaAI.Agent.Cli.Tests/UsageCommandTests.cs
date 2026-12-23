@@ -129,7 +129,7 @@ public sealed class UsageCommandTests : IDisposable
         {
             // 桶形态：time 为桶起点（ISO UTC），无 to 字段（可由 time + 档位推导）。
             Assert.False(b.TryGetProperty("to", out _));
-            Assert.True(b.GetProperty("time").GetString()!.EndsWith("Z"));
+            Assert.EndsWith("Z", b.GetProperty("time").GetString()!);
             sumIn += b.GetProperty("inputTokens").GetInt64();
             sumOut += b.GetProperty("outputTokens").GetInt64();
         }
@@ -157,24 +157,57 @@ public sealed class UsageCommandTests : IDisposable
     }
 
     [Fact]
-    public async Task Top_Session_Uses_Total_Then_Key_And_Distinguishes_Untitled_From_Deleted()
+    public async Task Top_Session_Ranks_By_Total_Then_Key_And_Marks_Deleted()
     {
         SeedSessionAndProjectTables();
-        await SeedAsync("s3", input: 90, output: 20);
+        await SeedAsync("s3", input: 90, output: 20); // s3 不在 sessions 表 = 已删除
         await SeedAsync("s1", input: 100, output: 1);
-        await SeedAsync("s2", input: 60, output: 50);
+        await SeedAsync("s2", input: 60, output: 50); // s2 在表内但无标题
         var (exit, stdout, _) = await InvokeAsync(
             "top --by session --limit 2 --from 2026-12-22 --to 2026-12-22 --json");
         Assert.Equal(0, exit);
         using var doc = JsonDocument.Parse(stdout);
         var items = doc.RootElement.GetProperty("items");
         Assert.Equal(2, items.GetArrayLength());
+        // s2：存在但未命名 → title null + deleted=false；title 不回退 id，key 恒为原始 id。
         Assert.Equal("s2", items[0].GetProperty("key").GetString());
-        Assert.Equal("s2", items[0].GetProperty("title").GetString());
+        Assert.False(items[0].TryGetProperty("title", out _));
+        Assert.False(items[0].GetProperty("deleted").GetBoolean());
+        Assert.Equal("workbuddy/auto", items[0].GetProperty("model").GetString());
+        // s3：已删除 → deleted=true + title null；model 仍来自用量行快照（删除不丢）。
         Assert.Equal("s3", items[1].GetProperty("key").GetString());
-        Assert.Equal(Localization.CliStrings.UsageDeletedSession, items[1].GetProperty("title").GetString());
+        Assert.False(items[1].TryGetProperty("title", out _));
+        Assert.True(items[1].GetProperty("deleted").GetBoolean());
+        Assert.Equal("workbuddy/auto", items[1].GetProperty("model").GetString());
         // item 级缓存命中率（s2: cache=50/input=60 → 0.8333）。
         Assert.Equal(0.8333, items[0].GetProperty("cacheHitRatio").GetDouble(), precision: 4);
+    }
+
+    [Fact]
+    public async Task Top_Project_Marks_Deleted_And_No_Name_When_Project_Missing()
+    {
+        SeedSessionAndProjectTables(); // projects 表只有 p1
+        await SeedAsync("s9", project: "p9"); // 用量行挂在项目 p9（已删除/从未注册）
+        var (exit, stdout, _) = await InvokeAsync(
+            "top --by project --from 2026-12-22 --to 2026-12-22 --json");
+        Assert.Equal(0, exit);
+        using var doc = JsonDocument.Parse(stdout);
+        var item = doc.RootElement.GetProperty("items")[0];
+        Assert.Equal("p9", item.GetProperty("key").GetString());
+        Assert.True(item.GetProperty("deleted").GetBoolean());
+        Assert.False(item.TryGetProperty("projectName", out _));
+    }
+
+    [Fact]
+    public async Task Top_Text_Table_With_Deleted_Row_Does_Not_Fail()
+    {
+        // 渲染冒烟：表格经静态 AnsiConsole 输出（CapturingConsole 不可见），只验证含已删除行时命令不失败。
+        SeedSessionAndProjectTables();
+        await SeedAsync("s3"); // 已删除
+        var (exit, _, stderr) = await InvokeAsync(
+            "top --by session --from 2026-12-22 --to 2026-12-22");
+        Assert.Equal(0, exit);
+        Assert.Equal("", stderr);
     }
 
     [Fact]
@@ -202,6 +235,7 @@ public sealed class UsageCommandTests : IDisposable
         Assert.Equal("s1", item.GetProperty("key").GetString());
         Assert.Equal("演示会话", item.GetProperty("title").GetString());
         Assert.Equal("workbuddy/auto", item.GetProperty("model").GetString());
+        Assert.False(item.GetProperty("deleted").GetBoolean());
         Assert.Equal(100, item.GetProperty("inputTokens").GetInt64());
     }
 
@@ -217,6 +251,7 @@ public sealed class UsageCommandTests : IDisposable
         var item = doc.RootElement.GetProperty("items")[0];
         Assert.Equal("p1", item.GetProperty("key").GetString());
         Assert.Equal("日常空间", item.GetProperty("projectName").GetString());
+        Assert.False(item.GetProperty("deleted").GetBoolean());
     }
 
     [Fact]
@@ -232,6 +267,8 @@ public sealed class UsageCommandTests : IDisposable
         Assert.False(item.TryGetProperty("title", out _));
         Assert.False(item.TryGetProperty("model", out _));
         Assert.False(item.TryGetProperty("projectName", out _));
+        // deleted 是非可空 bool：model 维度 wire 上恒序列化为 false（不省略），desktop 契约以此锁定。
+        Assert.False(item.GetProperty("deleted").GetBoolean());
     }
 
     [Theory]
