@@ -94,7 +94,6 @@ Phase 2 的目标是一句话：**主代理派活后回去干自己的事；活�
 挂载在 `StopDecisionPipeline`：模型自然停止（无 tool call）→ 现有 todo 检查之后、放行之前 → **扫描本会话 endpoint 的 queued 信封**。
 
 **闭环时序（元培拍板收敛：新信封零特殊逻辑）**：
-T0  新信封到达 → 入队 queued（现有 SendAsync，无新机制）
 ```
 T0  新信封到达 → 入队 queued（现有 SendAsync，无新机制）
 T1  turn N 开始：无主动动作——积压经上一轮注入/物化或 resume 消费已在模型上下文
@@ -107,7 +106,6 @@ T5  若 T3 中又派了新异步任务（running）→ 不阻塞停止 → 完�
 新消息从到达（T0）到被处理（T3）**通常**最多延迟一个当前回合：没有调度器、没有唤醒、没有定时器，turn 开始不需要任何新代码——「停止时看一眼队列」就是接起任务的全部机制。**v0.13 修正（Codex M5）**：不承诺硬上限「最多延迟一个回合」——合法超预算批次（见下「反馈长度边界」的索引出口）会按轮次逐步消化，队列清空时点取决于批次大小与注入预算，这是诚实的边界而非缺陷；
 - **机器信封的消费出口（评审补洞）：注入即摘除（Ack）**——但运行中消费**不能直接复用现有 `ReceiveAsync`**（它「写历史 + 签收」一步到底；当前轮 `AgentLoop` 用的是已加载上下文，直接调用会产生「已签收、模型当轮看不到」，走常规上下文追加又会重复落盘——元培 P1-4）。**运行中提交协议（v0.13 五步，Codex M4 补批次原子点）**：
 - 有新信封 → **按 §4.2 三值分流处理**：机器信封（self/system）摘除并合并注入一条 `<system-reminder>`（`Source=follow_up`，机制细分见 §4.6——存储保留、UI 投影过滤、LLM 可见），human 信封物化为 user message；模型接着处理；
-- **机器信封的消费出口（评审补洞）：注入即摘除（Ack）**——但运行中消费**不能直接复用现有 `ReceiveAsync`**（它「写历史 + 签收」一步到底；当前轮 `AgentLoop` 用的是已加载上下文，直接调用会产生「已签收、模型当轮看不到」，走常规上下文追加又会重复落盘——元培 P1-4）。**运行中提交协议（v0.13 五步，Codex M4 补批次原子点）**：
 1. **认领**——准入与轻推预算确定后挂租期；未获预算的信封不认领、留队。**认领前退出的三个边界（v0.13，Codex M4）**：最后一轮（MaxRounds 收尾）、空文本止损、预算耗尽——三者均先于认领退出，不产生新承诺；
 2. **映射**——每个信封固定到持久化 `Message.Id`（两阶段收据固定 id 先例见 Phase 1 handoff 记录 `inbox-handoff-phase1.md` 的收据与终态写入段落，实现见 `HandoffInbox`；n1 修正：原引用误指 §4.2 来源分流）；
 3. **原子提交整批（v0.13 新增，Codex M4）**——会话写锁内：一次固定全批「信封 → Message.Id」映射 → 历史单次落盘，任一封写失败整批不落盘。**半批提交结构性不可能**——逐条提交 + 尾补合并 reminder 的旧方案在中途失败会留下半批历史，废除；
@@ -119,14 +117,13 @@ T5  若 T3 中又派了新异步任务（running）→ 不阻塞停止 → 完�
 - 扫描为空 → 直接放行；
 - **不变量：running 后台任务不阻塞停止**——策略严格只扫 queued 信封；模型派完任务立即停止必须放行，新任务的完成信封由下一 turn 停止或 resume 消费。
 
-**与 todo 轻推的交互（同预算合并）**：todo 清单检查与收件箱扫描共用 `StopDecisionPipeline` 的 Soft 闸门（`_nudgeCount`）。拍板：**聚合为一条合并提醒**——todo pending 清单与信封摘要拼进同一条机制注入（Source 取值规则：含 todo 部分时 = `todo`——轻推是触发本体、信封摘要为搭载内容；纯信封无 todo 时 = `follow_up`。§4.6），共享预算因此成为正确行为（预算耗尽时两者同时放行，不会出现一方饿死另一方）。**路由信息保留（v0.13，Codex m1）**：Source 只承载机制含义
+**与 todo 轻推的交互（同预算合并）**：todo 清单检查与收件箱扫描共用 `StopDecisionPipeline` 的 Soft 闸门（`_nudgeCount`）。拍板：**聚合为一条合并提醒**——todo pending 清单与信封摘要拼进同一条机制注入（Source 取值规则：含 todo 部分时 = `todo`——轻推是触发本体、信封摘要为搭载内容；纯信封无 todo 时 = `follow_up`。§4.6），共享预算因此成为正确行为（预算耗尽时两者同时放行，不会出现一方饿死另一方）。**路由信息保留（v0.13，Codex m1）**：Source 只承载机制含义，不承载路由信息（路由在登记表与信封 payload）。
 
 **不扫描的边界**：MaxRounds / MaxRoundsUnfinished 的强制收尾不触发 follow-up（收尾就是收尾，不让信封把最后一轮拉长）。
 
 ### 4.2 来源语义与两条通道
 
 **三值 origin，「真人物化、机器注入」两通道（元培拍板，v0.9 收紧）**——通道的真正判据是**来源是不是真人且可信**：机器通知一律注入；真人消息经宿主验证后才物化（P1-5 信任模型：`session_send` 的正文由模型编写、用户确认的只是发送动作，长正文仅展示预览——模型可写内容物化为用户气泡 = 错误归因 + 伪造用户输入面）：
-|---|---|---|
 | origin | 本质 | 通道 |
 |---|---|---|
 | `self`（agent 派的任务完成回执） | 系统通知 | **`follow_up` 注入摘要**：type/id/summary 一行，模型按需 `read_file` 读详情（全文是 artifact/子会话内容，本就不适合内联） |
@@ -139,7 +136,7 @@ T5  若 T3 中又派了新异步任务（running）→ 不阻塞停止 → 完�
 
 **信任锚 = 宿主持有的验证注册表，payload 字段只是发送方声明（v0.14，Codex 复核：v0.13 证据链与 `humanVerified` 同放 payload，发送方两个路径读到的都是可填字段，字段一致不能证明可信——判据彻底换位）**：
 
-- **注册表**：desktop 宿主进程持有验证注册表（宿主批准发送时写入 `{envelopeId, sender, contentHash, verifiedAt}`——contentHash 为**物化内容规范化摘要**：参与物化的全部字段（Summary、Body、Refs 描述）的规范化 JSON hash；合法 handoff 可只有 Summary 无 Body、只绑正文字段会漏验，v0.16，Codex 签收轮 M6）；消费路径物化前经 **IPC 实时查询**（形态参照 run IPC ask 通道；**进程身份校验是本设计的新建要求**——现有 `IpcAskChann
+- **注册表**：desktop 宿主进程持有验证注册表（宿主批准发送时写入 `{envelopeId, sender, contentHash, verifiedAt}`——contentHash 为**物化内容规范化摘要**：参与物化的全部字段（Summary、Body、Refs 描述）的规范化 JSON hash；合法 handoff 可只有 Summary 无 Body、只绑正文字段会漏验，v0.16，Codex 签收轮 M6）；消费路径物化前经 **IPC 实时查询**（形态参照 run IPC ask 通道；**进程身份校验是本设计的新建要求**——
 - **绑定三元组**：envelopeId + 发送者 + 物化内容规范化摘要（contentHash，同上）——任一参与物化的字段验证后被改动 = hash 不符 = 降级；
 - **payload 降级**：`humanVerified` / `verifiedAt` / `hostEndpoint` 仅作展示与审计提示，**不作判据**。两个负例：①「字段齐全但注册表无记录」→ 投影注入；②「注册表命中但 hash 不符（任一物化字段改动）」→ 投影注入 + Warning 日志（§9⑥）；
 - **诚实降级**：M-p / 无宿主场景无查询通道 → 一律投影注入，不猜、不缓存（注册表查询是实时一致性来源，缓存 = 把判据降回 payload）；
@@ -156,9 +153,7 @@ T5  若 T3 中又派了新异步任务（running）→ 不阻塞停止 → 完�
 ### 4.3 来源区分
 
 信封新增 `origin` 语义字段（复用 payload 元数据，不改协议），三值：`self` / `system` / `human`。origin 的职责是**消息元数据**（通道选择、审计、desktop 来源展示如 handoff 徽标）：
-- **入队排序键 `enqueuedAt`（v0.13 新增，Codex m2）**：信封入队时由 inbox 写入本地时刻（ISO 8601），与派发侧 `dispatchedAt` 分离。**协议地位（v0.18 明确，deepseek m-2）**：Phase 2 新增信封字段——`Handoff` 构造加参、`IsValid` 放宽为可空校验（缺失时排序回落文件 mtime）、`MaxBytes` 预算重算含此字段；不是既有 `CreatedAt` 的别名（发布构造 ≠ 入队时刻，重试信封二者可差数轮）——完成顺序 ≠ 派发顺序；两条消费路径（§4.1 扫描 / resume）统一按它排序，实现跨类型目录的全局 FIFO。
 Phase 1 中 chat 只对账不消费（reconcileOnly）。follow-up 扫描**对 chat 主代理不开放**（2026-12-16 拍板）：chat 有用户在场，遗留信封靠对账路径（reconcileOnly）已可覆盖；run 通道是异步委托的主场景，先在 run 上把机制跑通，chat 的开放与否等实弹后有真实体感再议。**chat 允许异步派发（`wait=false`）**（§3.3 澄清）：派发动作经终端审批；完成信封由显式 `run --session` 接收或对账兜底（chat 自身 resume 走 reconcileOnly、仅补签收不注入新信封，§3.5）——「允许派发、不开放扫描」组合见 §3.5 能力矩阵。
-- `self`：注入摘要文案——成功「你派出的后台任务完成了」、失败「你派出的后台任务 X 失败了（原因摘要）」；失败是否重派问用户；
 - `system`：注入通知（内联全文，见 §4.2）；
 - `human`：**origin 推导 ≠ 物化准入**——推导只决定「可能的通道」，物化还需宿主验证（§4.2 信任锚：宿主验证注册表 IPC 命中 + 物化内容 hash 匹配）；未验证或查证失败的 human 走带来源标注的投影注入。origin 与 sender 元数据保留供审计与展示；
 - **存量兼容默认推导**：现有同步委托路径发出的完成信封不带 origin——消费侧按 `senderId` 命中**登记表条目**（`taskId`（== invocationId）或 `childSessionId`）推导为 `self`（pi 通道按 `payload.invocationId`（== 登记 taskId）命中登记表——senderId 是 pi 自报 UUID、与 invocationId 不等（代码实证 `CliSubagentDelegationHandler`），childSessionId 又置空，不得按 senderId 反查）；Phase 1 的 handoff 信封（唯一真人转发形态）都是真人消息，缺省推导为 `human`。未知 sender 缺省**按错误代价最小**（§8.5 拍板）：`type=subagent` 不命中登记表 → 保守注入并标注「来源不明的子代理通知」（信息无损，模型 read_file 自查）；`type=handoff` → 维持 human。JSON 反序列化容忍新字段，协议层向前兼容。
@@ -166,8 +161,7 @@ Phase 1 中 chat 只对账不消费（reconcileOnly）。follow-up 扫描**对 c
 **轻推预算归位**：human 物化后模型的响应是正常对话轮，不占 follow-up 轻推预算——`_nudgeCount` 只约束机器类注入（self/system）与 todo 轻推。**计数语义：按 reminder 注入与否计（+1），不按信封数计**——批次含 human 物化不影响计数，纯 human 批次零注入零计数。
 
 ### 4.4 chat 场景（元培拍板：先不做）
-|---|---|---|---|
-Phase 1 中 chat 只对账不消费（reconcileOnly）。follow-up 扫描**对 chat 主代理不开放**（2026-12-16 拍板）：chat 有用户在场，遗留信封靠对账路径（reconcileOnly）已可覆盖；run 通道是异步委托的主场景，先在 run 上把机制跑通，chat 的开放与否等实弹后有真实体感再议。**chat 允许异步派发（`wait=false`）**（§3.3 澄清）：派发动作经终端审批；完成信封由显式 `run --session` 接收或对账兜底（chat 自身 resume 走 reconcileOnly、仅补签收不注入新信封，§3.
+Phase 1 中 chat 只对账不消费（reconcileOnly）。follow-up 扫描**对 chat 主代理不开放**（2026-12-16 拍板）：chat 有用户在场，遗留信封靠对账路径（reconcileOnly）已可覆盖；run 通道是异步委托的主场景，先在 run 上把机制跑通，chat 的开放与否等实弹后有真实体感再议。**chat 允许异步派发（`wait=false`）**（§3.3 澄清）：派发动作经终端审批；完成信封由显式 `run --session` 接收或对账兜底（chat 自身 resume 走 reconcileOnly、仅补签收不注入新信封
 | 完成通知 | harness 发事件，模型捡起对话；通知 **inline 最终结果**（v2.1.7，避免父读全量 transcript 浪费上下文） | ❌ 后台完成**不唤醒**调用者（Issue #15723，公认缺口） | Task 终态结果，`job_output` 唯一结果路径 |
 ### 4.5 异步任务的会话回显（呈现层，元培评审新增）
 | 历史写入 | 派发调用 + 通知 | 派发调用 | 派发调用；子会话独立持久化 |
@@ -178,26 +172,18 @@ Phase 1 中 chat 只对账不消费（reconcileOnly）。follow-up 扫描**对 c
 | 维度 | Claude Code | Codex | DeepSeek Harness |
 |---|---|---|---|
 | 异步默认 | 后台默认，需结果才翻前台 | Cloud 任务异步为设计核心 | continuable background subagents |
-| 完成通知 | harness 发事件，模型捡起对话；通知 **inline 最终结果**（v2.1.7，避免父读全量 transcript 浪费上下文） | ❌ 后台完成**不唤醒**调用者（Issue #15723，公认缺口） | Task 终态结果，`job_output` 唯一结果路径 |
 | 运行中呈现 | 通知事件流 | TUI Ctrl+B 任务列表 / IDE composer 上方面板 | Session panel Subagents 区（activity / token / 时长），外部任务为不可导航叶子 |
-| 历史写入 | 派发调用 + 通知 | 派发调用 | 派发调用；子会话独立持久化 |
 | 子会话查看 | TaskOutput 读全量（教训） | 打开单独线程 | **打开子会话只读 transcript，不为显示 resume Agent**（显示与执行分离） |
 **教训采纳清单**：Claude Code #16789（通知 inline 结果 → 我们的 preview 设计）、#21165（多任务完成只处理第一个 → 整批扫描一次全处理，§4.1）、#78782（通知不对称死锁 → 深度 1 禁止子代理 delegate 已规避）、Codex #15723（后台完成不唤醒 → M-h 唤醒 + 2b 补齐）、DeepSeek continuable 设计（Task/Run/Session 三生命周期分离 → 我们的 taskId / 执行者激活 / childSessionId 分立登记，§5.2 JSON 已同构）。
 **采纳的原则**：① 会话历史只记**权威锚点**，运行中状态是面板/事件投影（三家一致）；② 完成通知必须唤醒消费者（Claude Code 的 harness 事件 vs Codex #15723 反面教材——无宿主时就是我们 §3.5 说的「可达但不衔接」边界）；③ 通知 inline 结果摘要而非全量引用；④ 显示与执行分离（读子会话 ≠ resume 它）。
-### 4.6 注入 Source 枚举细分（协议变更，元培评审）
 **四个时点的呈现设计**：
-**问题**：当前 `MessageSource` 二值（null=用户 / `system_injection`=机制注入），todo 轻推与收件箱 follow-up 共用后者——desktop 渲染与审计过滤想区分两种机制只能解析正文文本（脆弱）。元培评审：单值太模糊。
 1. **派发时**：`wait=false` 的工具调用**立即返回** dispatched 回执——ToolEnd 在派发瞬间收束，这是派发的天然回显，零新机制。两面文案：模型侧 note（"The task runs in the background. Its completion arrives as an inbox message; keep working."——**model-facing，英文**；预期管理：继续干活别等待。用户侧文案见同段卡片，**user-facing，中文**——v0.18 标注，deepseek n-4）；用户侧 CLI 卡片由 EventRenderer **识别 dispatched 状态渲染友好文案**（「后台任务已派发：〈summary〉，完成后将在收件箱通知」），而非 JSON 预览。卡片含 taskId 供模型后续引用（Claude Code 同款）。
-2. **运行中**：进度呈现的锚是 **taskId / childSessionId + 子会话事件流**（评审五轮 Major-1 修正：#34 通道以父 run 的 ToolCallId 为锚——派发 ToolEnd 收束后 CLI `ToolProgressWindow` 即移除条目，晚到事件静默丢弃；M-p 的 detached 执行进程更无通往父 run stdout 的管道，物理不可达）——desktop 活跃任务面板以 **taskId 为键**，数据源为宿主任务注册表（M-h）与子会话事件流 / transcript 尾部（M-p），呈现状态、时长、token（对齐 Cod
-3. **完成时（用户可见性）**：完成信封消费产生的 reminder（`Source=follow_up`，§4.6）在 desktop 回放中**不以用户气泡呈现，但渲染为灰色系统行**（「⚙ 后台任务 X 完成」+ 摘要 + artifact 链接，路由数据凭消息元数据 inboxRefs——§4.1 m1 修正；Source 值只选渲染模板）——desktop 侧 system_injection 的过滤是「不当用户气泡」，灰条是它的正规呈现形态（desktop 侧备查方案直接启用）；human 物化消息本来就是正常气泡。**灰条启用即替换 desktop 现有过滤行为**（`ses
+2. **运行中**：进度呈现的锚是 **taskId / childSessionId + 子会话事件流**（评审五轮 Major-1 修正：#34 通道以父 run 的 ToolCallId 为锚——派发 ToolEnd 收束后 CLI `ToolProgressWindow` 即移除条目，晚到事件静默丢弃；M-p 的 detached 执行进程更无通往父 run stdout 的管道，物理不可达）——desktop 活跃任务面板以 **taskId 为键**，数据源为宿主任务注册表（M-h）与子会话事件流 / transcript 尾部（M-p），呈现状态、时长、token
+3. **完成时（用户可见性）**：完成信封消费产生的 reminder（`Source=follow_up`，§4.6）在 desktop 回放中**不以用户气泡呈现，但渲染为灰色系统行**（「⚙ 后台任务 X 完成」+ 摘要 + artifact 链接，路由数据凭消息元数据 inboxRefs——§4.1 m1 修正；Source 值只选渲染模板）——desktop 侧 system_injection 的过滤是「不当用户气泡」，灰条是它的正规呈现形态（desktop 侧备查方案直接启用）；human 物化消息本来就是正常气泡。**灰条启用即替换 desktop 现有过滤行为**
 4. **查看**：完整结果走 artifact 文件（§3.2 脱敏管线落盘），desktop 从信封引用渲染链接；子会话 transcript 只读打开（DeepSeek 显示/执行分离原则）。
-|---|---|---|
-**教训采纳清单**：Claude Code #16789（通知 inline 结果 → 我们的 preview 设计）、#21165（多任务完成只处理第一个 → 整批扫描一次全处理，§4.1）、#78782（通知不对称死锁 → 深度 1 禁止子代理 delegate 已规避）、Codex #15723（后台完成不唤醒 → M-h 唤醒 + 2b 补齐）、DeepSeek continuable 设计（Task/Run/Session 三生命周期分离 → 我们的 taskId / 执行者激活 / childSessionId 分立登记，§5.2 JSON 已同构）。
-| `follow_up` | 收件箱注入（完成回执摘要 / system 通知 / 未验证 human 投影） | 灰条 + 按 payload origin/正文分文案（⚙ 后台任务 X 完成 / 📩 收到来自 X 的消息 / 🔔 系统通知） |
 ### 4.6 注入 Source 枚举细分（协议变更，元培评审）
 
 **问题**：当前 `MessageSource` 二值（null=用户 / `system_injection`=机制注入），todo 轻推与收件箱 follow-up 共用后者——desktop 渲染与审计过滤想区分两种机制只能解析正文文本（脆弱）。元培评审：单值太模糊。
-- **存量兼容映射（评审六轮修正：双产生者）**：`SystemInjection` 现有**两个**产生者——todo 轻推（`StopDecisionPipeline`）与 resume 收件箱注入块（`HandoffInbox.ReceiveAsync`，Phase 1 已落地，存量 jsonl 已有非 todo 的 `system_injection` 记录）。单字符串无法区分产生者，靠正文嗅探归类是脆弱设计 → 旧值统一映射 **`legacy`**（中性灰条，零机制猜测）；新写入只写 `todo` / `follow_up`。读投影匹配新值集合 + `system_injection`，写投影只写新值；
 **提案（机制级粒度，非消息级——单一 `SubAgentCompleted` 覆盖不了全部注入来源：todo 轻推、system 通知、未验证 handoff 投影都不是「SubAgent 完成」）**：
 - **消费方联动清单（评审六轮补全，三处）**：
 | Source 值 | 机制 | desktop 渲染模板 |
@@ -226,37 +212,31 @@ Phase 1 中 chat 只对账不消费（reconcileOnly）。follow-up 扫描**对 c
 ### 5.2 派发登记表（Phase 2 唯一的新存储）
     "dispatchedAt": "...", "summary": "Review the inbox design",
 异步任务的**会话回显**（派发/运行中/完成在父会话 UI 上如何呈现，且不修改会话历史）是呈现层设计，见 §4.5。
-    "delivery": "pending | published | acked | none",
+    "notifyState": "pending | published | acked | none",
 会话目录新增 `dispatches.json`（原子写。**损坏处置（v0.13 修正，Codex M2）**：fail-loud——对账报告报「登记不可读，N 个已派发承诺状态未知」，要求人工恢复；**不得回落空表**：空表 = 已返回 `dispatched` 的承诺全部蒸发，比崩溃更危险（`SessionTodoStore` 的回落空表语义不适用于登记表）。**并发语义（元培 P1-3）**：登记 / 终态更新 / 清理的全部读改写按会话串行化；**登记锁是独立的短时跨进程文件锁**（会话目录级），不复用 run 会话锁。**锁纪律（v0.15 修正为叶锁规则；v0.14 的绝对「互不嵌套」在主派发路径上不可满足——`AcquireSession` 契约是生命周期锁，run 持会话锁直至退出，而派发登记必须由派发动作在 run 进程内同步完成（§3.1「登记成功落盘后才返回 `dispatched`」），持会话锁期间写登记是构造上必然；pi 验证轮 Major-1）**：登记锁是**叶锁**——① 持登记锁期间不得获取任何其他锁（会话锁 / 信封锁）；② 会话锁持有者可短暂获取登记锁（派发登记、终态回写），登记操作持锁短、用完即放；③ 反向长路径禁止——执行者与对账流不得在持会话锁 / 信封锁时执行登记**复杂读改写**（全表清理、批量迁移）。**批量补登记（v0.18，deepseek m-4）**：一次对账的补登记**攒批**——在**当前会话锁内短提交**（获取登记锁 → 一次性读改写整表 → 释放登记锁，叶锁 ② 语义；一轮对账至多一次全表重写），**不是**退出阶段集中提交（登记应在补齐时点落盘，拖到退出放大丢失窗口）；逐条循环多次持登记锁禁止（v0.19 明确提交时点，Codex 三轮）；**登记表上限（v0.18，deepseek m-5）**：200 条，超限按终态时间 LRU 淘汰已 acked 条目（未 acked 条目不淘汰——派发承诺不蒸发）；**软限语义（v0.19，Codex 三轮）**：满 200 且无可淘汰项时**允许临时超限 + Warning 日志**，不拒绝新派发（拒绝会让 `wait=false` 直接失败，违背「登记成功落盘后才返回 dispatched」的承诺语义）；**单条补写（对账静默补登记）按 ② 的短临界区执行**——run / chat 均持生命周期会话锁进入收件箱处理，禁止单条补写会使矩阵的「静默补登记」无从落地（v0.16 澄清，Codex 签收轮锁路径阻塞）。单向嵌套既有锁下无环、又满足同步登记。信封锁只在 inbox 操作内部获取）：
-```
 ```json
 { "version": 3, "entries": [
 { "taskId": "...", "childSessionId": "...", "adapterKey": "insighta|pi",
-"envelopeId": "<派发时预生成；发布经 §5.2.1 专用通知入口强制使用>",
 "notifyIntent": "envelope | none",
-"dispatchedAt": "...", "summary": "Review the inbox design",
 "execution": "running | completed | failed",
-"delivery": "pending | published | acked | none",
+"notifyState": "pending | published | acked | none",
 "resultArtifact": "<执行终态结果引用，先于发布写入>",
 "publishIntent": { "endpoint": "...", "type": "...", "envelopeId": "...", "taskId": "...", "lastPublishAttemptAt": "...", "attemptCount": 0,
 "businessContentHash": "<Summary/Body/Refs（信封层不可变业务字段）规范化 JSON 摘要，执行者首次发布前冻结>" },
 "executorRef": { "kind": "m-h | m-p", "pid": 0, "processCreatedAt": "...", "instanceId": "<宿主连接 id 或执行进程 GUID>" } } ] }
 ```
 | 态 | 判据 |
-**示例注记（v0.18，deepseek n-8）**：上方 JSON 中 `"execution": "running | completed | failed"` 的竖线是**枚举占位**（合法值三选一），非字面 JSON 值；`publishIntent` 内的 `attemptCount: 0` 才是字面量示例。**执行与送达双轴（元培 P1-2，v0.13 扩展 / v0.14 补强）**：`execution`（子代理任务结果）与 `notifyState`（完成信封投递状态；**v0.19 由 `delivery` 改名**——与 Phase 1 信封协议字段 `Delivery`（"passive"）彻底同名脱钩，deepseek n-2 / Codex 三轮）分离记录。`notifyState` 四值（`none` / `pending` / `published` / `acked`；**工具回执的 `status=dispatched` 是派发承诺态、不是 `notifyState` 的取值**——v0.18 澄清，deepseek n-9）：`none`——`notify_parent=false` 纯后台任务预期无信封，与「发布失败」（pending 卡住）区分，对账不提示。**单调推进（v0.13，Codex M2）**：`pending → published → acked` 单向，消费者先写 `acked`、发布者后到的 `published` 写入被拒绝（Ack 抢跑保护）；**有效收据允许 `pending → acked` 直达**（v0.14，Code
+**示例注记（v0.18，deepseek n-8）**：上方 JSON 中 `"execution": "running | completed | failed"` 的竖线是**枚举占位**（合法值三选一），非字面 JSON 值；`publishIntent` 内的 `attemptCount: 0` 才是字面量示例。**执行与送达双轴（元培 P1-2，v0.13 扩展 / v0.14 补强）**：`execution`（子代理任务结果）与 `notifyState`（完成信封投递状态；**v0.19 由 `delivery` 改名**——与 Phase 1 信封协议字段 `Delivery`（"passive"）彻底同名脱钩，deepseek n-2 / Codex 三轮）分离记录。`notifyState` 四值（`none` / `pending` / `published` / `acked`；**工具回执的 `status=dispatched` 是派发承诺态、不是 `notifyState` 的取值**——v0.18 澄清，deepseek n-9）：`none`——`notify_parent=false` 纯后台任务预期无信封，与「发布失败」（pending 卡住）区分，对账不提示。**单调推进（v0.13，Codex M2）**：`pending → published → acked` 单向，消费者先写 `acked`、发布者后到的 `published` 写入被拒绝（Ack 抢跑保护）；**有效收据允许 `pending → acked` 直达**
 | `pending` | 发布 intent 已记录、队列无信封 |
 **发布链顺序（v0.13 反转，Codex M2）**：执行者 settled 后——脱敏管线 → **`resultArtifact` 落盘 + `execution=completed/failed` 持久化** → 再尝试发布信封（成功后 `notifyState=published`）。**结果先落盘、后通知**：发布失败不再吞噬结果——执行终态与 artifact 已在盘上，对账兜底可读取；执行失败（execution）与交付失败（delivery=pending 无信封）从此正交。登记写失败独立处理：Warning 日志 + 条目留 `running`，交对账兜底（不放进发布 try 块，归因不错位——沿用既有设计）。
 | `acked` | `.done` + 收据 confirmed |
-**执行者探活与待接管（v0.14 新增，Codex 复核 Major；v0.18 按 deepseek M-3 减法重设计）**：pid 复用（操作系统重新分配进程 id）是真实威胁，不得凭 pid 单活判定。探活判定按执行者类型：**M-h = 三元组**——pid 活跃 且 `processCreatedAt` 匹配 且 `instanceId`（宿主连接 id，宿主注册表同时标识宿主实例与排队任务）命中；**M-p = OS 直查**——`Process.GetProcessById(pid)` 成功且 `StartTime` 匹配 `processCreatedAt`（进程已死 → 异常即失联；pid 被新进程复用时 StartTime 不匹配即失联），不依赖执行者自报字段（判据来源 ≠ 被审来源，deepseek M-3）。**心跳文件移除（v0.18，deepseek M-3）**：v0.16 的 M-p 心跳机制（heartbeat 文件 + 新鲜度阈值 + 「探测未知」行）整体删除——心跳是执行者自己写的，失联时留下的恰是最后自述，可信度存疑；其唯一增量覆盖的「活着但卡死」场景处置（人工确认）与失联处置（是否重派）同属用户拍板，**trade-off 显式**：以 OS 直查的单点权威 + 「活着但卡死被误判存活」的残余风险，换掉一个文件格式、两个超时常量与矩阵一行。**待接管窗口**：登记已写、`executorRef` 尚未被执行者写入（派发后执行进程未确认接管即崩溃）→ 状态归「待接管 / 状态未知」——提示「任务可能未启动，是否重新派发」，**不报中断、不报完成**（该窗口报中断是误报，Codex 复核）。**待接管窗口**：登记已写、`executorRef` 尚未被执行者写入（派发后执行进程未确认接管即崩溃）→ 状态归「待接管 / 状态未知」——提示「任务可能未启动，是否重新派发」，**不报中断、不报完成**（该窗口报中断是误报，Codex 复核）。
+**执行者探活与待接管（v0.14 新增，Codex 复核 Major；v0.18 按 deepseek M-3 减法重设计）**：pid 复用（操作系统重新分配进程 id）是真实威胁，不得凭 pid 单活判定。探活判定按执行者类型：**M-h = 三元组**——pid 活跃 且 `processCreatedAt` 匹配 且 `instanceId`（宿主连接 id，宿主注册表同时标识宿主实例与排队任务）命中；**M-p = OS 直查**——`Process.GetProcessById(pid)` 成功且 `StartTime` 匹配 `processCreatedAt`（进程已死 → 异常即失联；pid 被新进程复用时 StartTime 不匹配即失联），不依赖执行者自报字段（判据来源 ≠ 被审来源，deepseek M-3）。**心跳文件移除（v0.18，deepseek M-3）**：v0.16 的 M-p 心跳机制（heartbeat 文件 + 新鲜度阈值 + 「探测未知」行）整体删除——心跳是执行者自己写的，失联时留下的恰是最后自述，可信度存疑；其唯一增量覆盖的「活着但卡死」场景处置（人工确认）与失联处置（是否重派）同属用户拍板，**trade-off 显式**：以 OS 直查的单点权威 + 「活着但卡死被误判存活」的残余风险，换掉一个文件格式、两个超时常量与矩阵一行。**待接管窗口**：登记已写、`executorRef` 尚未被执行者写入（派发后执行进程未确认接管即崩溃）→ 状态归「待接管 / 状态未知」——提示「任务可能未启动，是否重新派发」，**不报中断、不报完成**（该窗口报中断是误报，Codex 复核）。**。
 | `obs:unreadable` | 证据文件损坏 |
 pi 外部通道无 Insighta kernel 子会话：`childSessionId` 置空；**终态证据（v0.13 改造 + v0.14 观察证据定位，Codex M3 复核）**：`agent_settled` 是**观察证据**而非终态判据——现有适配器读到 settled 后还会等待进程退出、检查 abort 与退出码（`CliPiSubagentAdapter`），登记终态以**适配器最终判定**（正常退出且无 abort）确认为准，由执行者在最终判定后写入 `execution` 并落盘 artifact；settled 早于最终判定出现时（进程 settled 后、退出前崩溃）不得预写终态。执行者完全失联、只剩 transcript 时，对账统一提示「发现可读取结果，终态未知」（矩阵与 §5.3 同口径）。pi 任务关联主键统一 `payload.invocationId`（== 登记 taskId；`senderId` 仅兜底证据，不做关联主键）。
 `failed` / `unreadable` 不进对账矩阵——发布终态失败与证据损坏是运维恢复态（人工介入），对账报告如实标注状态、不自动处置。同 ID 重试的「确认同一发布」判定：payload hash 一致才算同一发布确认，**全域命中（仅 id 相同）不算本目标送达**。
 #### 5.2.1 收据证据接口（v0.13 新增，Codex M1；v0.14 判据深化）
-**resume 对账（v0.13 状态迁移矩阵）**：逐条检查登记表，按 执行 × 交付 × 证据 × 执行者存活 四维裁决——
 **固定 ID 的专用通知入口**：预分配 `envelopeId` 此前传不到完成通知——`NotifyParentAsync` 每次自生成新 ID、`SendAsync` 仅接收 passive handoff，预分配 ID 物理流不到信封（Codex 代码核实）。`ILocalInbox` 新增 `PublishDispatchedCompletionAsync(endpoint, envelopeId, payload)`：复用 `SendAsync` 的落盘/幂等内核，接受调用方固定 ID（对照 Phase 1 passive handoff 的调用方指定 ID 路径）。
-| execution | delivery | 队列/收据证据 | 执行者 | 处置 |
 **送达证据查询（六态；v0.16 增接收失败态）**：`GetDeliveryEvidenceAsync(endpoint, type, envelopeId)` 返回**可观察证据**（信封在队 / `.done` / 收据 / `.failed` 标记 / 证据损坏），不返回结论——结论由对账器结合登记表与发布意图解释（v0.14，Codex 复核：查询端不应自行判断发布意图）。**命名归一（v0.18，deepseek M-2）**：六态是观察侧专用集合，实现与文档统一加 `obs:` 前缀（`obs:pending` / `obs:published` / `obs:acked` / `obs:failed` / `obs:recv_failed` / `obs:unreadable`），下表与矩阵沿用前缀写法（v0.18；v0.19 登记轴改名 `notifyState` 后，观察态与登记轴、信封字段三层名称完全分开，「同名不同物」整体消解——deepseek n-2 同步闭）：
-| running | pending | 无信封 | 存活（M-h 注册表 / M-p pid 探测） | **不打扰**（任务进行中；v0.13 修复：不再误报中断） |
 | 态 | 判据 |
 |---|---|
 | `obs:pending` | 队列无信封、无收据、无终态标记——是否构成 pending 由调用方结合登记 intent 解释（收件箱侧无可观察 intent 载体：收据仅含 `{Version, EnvelopeId, Endpoint, MessageId, Received}`；查询端不自行判断发布意图，与「返回可观察证据」原则一致，v0.15 修正，pi 验证轮 Minor-2） |
@@ -274,8 +254,7 @@ pi 外部通道无 Insighta kernel 子会话：`childSessionId` 置空；**终�
 - 分离后独立完成的 pi 任务**可以救回**：pi 进程独立存活写完子会话文件，对账时发现终态 → 读取汇报。这是登记对账方案优于「纯放弃」的关键收益。
 | execution | 送达观察态（obs:*） | 执行者 | 处置 |
 |---|---|---|---|
-| running | 无信封、无收据 | 存活（M-h 三元组全命中；M-p 三元组全命中 **且心跳新鲜**——心跳仅 M-p 定义） | **不打扰**（任务进行中） |
-| running | 无信封、无收据 | 探测未知（身份字段匹配但心跳过期 / 缺失，**仅 M-p**；pid 复用即 processCreatedAt 不匹配 → 不在此行，走下方失联行） | **人工确认**（进程可能卡死——不报中断、不报完成，与 §5.2 心跳规则同口径；v0.17 判据互斥化，Codex 二轮签收） |
+| running | 无信封、无收据 | 存活（M-h 三元组全命中；M-p OS 直查命中——pid 活跃且 StartTime 与 `processCreatedAt` 匹配，v0.18 M-3） | **不打扰**（任务进行中） |
 | running | 无信封、无收据 | 待接管（executorRef 缺失） | 「任务可能未启动，是否重新派发」（v0.14） |
 | running | 无信封、无收据 | 失联 + pi settled 证据 | 「疑似完成待读取」（观察证据，终态以最终判定为准） |
 | running | 无信封、无收据 | 失联 + 无终态证据 | 中断：「是否重派」（决策权在用户，不自动续跑） |
@@ -288,7 +267,7 @@ pi 外部通道无 Insighta kernel 子会话：`childSessionId` 置空；**终�
 | failed | obs:pending 观察态（无信封无收据） | — | 失败残留：「是否重派」（评审四轮补漏） |
 | failed | obs:published 观察态（信封在队列） | — | 「任务失败但通知已排队」，提示接起后按失败处理 |
 | failed | obs:acked 观察态（失败通知已消费） | — | 静默补登记，不提示（失败通知已读、重提示无意义；v0.16，Codex 签收轮新问题） |
-| 任意 | obs:recv_failed 观察态（接收侧拒绝落盘） | — | 「通知送达失败」：报告 + 问是否重发。**与行序裁决的关系（v0.18 修正，deepseek M-2）**：recv_failed 是独立观察态列值，与 published 排队行的观察态**互斥**——「优先于」旧表述指「不被排队行抢先」（v0.16b，pi 验证轮 B），在「首行命中即裁决」下行序天然成立，删去歧义措辞。**重发状态转换（v0.18 重设计，deepseek m-1 硬伤：v0.17 的 `{原id}-r{n}` 派生 id 违反 26 位 ULID 约束——`UlidLength=26` 且接收侧按文件名前 26 字符截断会截回原 id，幂等去重命中旧记录，重发静默失效）**：用户确认重发 → **新 ULID 信封 + payload `resendOf` 指回原 id** 重新入队（26 位合法空间，`IsValid` 无需放宽），原 `.failed` 信封移 `.done` 归档保留失败记录——幂等逻辑对新 ID 天然放行（原 ID `.failed` 直接返回的现状不变），审计链经 `resendOf` 完整可溯。**簿记（v0.17b，pi 复核 N3）**：重发时登记条目 `envelopeId` / `publishIntent.envelopeId` **同步更新为新 ID**（否则原 ID 归档后六态查询落 obs:pending 观察态 → 三合一行重复打扰、诱导二次重发）；`businessContentHash` 快照沿用（内容未变）；**重发上限**：`resendOf` 链深 ≤3（防无限重发，v0.18，deepseek n-5），超限只报告不提供重发选项；重发信封收据独立记录 |
+| 任意 | obs:recv_failed 观察态（接收侧拒绝落盘） | — | 「通知送达失败」：报告 + 问是否重发。**与行序裁决的关系（v0.18 修正，deepseek M-2）**：recv_failed 是独立观察态列值，与 published 排队行的观察态**互斥**——「优先于」旧表述指「不被排队行抢先」（v0.16b，pi 验证轮 B），在「首行命中即裁决」下行序天然成立，删去歧义措辞。**重发状态转换（v0.18 重设计，deepseek m-1 硬伤：v0.17 的 `{原id}-r{n}` 派生 id 违反 26 位 ULID 约束——`UlidLength=26` 且接收侧按文件名前 26 字符截断会截回原 id，幂等去重命中旧记录，重发静默失效）**：用户确认重发 → **新 ULID 信封 + payload `resendOf` 指回原 id** 重新入队（26 位合法空间，`IsValid` 无需放宽），原 `.failed` 信封移 `.done` 归档保留失败记录——幂等逻辑对新 ID 天然放行（原 ID `.failed` 直接返回的现状不变），审计链经 `resendOf` 完整可溯。**簿记（v0.17b，pi 复核 N3）**：重发时登记条目 `envelopeId` / `publishIntent.envelopeId` **同步更新为新 ID**（否则原 ID 归档后六态查询落 obs:pending 观察态 → 三合一行重复打扰、诱导二次重发）；`businessContentHash` 快照沿用（内容未变）；**重发上限**：`resendOf` 链深 ≤3（防无限重发，v0.18，deepseek n-5），超限只报告不提供重发选项；重发信封收据独立记录 |。**重发中断恢复（v0.19，Codex 三轮）**：重发多次写入由登记 `resendTarget: <新ULID>` 意图先行标记驱动幂等收尾——「新信封已入队、登记尚未切换」中断按标记收尾，不二次生成 ULID（§9⑪）；
 1. ~~chat 主代理是否开放 follow-up 扫描~~ 已拍板：先不做（§4.4）。
 **接收侧失败区分（v0.14，Codex 复核 Major）**：接收侧拒绝落盘的 `.failed`（`HandoffInbox` 接收入口）意味着信封**曾发布**——观察态为独立 `recv_failed`（矩阵专属行处置——若归并 published，会被排队行抢先命中，v0.16b，pi 验证轮 B）、提示「通知送达失败」，**不得报成「从未送达」**；发布侧终态失败（无对应信封落盘）才是「发布失败残留」。两者证据来源不同（接收侧标记 vs 发布意图无对应信封），矩阵按观察态自然区分。
 3. ~~后台并发闸门上限~~ 已拍板：沿用 4（2026-12-16，§3.2）。
@@ -297,11 +276,8 @@ pi 外部通道无 Insighta kernel 子会话：`childSessionId` 置空；**终�
 **矩阵匹配顺序**：按行序自上而下、首行命中即裁决（v0.14 重构后 completed / failed 已拆行，无吞行）。
 7. ~~重复物化的幂等锚点~~ 已拍板（2026-12-17）：**来源标注内嵌信封 id**——`[xxx 的微信消息 · <id>]`，兼作幂等锚与对账锚（resume 对账可顺带回答「这条处理过没有」）。
 **登记更新失败隔离**与**坏收据隔离**维持既有设计：登记写失败独立处理（不进发布 try 块）；对账在 `ReceiveAsync` 之前独立执行，不被 malformed receipt 阻断（Phase 1 fail-loud 维持）。
-### 5.3 语义边界
-10. ~~`humanVerified` 的宿主确认机制~~ 已拍板（2026-12-17）：**desktop IPC 宿主为可信输入面**——宿主发起的 handoff 发送时标记 `humanVerified`（用户亲自操作 = 可信），`session_send` 模型转发与存量信封不标记 → 走投影注入，desktop 标记上线后自然升级物化。**v0.13 强化（Codex M6）**：标记升级为可持久化核查的证据链（验证记录 + 身份绑定 + 缺证据降级投影），见 §4.2。
-- 遗留通知**跟着会话走**：在哪个会话派的活，哪个会话负责问。新会话不背旧会话的账。
+10. ~~`humanVerified` 的宿主确认机制~~ 已拍板（2026-12-17）：**desktop IPC 宿主为可信输入面**——human 标记降级为发送方声明，判据 = 宿主验证注册表（IPC 实时查询 + 物化内容 hash 绑定），见 §4.2。
 - 真孤儿（子进程也被杀）：子会话无终态 → 对账报告「中断」→ 用户决定重派。静默丢失的任务在登记表里仍可见，不静默。
-- 分离后独立完成的 pi 任务**可以救回**：pi 进程独立存活写完子会话文件，对账时发现终态 → 读取汇报。这是登记对账方案优于「纯放弃」的关键收益。**口径统一（v0.14，Codex 复核 M3）**：transcript 可读但无适配器最终判定时，对账提示统一为「发现可读取结果，终态未知」（与 §5.2 矩阵同口径），不猜终态。
 
 ## 6. 路线：2b / 2c（本文不实现）
 
@@ -319,16 +295,11 @@ pi 外部通道无 Insighta kernel 子会话：`childSessionId` 置空；**终�
 
 ## 8. 开放问题（需拍板）
 
-1. ~~chat 主代理是否开放 follow-up 扫描~~ 已拍板：先不做（§4.4）。
 2. ~~follow-up 注入摘要 vs 全文~~ 已消解（§4.2 分流拍板：human 全文直进历史、self/system 注入，无需二选一）。
-3. ~~后台并发闸门上限~~ 已拍板：沿用 4（2026-12-16，§3.2）。
 4. ~~登记 `dispatches.json` 的保留策略~~ 已定（评审 M3 联动）：终态条目**必须保留**（发布失败后的唯一恢复通道），滚动清理仅清已通知确认的旧条目，保留近 10 条防膨胀。
-5. ~~未知 sender 缺省推导原则~~ 已拍板（2026-12-17）：**按错误代价最小选默认**——`type=subagent` 且不命中登记表 → 保守注入并标注「来源不明的子代理通知」（信息无损，模型 read_file 自查）；`type=handoff` 不命中 → 维持 human（Phase 1 兼容）。
 6. ~~混合批次的 reminder 位置~~ 已拍板（2026-12-17）：**置尾**——物化按 FIFO 逐条就位在前，合并 reminder 收尾作「本批次工作清单」，列出全部待处理项（机器项带摘要行，human 项带一行指引「已入史见上文，待回复」）。
-7. ~~重复物化的幂等锚点~~ 已拍板（2026-12-17）：**来源标注内嵌信封 id**——`[xxx 的微信消息 · <id>]`，兼作幂等锚与对账锚（resume 对账可顺带回答「这条处理过没有」）。
 8. ~~后台任务持有者模型的实施顺序~~ 已拍板（2026-12-17）：**M-h desktop 宿主持有优先**（常驻宿主天然管理生命周期，2c 终局前置），M-p detached 执行进程为 run 直跑兜底（desktop 已有 channel-watch / bridge 基础）。
 9. ~~默认 run 的 follow-up 扫描装配~~ 已拍板（2026-12-17）：**follow-up 强制开启**——派发能力与扫描装配绑定（能力原子性：能派发就必能接住完成信封），`enable_stop_check` 只控制 todo 轻推，不再约束收件箱扫描。**v0.14 限定（Codex 复核 Minor；v0.15 补点名）**：总则限定为**支持异步的主 run**（§3.5 矩阵 M-h / M-p 行，run FullAccess Hard 档行同属强制装配范围）——chat 允许派发但无扫描（§4.4），交付由显式 `run --session` 承接（§3.5），不违背能力原子性；chat FullAccess 无终端审批钩子（`ChatApplication` FullAccess 分支），派发行为与 Default 一致（§3.5 执行者归属）。
-10. ~~`humanVerified` 的宿主确认机制~~ 已拍板（2026-12-17）：**desktop IPC 宿主为可信输入面**——宿主发起的 handoff 发送时标记 `humanVerified`（用户亲自操作 = 可信），`session_send` 模型转发与存量信封不标记 → 走投影注入，desktop 标记上线后自然升级物化。**v0.14 重设计（Codex 复核 M6 not-resolved；v0.15 同步术语）**：payload 标记降级为发送方声明，判据 = 宿主验证注册表（IPC 实时查询 + 物化内容 hash 绑定），见 §4.2。
 **AutoGen 分层印证**：消息（模型可见）与事件（宿主消费）分离是我们既有决策（#34 过程文本不进会话历史、SystemInjection 落盘与 LLM 投影分离）的业界同构，坚持不变。
 ## 9. 测试与验收
 ---
@@ -338,7 +309,7 @@ pi 外部通道无 Insighta kernel 子会话：`childSessionId` 置空；**终�
 - **④ follow-up**：模型停止 + 收件箱有信封 → 注入一次 → 处理 → 再停放行（复用 StopDecisionPipeline 测试骨架）；空收件箱零注入；MaxRounds 收尾不注入；**todo 轻推与收件箱同 turn 双触发 → 合并为一条提醒**；**派发后立即停止 → 必须放行**（running 不阻塞停止不变量）；**human 信封物化** → user message 入史（原文完整 + `[来源]` 标注、无 Source 标记）→ 信封摘除 + 收据 → 模型正常响应且不占轻推预算；**system 通知注入** → 内联全文（短通知）；**机器信封注入即摘除** → 队列清空、下一 turn 停止零重复注入（reminder 入史可回查）；**FIFO 顺序** → 多信封按到达序注入/物化；**origin 缺省推导** → self 锚登记
 - **⑤ kill 交错（正序语义，envelopeId 证据链；v0.13 随发布链反转更新）**：kill 于「信封发布前」→ 终态与 artifact **已落盘**（先持久化后发布）+ `notifyState=pending` + 队列无信封 → 对账报「已完成未送达，是否读取结果」（不再依赖进程存活猜测）；kill 于「信封发布后」→ 队列有 envelopeId 信封 → 报「已完成，通知待处理」；`delivery=acked` → 对账静默（已送达）；固定 ID 由专用通知入口保证（§5.2.1），同 ID 重试以发布意图四元组 + 规范化摘要判「确认同一发布」（v0.15 同步，pi 验证轮 Nit-1）。
 - **⑥ 并发登记（元培 P1-3，v0.13 补强）**：两任务并发派发/同时终态更新 → 串行化后两份承诺都不丢（互相覆盖即失败）；`notifyState`/`execution` 双轴状态迁移矩阵断言；**Ack 抢跑**——消费者先 acked、发布者后到的 published 写入被拒（单调推进，Codex M2）；**登记锁独立且为叶锁**——持登记锁期间不获取任何其他锁；会话锁持有者可短暂获取登记锁，反向**长路径**禁止（§5.2 锁纪律叶锁规则，v0.15/16），不复用 run 会话锁。
-- **⑦ 对账**：登记表 + 半途子会话 → resume 报告中断；**执行者仍存活** → 不报中断（running/pending + 存活证据，v0.13 M2 修复误报）；pi 独立完成 → resume 可读结果（终态证据 fixture 用**实际部署版本**的原生会话锁定——stdout 事件流不能证明 JSONL 落盘，Codex M3）；执行者失联只剩 transcript → 「发现可读取结果，终态未知」降级提示；损坏 `dispatches.json` **fail-loud**——对账报「N 个承诺状态未知」，不再回落空表（v0.13 M2 反转）；**human 双条件** → 未验证 human 走投影注入（不物化）、宿主验证注册表命中且物化内容 hash 匹配才物化（元培 P1-5 + Codex 复核 M6：**payload 标记不作判据**——注册表无
+- **⑦ 对账**：登记表 + 半途子会话 → resume 报告中断；**执行者仍存活** → 不报中断（running/pending + 存活证据，v0.13 M2 修复误报）；pi 独立完成 → resume 可读结果（终态证据 fixture 用**实际部署版本**的原生会话锁定——stdout 事件流不能证明 JSONL 落盘，Codex M3）；执行者失联只剩 transcript → 「发现可读取结果，终态未知」降级提示；损坏 `dispatches.json` **fail-loud**——对账报「N 个承诺状态未知」，不再回落空表（v0.13 M2 反转）；**human 双条件** → 未验证 human 走投影注入（不物化）、宿主验证注册表命中且物化内容 hash 匹配才物化（元培 P1-5 + Codex 复核 M6：**payload 标记不作判据**
 - **⑧ 呈现层（§4.5）**：dispatched 卡片友好文案（EventRenderer 识别 + 非 JSON 预览）；灰条呈现（desktop 回放由过滤替换为灰条）；实时事件同 MessageId（human 物化实时事件 + 回放 sourceId 判重幂等）；CLI 晚到 progress 事件静默丢弃不异常。
 - **⑨ 实弹**：IPC run 双任务——wait=false 派发 pi → 主代理继续干第二件事 → pi 完成信封落盘 → resume/follow-up 消费 → 结果可读。
 - **⑩ v0.14 阻塞验收（Codex 首轮 + 处置复核两轮，合入前必过项）**：① 发布失败——终态 + artifact 已落盘 → 提示读取结果；**区分「发布者仍在发布」与「确已失败」**，覆盖「发布成功、登记仍 pending」组合（v0.14）；② Ack 抢跑——迟到 published 写入被拒；**有效收据允许 pending→acked 直达**；覆盖「收据已确认、`.done` 未改名」崩溃窗口（v0.14）；③ 执行者存活——M-h 三元组全命中 / M-p OS 直查命中（pid 活跃 + StartTime 匹配）→ 零误报中断；补 **pid 复用**（OS 直查 StartTime 不匹配 → 失联）、**待接管**（executorRef 缺失 → 「可能未启动」）两样本（「探测未知」样本随心跳机制移除；验收同步 v0.19，Codex 三轮）；④ 半批提交——提交中断整批不落盘，重放零重复零丢失；补「已提交 → 半签收 → **压缩** → 重启」组合——batch manifest 幂等判据生效、零重复注入（v0.14）；⑤ 合法超限队首——索引行注入 + 全文可读 + 队列不滞留；补**未验证 human 长正文**（投影超限同样外置）与**签收后跨重启回查**（收据路径可读，v0.14）；⑥ 真人标记无证明——**字段齐全但注册表无记录**、**注册表命中但物化内容 hash 不符**两负例 → 投影注入（v0.14 信任锚重设计）；⑦ Source 上线门——**门关闭期零新值行产生**（旧端精确匹配实现下「旧端读新值安全」物理不可达，验收条件改为门控两侧）+ **门开启后新版读取端正确识别**；压缩重写旧行 Source 值原样保留（v0.14 改写，Codex 复核 not-resolved → 修复）；⑧ 受限宿主——夹具同时放 queued 新信封与待补签收 claim：--profile reconcileOnly **补签收保留**（对账修复非消费）但**零新消费**（不注入、不移出非收据项）；内部子代理零接触（v0.14 明确语义）；⑨ FIFO——跨类型批次、派发序与完成序相反 → 两消费路径同序；补**存量 v1 信封混排**（enqueuedAt 可空 → mtime 回退键，v0.19 统一，Codex 三轮）与**同刻并列**（envelopeId 字典序兜底）样本（v0.14）；⑩ origin 缺省推导——pi 样本必须用**会话 UUID ≠ invocationId**（senderId 反查必不命中，验证 payload.invocationId 主键，v0.14）。
@@ -358,11 +329,7 @@ pi 外部通道无 Insighta kernel 子会话：`childSessionId` 置空；**终�
 
 **业界警示（LangGraph）**：节点重放要求副作用幂等前置——我们「不自动重放」的拍板恰好避开了这个坑；未来若引入任何重放机制，须先解决工具调用幂等。
 
-**AutoGen 分层印证**：消息（模型可见）与事件（宿主消费）分离是我们既有决策（#34 过程文本不进会话历史、SystemInjection 落盘与 LLM 投影分离）的业界同构，坚持不变。
 
 ---
-
-*由 Insighta 起草于 2026-12-16，评审流程：pi-coder 六轮 → 元培人工评审四轮 → explorer 业界对照*
-
 
 *由 Insighta 起草于 2026-12-16，评审流程：pi-coder 六轮 → 元培人工评审四轮 → explorer 业界对照*
