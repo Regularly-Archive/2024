@@ -108,30 +108,38 @@ public sealed class SqliteTokenUsageStore : ITokenUsageStore
         CancellationToken cancellationToken = default)
     {
         if (limit <= 0) throw new ArgumentOutOfRangeException(nameof(limit));
-        // join 列统一别名为 join_title / join_model：session 带出 title + provider/model 拼接，
+        // join 列统一别名为 join_title / join_model / join_hit：session 带出 title + 行快照 model，
         // project 把 name 放 join_title（命令层按维度取名），读取用 GetOrdinal 不依赖列序。
+        // join_hit = 关联表的 id 是否命中（LEFT JOIN miss → 0）。显式判据，不再从 model 是否为 null 反推。
+        // join_model 用 MIN(t.model)：model 不在 GROUP BY，裸列会让跨 /model 切换的会话取任意行，MIN 保证确定。
         var (column, joinSql, extraCols, extraGroup, joinTable) = dimension switch
         {
             "session" => ("session_id",
                 "LEFT JOIN sessions s ON s.id = t.session_id",
-                ", s.title AS join_title, CASE WHEN s.provider IS NULL OR s.provider = '' THEN s.model ELSE s.provider || '/' || s.model END AS join_model",
-                ", s.title, s.provider, s.model", "sessions"),
-            "model" => ("model", "", ", NULL AS join_title, NULL AS join_model", "", (string?)null),
+                ", s.title AS join_title, MIN(t.model) AS join_model, (s.id IS NOT NULL) AS join_hit",
+                ", s.title", "sessions"),
+            "model" => ("model", "", ", NULL AS join_title, NULL AS join_model, 0 AS join_hit",
+                "", (string?)null),
             "project" => ("project_id",
                 "LEFT JOIN projects p ON p.id = t.project_id",
-                ", p.name AS join_title, NULL AS join_model", ", p.name", "projects"),
+                ", p.name AS join_title, NULL AS join_model, (p.id IS NOT NULL) AS join_hit",
+                ", p.name", "projects"),
             _ => throw new ArgumentException($"Unsupported dimension '{dimension}'.", nameof(dimension))
         };
 
         await using var connection = new SqliteConnection(_connectionString);
         await connection.OpenAsync(cancellationToken);
 
-        // 缺 join 表（临时库 / 旧库只有 token_usages）时降级为无 join：key 分组照常，title/model/name 为 null。
+        // 缺 join 表（临时库 / 旧库只有 token_usages）时降级为无 join：key 分组照常，
+        // title/projectName 为 null；model 仍来自行快照（t.model 同样取 MIN，与正常路径口径一致）；
+        // join_hit 恒 0（无表可关联）。joinTable 置 null：降级后的 deleted 恒 false（无表可关联 ≠ 已删除）。
+        // join_model 列对 project 维度是死列（命令层只取 join_title），仅为 SELECT 形状统一。
         if (joinTable is not null && !await TableExistsAsync(connection, joinTable, cancellationToken))
         {
             joinSql = "";
-            extraCols = ", NULL AS join_title, NULL AS join_model";
+            extraCols = ", NULL AS join_title, MIN(t.model) AS join_model, 0 AS join_hit";
             extraGroup = "";
+            joinTable = null;
         }
 
         await using var command = connection.CreateCommand();
@@ -161,18 +169,24 @@ public sealed class SqliteTokenUsageStore : ITokenUsageStore
         var ordTurns = reader.GetOrdinal("turns");
         var ordTitle = reader.GetOrdinal("join_title");
         var ordModel = reader.GetOrdinal("join_model");
+        var ordHit = reader.GetOrdinal("join_hit");
         while (await reader.ReadAsync(cancellationToken))
         {
             // project_id 为 NULL 时归「无项目」组（空字符串稳定展示）。
             var key = reader.IsDBNull(ordKey) ? "" : reader.GetString(ordKey);
             var title = reader.IsDBNull(ordTitle) ? null : reader.GetString(ordTitle);
             var model = reader.IsDBNull(ordModel) ? null : reader.GetString(ordModel);
+            // Deleted：join 表存在但本次 LEFT JOIN 未命中（会话/项目已被删除）——
+            // 与「降级无 join 表」区分开，后者 join_hit 恒 0 但不算 deleted（见 ITokenUsageStore 注释）。
+            var joinHit = reader.GetInt64(ordHit) != 0;
+            var deleted = joinTable is not null && !joinHit;
             items.Add(new TokenUsageTopItem(key,
                 reader.GetInt64(ordInput), reader.GetInt64(ordOutput),
                 reader.GetInt64(ordCache), reader.GetInt32(ordTurns),
                 Title: dimension == "session" ? title : null,
                 Model: dimension == "session" ? model : null,
-                ProjectName: dimension == "project" ? title : null));
+                ProjectName: dimension == "project" ? title : null,
+                Deleted: deleted));
         }
         return items;
     }

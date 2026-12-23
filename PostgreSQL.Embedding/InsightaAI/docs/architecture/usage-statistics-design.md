@@ -96,7 +96,7 @@ CREATE INDEX IF NOT EXISTS idx_token_usages_project  ON token_usages(project_id,
 设计要点：
 
 - **project_id 行内快照**而非查询期 join sessions 表：turn 时刻的项目归属即事实，会话此后改绑项目不追溯篡改历史统计；同时省掉 legacy 会话（无 ProjectId，靠路径回查）的查询期歧义（`SessionsCommand.cs:624` 的兼容逻辑不进统计路径）。
-- **会话删除不级联删除用量行**（决策点 D2）：用量行不含任何正文内容，保留不影响隐私面；删除会话后 Top-by-session 该行仍参与统计（title 显示为已删除会话 id 或「已删除」）。R2 的统计完整性优先于严格级联。
+- **会话删除不级联删除用量行**（决策点 D2）：用量行不含任何正文内容，保留不影响隐私面；删除会话后 Top-by-session 该行仍参与统计：join 未命中 → `deleted=true`、title 为 null，JSON 的 `key` 恒为原始会话 id；CLI 文本表格显示本地化占位（`{id} (deleted)`）。项目删除同理（`deleted=true` + `projectName` null）。R2 的统计完整性优先于严格级联。
 - **无 retention 清理（v1）**：一行 ~200B，日均百 turn 量级下年增 <10MB；retention 策略记为后续可选项。
 - **无 user_id 列（决策点 D8）**：sessions 表含 user_id 并按其过滤，但用量统计是本地单用户设施；为最小 schema 显式声明单用户假设，未来多用户需求出现时再加列迁移。
 
@@ -176,15 +176,16 @@ insighta usage top --by session|model|project [--from <ts>] [--to <ts>]
   "series": [ { "time": "2026-12-22T08:00:00.0000000Z", "inputTokens": 0, "outputTokens": 0,
                 "cacheHitTokens": 0, "cacheHitRatio": 0.0, "turns": 0, "rounds": 0 } ] }
 
-// top --by session（join sessions 表取 title/model 投影；join 失败（已删除）回退 "已删除会话"。
-// title/model 是 sessions 表当前值而非行级快照——会话内 /model 切换后 model 显示最新值，
-// 与行级 model 快照可能不同；desktop 展示层语义以「会话当前属性」理解）
+// top --by session（join sessions 表取 title 投影；model 取用量行 MIN(t.model) 快照——与 --by model
+// 分组口径一致，且会话删除后不丢。deleted=true：关联表存在但 LEFT JOIN 未命中（已删除）；
+// 降级路径（sessions 表不存在）deleted=false。title 为 null 时不回退 id——key 恒为原始 id；
+// JSON 中 null 字段直接省略输出（WhenWritingNull），desktop 以字段缺席理解 null）
 { "version": 1, "dimension": "session",
   "items": [ { "key": "<sessionId>", "title": "...", "model": "...",
                "inputTokens": 0, "outputTokens": 0, "cacheHitTokens": 0,
-               "cacheHitRatio": 0.0, "turns": 0 } ] }
-// --by project：key=projectId，关联到项目时另含 projectName
-// --by model：key=model 字符串
+               "cacheHitRatio": 0.0, "turns": 0, "deleted": false } ] }
+// --by project：key=projectId，关联到项目时另含 projectName；同上 deleted
+// --by model：key=model 字符串，deleted 恒为 false（非可空 bool，wire 上不省略）
 ```
 
 - **`rounds`**（v8 更名，原 `llmCalls`）：主循环每个 round 恰好一次主模型 LLM 调用，turn 行的 rounds 字段即调用次数——turn 粒度不丢调用次数（元培关切）；辅助调用次数不在（D6 预留）。v8 起 JSON 直接暴露 `rounds`，与 CLI 文本/库表列名一致，desktop 不需要维护两套名词。
@@ -206,7 +207,7 @@ insighta usage top --by session|model|project [--from <ts>] [--to <ts>]
 - **注册**：`UsageCommand` 类（构造器接 `IServiceScopeFactory`），`Program.cs` 注册 `rootCommand.AddCommand(UsageCommand.Create(scopeFactory))`；`--json` 输出选项与 `SessionsCommand` 同构（camelCase / `WriteIndented` / `UnsafeRelaxedJsonEscaping` / ignore null）。
 - **时间解析**：`--from/--to` 纯日期（`yyyy-MM-dd`）按 UTC 日界解析（from=00:00:00Z、to=23:59:59.9999999Z）；其余输入经 `DateTimeOffset.TryParse` + `AssumeUniversal|AdjustToUniversal`——无偏移时间戳（`2026-12-22T09:00:00`）按 **UTC** 解释（不静默落本机时区），带显式偏移的按其偏移换算；非法输入 → stderr + exit 1（`--json` 只用于成功投影）。缺省：from=当日 UTC 00:00、to=当前 UTC 时刻。
 - **summary**：`--project/--session` 直接传 `SummaryAsync` 同名过滤参数；`--bucket` 字符串原样传（`15min|1h|1d|1w|1mo`，store 内做白名单校验）；结果投影为 §6.2 JSON 信封（totals / series / top items 均带 `cacheHitRatio`）；文本模式用 Spectre 表格输出 totals + 序列（`--bucket` 未指定时只输出 totals）。`Σseries == totals` 由 store 查询结构保证，命令层不重复计算。
-- **top**：`--by` 三值映射 store 的 dimension `session|model|project`，`--limit` 默认 10 传 `TopAsync`。**join 实现在 store 侧**（v6 修订，替换早期「命令层经 ISessionStore/IProjectStore join」方案——ISessionStore 不进公共容器，且同库同文件直接 SQL join 更简单）：`TopAsync` 按维度 `LEFT JOIN sessions/projects` 取 title / `{provider}/{model}` / name，列别名 `join_title/join_model`，读取用 `GetOrdinal` 不依赖列序；**缺 join 表时降级**为无 join 查询（`TableExistsAsync` 检查 sqlite_master——临时库/旧库只有 token_usages 也能跑），title/model/name 为 null。会话未命名时用会话 ID 作为标题，关联不到会话时显示「已删除会话」。
+- **top**：`--by` 三值映射 store 的 dimension `session|model|project`，`--limit` 默认 10 传 `TopAsync`。**join 实现在 store 侧**（v6 修订，替换早期「命令层经 ISessionStore/IProjectStore join」方案——ISessionStore 不进公共容器，且同库同文件直接 SQL join 更简单）：`TopAsync` 按维度 `LEFT JOIN sessions/projects` 取 title / name，列别名 `join_title/join_model`，另取 `join_hit = (s.id IS NOT NULL)`（关联表命中判据，不靠 model 是否为 null 反推）；session 维度的 `model` 取用量行 `MIN(t.model)` 快照（不再拼 `{provider}/{model}` 当前值——与 `--by model` 分组口径一致，会话删除后不丢；MIN 使跨 /model 切换会话的取值确定而非任意行）；读取用 `GetOrdinal` 不依赖列序。**缺 join 表时降级**为无 join 查询（`TableExistsAsync` 检查 sqlite_master——临时库/旧库只有 token_usages 也能跑），title/name 为 null、`deleted` 恒 false（无表可关联 ≠ 已删除）、model 仍取 MIN(t.model)。`deleted` = join 表存在但未命中（会话/项目已删除）；title/projectName 为裸值或 null（null 即 wire 上省略字段），**不塞占位符**——占位符随语言变、desktop 无法判定，JSON 的 `key` 恒为原始 id（会话未命名 `title` 也为 null，看 `deleted` 区分）。CLI 文本表格对 `deleted` 行显示本地化占位（`{0} (deleted)` / `{0}（已删除）`，`UsageDeletedRowFormat`）。
   - 输出 JSON 信封 `{version, dimension, items}`；文本模式 Spectre 表格。
 - **测试（已兑现清单，PR-2 处置 commit 起生效）**：
   - 命令契约（`UsageCommandTests`，Cli.Tests）：temp 库 + 注入 store——JSON 信封 version、camelCase 字段名、`Σseries == totals`、top 三维度 join 投影（session 的 title/model、project 的 projectName、model 无 join 字段）、无偏移时间解析、并列排序、标题回退、方括号渲染、非法 bucket/维度/limit/时间/区间倒置一律 exit 1 + stderr。
@@ -244,7 +245,7 @@ insighta usage top --by session|model|project [--from <ts>] [--to <ts>]
 | # | 决策 | 状态/结论 |
 |---|---|---|
 | D1 | 采集粒度 turn vs LLM 请求 | **已拍板：turn**（§3.2 框架；rounds 字段保留主循环调用次数） |
-| D2 | 会话删除是否级联删用量行 | **不级联**（保留统计完整性） |
+| D2 | 会话删除是否级联删用量行 | **不级联**（保留统计完整性）；Top 对已删除行给 `deleted=true` + 裸 id，CLI 文本显示 `{id} (deleted)` |
 | D3 | 「当日」日界 | **UTC**；CLI 仅作缺省兜底（desktop 显式传 UTC 时间戳），DB 存 UTC；桶也统一 UTC 对齐 |
 | D4 | usage 缺失（流式未返回）记 0 的不可区分问题 | v1 **维持 0 并文档标注**，与待办 #8 联动后续解决 |
 | D5 | 是否提供 config 关闭项（如 `usage_tracking`） | **默认开、暂不暴露开关**（本地写入无隐私外发面；有需求再加） |

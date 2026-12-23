@@ -1064,7 +1064,7 @@
   <data name="UsageInvalidLimit" xml:space="preserve">
     <value>--limit 必须是正整数。</value>
   </data>
-  <data name="UsageDeletedSession" xml:space="preserve">
-    <value>（已删除会话）</value>
+  <data name="UsageDeletedRowFormat" xml:space="preserve">
+    <value>{0}（已删除）</value>
   </data>
 </root>

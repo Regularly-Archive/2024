@@ -246,14 +246,16 @@ public sealed class UsageCommand
             var store = scope.ServiceProvider.GetRequiredService<ITokenUsageStore>();
             var items = await store.TopAsync(by, from, to, limit);
 
-            // join 投影由 store 的 SQL 完成（同库 LEFT JOIN sessions/projects）；命令层只补占位符。
+            // join 投影由 store 的 SQL 完成（同库 LEFT JOIN sessions/projects）；命令层只做 JSON 投影。
+            // JSON 契约：title/projectName 为裸值或 null（不塞占位符——占位符随语言变，desktop 无法判定），
+            // deleted 是显式 flag；key 恒为原始 id，UI 自拼 "xxxx (deleted)" 或本地化文案。
             var enriched = items.Select(item => new UsageTopItem(
                 item.Key,
-                by == "session" ? item.Title ?? (item.Model is null ? CliStrings.UsageDeletedSession : item.Key) : null,
+                item.Title,
                 item.Model,
                 item.ProjectName,
                 item.InputTokens, item.OutputTokens, item.CacheHitTokens,
-                Math.Round(item.CacheHitRatio, 4), item.Turns)).ToList();
+                Math.Round(item.CacheHitRatio, 4), item.Turns, item.Deleted)).ToList();
 
             var doc = new UsageTopDocument(1, by, enriched);
             if (json)
@@ -280,8 +282,20 @@ public sealed class UsageCommand
             foreach (var item in enriched)
             {
                 var cells = new List<string> { item.Key };
-                if (by == "session") { cells.Add(item.Title ?? ""); cells.Add(item.Model ?? ""); }
-                else if (by == "project") { cells.Add(item.ProjectName ?? ""); }
+                // 文本表格：已删除行显示本地化 "xxxx (deleted)"（id 恒可见，不丢归属）。
+                if (by == "session")
+                {
+                    cells.Add(item.Deleted
+                        ? CliStrings.Format("UsageDeletedRowFormat", item.Key)
+                        : item.Title ?? item.Key);
+                    cells.Add(item.Model ?? "");
+                }
+                else if (by == "project")
+                {
+                    cells.Add(item.Deleted
+                        ? CliStrings.Format("UsageDeletedRowFormat", item.Key)
+                        : item.ProjectName ?? "");
+                }
                 cells.Add(item.InputTokens.ToString("N0"));
                 cells.Add(item.OutputTokens.ToString("N0"));
                 cells.Add(item.CacheHitTokens.ToString("N0"));
@@ -351,4 +365,5 @@ public sealed record UsageTopItem(
     long OutputTokens,
     long CacheHitTokens,
     double CacheHitRatio,
-    int Turns);
+    int Turns,
+    bool Deleted = false);
