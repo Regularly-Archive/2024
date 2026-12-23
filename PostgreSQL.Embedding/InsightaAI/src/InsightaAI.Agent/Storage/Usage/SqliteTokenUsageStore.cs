@@ -108,16 +108,18 @@ public sealed class SqliteTokenUsageStore : ITokenUsageStore
         CancellationToken cancellationToken = default)
     {
         if (limit <= 0) throw new ArgumentOutOfRangeException(nameof(limit));
+        // join 列统一别名为 join_title / join_model：session 带出 title + provider/model 拼接，
+        // project 把 name 放 join_title（命令层按维度取名），读取用 GetOrdinal 不依赖列序。
         var (column, joinSql, extraCols, extraGroup, joinTable) = dimension switch
         {
             "session" => ("session_id",
                 "LEFT JOIN sessions s ON s.id = t.session_id",
-                ", s.title, CASE WHEN s.provider IS NULL OR s.provider = '' THEN s.model ELSE s.provider || '/' || s.model END",
+                ", s.title AS join_title, CASE WHEN s.provider IS NULL OR s.provider = '' THEN s.model ELSE s.provider || '/' || s.model END AS join_model",
                 ", s.title, s.provider, s.model", "sessions"),
-            "model" => ("model", "", ", NULL, NULL", "", (string?)null),
+            "model" => ("model", "", ", NULL AS join_title, NULL AS join_model", "", (string?)null),
             "project" => ("project_id",
                 "LEFT JOIN projects p ON p.id = t.project_id",
-                ", p.name, NULL", ", p.name", "projects"),
+                ", p.name AS join_title, NULL AS join_model", ", p.name", "projects"),
             _ => throw new ArgumentException($"Unsupported dimension '{dimension}'.", nameof(dimension))
         };
 
@@ -128,15 +130,17 @@ public sealed class SqliteTokenUsageStore : ITokenUsageStore
         if (joinTable is not null && !await TableExistsAsync(connection, joinTable, cancellationToken))
         {
             joinSql = "";
-            extraCols = ", NULL, NULL";
+            extraCols = ", NULL AS join_title, NULL AS join_model";
             extraGroup = "";
         }
 
         await using var command = connection.CreateCommand();
         command.CommandText = $"""
             SELECT t.{column} AS k,
-                   COALESCE(SUM(t.input_tokens), 0), COALESCE(SUM(t.output_tokens), 0),
-                   COALESCE(SUM(t.cache_hit_tokens), 0), COUNT(*)
+                   COALESCE(SUM(t.input_tokens), 0) AS input,
+                   COALESCE(SUM(t.output_tokens), 0) AS output,
+                   COALESCE(SUM(t.cache_hit_tokens), 0) AS cache,
+                   COUNT(*) AS turns
                    {extraCols}
             FROM token_usages t
             {joinSql}
@@ -150,14 +154,22 @@ public sealed class SqliteTokenUsageStore : ITokenUsageStore
 
         var items = new List<TokenUsageTopItem>();
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        var ordKey = reader.GetOrdinal("k");
+        var ordInput = reader.GetOrdinal("input");
+        var ordOutput = reader.GetOrdinal("output");
+        var ordCache = reader.GetOrdinal("cache");
+        var ordTurns = reader.GetOrdinal("turns");
+        var ordTitle = reader.GetOrdinal("join_title");
+        var ordModel = reader.GetOrdinal("join_model");
         while (await reader.ReadAsync(cancellationToken))
         {
             // project_id 为 NULL 时归「无项目」组（空字符串稳定展示）。
-            var key = reader.IsDBNull(0) ? "" : reader.GetString(0);
-            var title = reader.IsDBNull(5) ? null : reader.GetString(5);
-            var model = reader.IsDBNull(6) ? null : reader.GetString(6);
+            var key = reader.IsDBNull(ordKey) ? "" : reader.GetString(ordKey);
+            var title = reader.IsDBNull(ordTitle) ? null : reader.GetString(ordTitle);
+            var model = reader.IsDBNull(ordModel) ? null : reader.GetString(ordModel);
             items.Add(new TokenUsageTopItem(key,
-                reader.GetInt64(1), reader.GetInt64(2), reader.GetInt64(3), reader.GetInt32(4),
+                reader.GetInt64(ordInput), reader.GetInt64(ordOutput),
+                reader.GetInt64(ordCache), reader.GetInt32(ordTurns),
                 Title: dimension == "session" ? title : null,
                 Model: dimension == "session" ? model : null,
                 ProjectName: dimension == "project" ? title : null));
@@ -198,20 +210,25 @@ public sealed class SqliteTokenUsageStore : ITokenUsageStore
         DateTime from, DateTime to, string bucket,
         string? projectId, string? sessionId, CancellationToken ct)
     {
-        // 全部按 UTC 对齐：created_at 为 UTC "O" 字符串，strftime('%s', ...) 得 UTC epoch 秒。
-        // 不用 unixepoch()（3.38+ 才有）；不用本地时区，桶边界/返回区间均为 UTC。
-        var utcDate = "date(created_at)";
-        var (bucketExpr, stepSql, toBucketExpr, fromBucketExpr) = bucket switch
+        // UTC "O" 定长。分桶只读到分钟/日期，避免 SQLite 时间函数把 7 位小数舍入到下一秒。
+        // 三处共用同一表达式，WHERE 仍按原始时间戳比较，保留 tick 精度并使用索引。
+        var stepSql = bucket switch
         {
-            "15min" or "1h" => MakeFixedBucket(bucket == "15min" ? 900 : 3600),
-            "1d" => (utcDate, "date(b, '+1 day')", "date($toBucket)", "date($from)"),
-            "1w" => (
-                $"date({utcDate}, '-' || ((CAST(strftime('%w', {utcDate}) AS INT) + 6) % 7) || ' days')",
-                "date(b, '+7 days')",
-                $"date(date($toBucket), '-' || ((CAST(strftime('%w', $toBucket) AS INT) + 6) % 7) || ' days')",
-                $"date(date($from), '-' || ((CAST(strftime('%w', $from) AS INT) + 6) % 7) || ' days')"),
-            "1mo" => ($"date({utcDate}, 'start of month')", "date(b, '+1 month')",
-                      "date($toBucket, 'start of month')", "date($from, 'start of month')"),
+            "15min" => "datetime(b, '+15 minutes')",
+            "1h" => "datetime(b, '+1 hour')",
+            "1d" => "datetime(b, '+1 day')",
+            "1w" => "datetime(b, '+7 days')",
+            "1mo" => "datetime(b, '+1 month')",
+            _ => throw new ArgumentException($"Unsupported bucket '{bucket}'.", nameof(bucket))
+        };
+
+        string BucketOf(string value) => bucket switch
+        {
+            "15min" => $"substr({value}, 1, 10) || ' ' || substr({value}, 12, 3) || printf('%02d:00', CAST(substr({value}, 15, 2) AS INTEGER) / 15 * 15)",
+            "1h" => $"substr({value}, 1, 10) || ' ' || substr({value}, 12, 2) || ':00:00'",
+            "1d" => $"datetime(substr({value}, 1, 10))",
+            "1w" => $"datetime(substr({value}, 1, 10), '-6 days', 'weekday 1')",
+            "1mo" => $"datetime(substr({value}, 1, 10), 'start of month')",
             _ => throw new ArgumentException($"Unsupported bucket '{bucket}'.", nameof(bucket))
         };
 
@@ -219,11 +236,10 @@ public sealed class SqliteTokenUsageStore : ITokenUsageStore
         await connection.OpenAsync(ct);
         await using var command = connection.CreateCommand();
         // 桶序列由 from/to 决定（不由首行/末行决定）；行侧必须保留 [from,to] 过滤（过滤先行）。
-        // 固定桶 b 为 UTC 秒刻度整数字符串；日历桶 b 为 YYYY-MM-DD 日期字符串。
-        var isFixed = bucket is "15min" or "1h";
+        var bucketExpr = BucketOf("created_at");
         command.CommandText = $$"""
             WITH RECURSIVE bounds(lo, hi) AS (
-              SELECT {{fromBucketExpr}}, {{toBucketExpr}}
+              SELECT {{BucketOf("$from")}}, {{BucketOf("$to")}}
             ),
             buckets(b) AS (
               SELECT lo FROM bounds
@@ -243,41 +259,27 @@ public sealed class SqliteTokenUsageStore : ITokenUsageStore
             )
             SELECT buckets.b,
                    COALESCE(agg.input, 0), COALESCE(agg.output, 0),
-                   COALESCE(agg.cache_hit, 0), COALESCE(agg.turns, 0), COALESCE(agg.calls, 0)
-            FROM buckets LEFT JOIN agg ON agg.b = buckets.b
+                   COALESCE(agg.cache_hit, 0), COALESCE(agg.turns, 0), COALESCE(agg.calls, 0),
+                   {{stepSql}} AS next_bucket
+            FROM buckets LEFT JOIN agg USING (b)
             ORDER BY buckets.b ASC;
             """;
         BindRange(command, from, to, projectId, sessionId);
-        // 闭区间 [from,to]：桶序列的 hi 用 to-1tick，避免 to 正好落在桶起点时多生成一个仅含边界瞬间的空桶；
-        // 行过滤仍用原始 $to（含端点），两者不冲突。
-        command.Parameters.AddWithValue("$toBucket", to.AddTicks(-1).ToString("O", CultureInfo.InvariantCulture));
+
+        static DateTime ParseBucket(string value) => DateTime.ParseExact(value, "yyyy-MM-dd HH:mm:ss",
+            CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal);
 
         var results = new List<TokenUsageBucket>();
         await using var reader = await command.ExecuteReaderAsync(ct);
         while (await reader.ReadAsync(ct))
         {
-            DateTime bucketStartUtc, bucketEndUtc;
-            if (isFixed)
-            {
-                // strftime('%s') 返回 UTC epoch 秒（字符串整数）。
-                var epochSeconds = long.Parse(reader.GetString(0), CultureInfo.InvariantCulture);
-                bucketStartUtc = DateTimeOffset.FromUnixTimeSeconds(epochSeconds).UtcDateTime;
-                bucketEndUtc = bucketStartUtc.AddSeconds(bucket == "15min" ? 900 : 3600);
-            }
-            else
-            {
-                // 日历桶 key 为 UTC 日期字符串 YYYY-MM-DD，按 UTC（offset=0）构造。
-                var utcDateOnly = DateOnly.ParseExact(reader.GetString(0), "yyyy-MM-dd", CultureInfo.InvariantCulture);
-                var utcStart = new DateTimeOffset(utcDateOnly.ToDateTime(TimeOnly.MinValue), TimeSpan.Zero);
-                bucketStartUtc = utcStart.UtcDateTime;
-                bucketEndUtc = bucket switch
-                {
-                    "1d" => utcStart.AddDays(1).UtcDateTime,
-                    "1w" => utcStart.AddDays(7).UtcDateTime,
-                    "1mo" => utcStart.AddMonths(1).UtcDateTime,
-                    _ => throw new InvalidOperationException()
-                };
-            }
+            var bucketStartUtc = ParseBucket(reader.GetString(0));
+            // 闭区间：to 恰为桶起点时，保留命中该时刻的行；不额外输出空的零宽尾桶。
+            if (bucketStartUtc == to && from < to && reader.GetInt32(4) == 0)
+                continue;
+
+            // 最后一个桶可能超出 SQLite 日期上界，此时直接裁剪到 to。
+            var bucketEndUtc = reader.IsDBNull(6) ? to : ParseBucket(reader.GetString(6));
 
             // 首尾桶展示区间裁剪到 [from, to]，中间桶保持完整桶边界（§6.1）。
             var displayStart = bucketStartUtc < from ? from : bucketStartUtc;
@@ -287,16 +289,6 @@ public sealed class SqliteTokenUsageStore : ITokenUsageStore
                 reader.GetInt32(4), reader.GetInt32(5)));
         }
         return results;
-    }
-
-    /// <summary>固定桶：strftime('%s') 得 UTC epoch 秒，整除桶长；SQL 兼容 3.35 以下。</summary>
-    private static (string BucketExpr, string StepSql, string ToBucketExpr, string FromBucketExpr) MakeFixedBucket(
-        int seconds)
-    {
-        var tick = $"CAST(strftime('%s', created_at) AS INTEGER) / {seconds} * {seconds}";
-        return (tick, $"b + {seconds}",
-            $"CAST(strftime('%s', $toBucket) AS INTEGER) / {seconds} * {seconds}",
-            $"CAST(strftime('%s', $from) AS INTEGER) / {seconds} * {seconds}");
     }
 
     private static string RangeWhere(string? projectId, string? sessionId)

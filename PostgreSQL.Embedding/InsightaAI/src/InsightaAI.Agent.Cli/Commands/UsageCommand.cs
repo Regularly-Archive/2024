@@ -3,8 +3,6 @@ using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using InsightaAI.Agent.Cli.Localization;
-using InsightaAI.Agent.Storage.Projects;
-using InsightaAI.Agent.Storage.Sessions;
 using InsightaAI.Agent.Storage.Usage;
 using Microsoft.Extensions.DependencyInjection;
 using Spectre.Console;
@@ -157,6 +155,7 @@ public sealed class UsageCommand
     {
         value = DateTime.SpecifyKind(fallback, DateTimeKind.Utc);
         if (string.IsNullOrWhiteSpace(text)) return true;
+        text = text.Trim();
 
         // 纯日期 yyyy-MM-dd：from = 当日 00:00:00Z，to = 当日 23:59:59.9999999Z（§6.1）。
         if (DateTime.TryParseExact(text, "yyyy-MM-dd", CultureInfo.InvariantCulture,
@@ -168,8 +167,11 @@ public sealed class UsageCommand
             return true;
         }
 
+        // 统一 UTC 口径（§6.1）：AssumeUniversal 让无偏移时间戳（"2026-12-22T09:00:00"）按 UTC
+        // 解释，而非静默落回本机时区；带显式偏移的输入仍按其偏移换算。
         if (DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture,
-                DateTimeStyles.AllowWhiteSpaces, out var dto))
+                DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal
+                | DateTimeStyles.AllowWhiteSpaces, out var dto))
         {
             value = dto.UtcDateTime;
             return true;
@@ -198,7 +200,7 @@ public sealed class UsageCommand
             var table = new Table().Border(TableBorder.Rounded);
             table.AddColumn("Metric");
             table.AddColumn("Value");
-            table.AddRow("Range (UTC)", $"{FormatTime(doc.Range.From)} ~ {FormatTime(doc.Range.To)}");
+            table.AddRow("Range (UTC)", $"{doc.Range.From} ~ {doc.Range.To}");
             table.AddRow("Input tokens", doc.Totals.InputTokens.ToString("N0"));
             table.AddRow("Output tokens", doc.Totals.OutputTokens.ToString("N0"));
             table.AddRow("Cache hit tokens", doc.Totals.CacheHitTokens.ToString("N0"));
@@ -219,7 +221,7 @@ public sealed class UsageCommand
                 series.AddColumn("LLM calls");
                 foreach (var b in doc.Series)
                 {
-                    series.AddRow(FormatTime(b.From), FormatTime(b.To),
+                    series.AddRow(b.From, b.To,
                         b.InputTokens.ToString("N0"), b.OutputTokens.ToString("N0"),
                         b.CacheHitTokens.ToString("N0"), b.Turns.ToString(), b.LlmCalls.ToString());
                 }
@@ -246,7 +248,7 @@ public sealed class UsageCommand
             // join 投影由 store 的 SQL 完成（同库 LEFT JOIN sessions/projects）；命令层只补占位符。
             var enriched = items.Select(item => new UsageTopItem(
                 item.Key,
-                by == "session" ? item.Title ?? CliStrings.UsageDeletedSession : null,
+                by == "session" ? item.Title ?? (item.Model is null ? CliStrings.UsageDeletedSession : item.Key) : null,
                 item.Model,
                 item.ProjectName,
                 item.InputTokens, item.OutputTokens, item.CacheHitTokens, item.Turns)).ToList();
@@ -282,7 +284,7 @@ public sealed class UsageCommand
                 cells.Add(item.OutputTokens.ToString("N0"));
                 cells.Add(item.CacheHitTokens.ToString("N0"));
                 cells.Add(item.Turns.ToString());
-                table.AddRow([.. cells]);
+                table.AddRow(cells.Select(Markup.Escape).ToArray());
             }
             AnsiConsole.Write(table);
             return 0;
@@ -293,8 +295,6 @@ public sealed class UsageCommand
             return 1;
         }
     }
-
-    private static string FormatTime(string iso) => iso;
 }
 
 /// <summary>usage summary --json 投影契约（camelCase 字段名由测试锁定）。</summary>

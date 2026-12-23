@@ -667,10 +667,20 @@ public class CliConfig
             {
                 // 模型标签的 provider 部分来自 models.json 键（唯一权威）：两个厂商提供同一
                 // model_id 时各自 key 不同，绝不按 ModelId 反查（会张冠李戴）。
+                // 畸形 key（空段如 "p/"、"/m"）只跳过填充，不让整个 config 加载硬失败——
+                // 手改 models.json 一个坏 key 不应导致 CLI 全体不可用（§7.1）。
                 foreach (var (modelRef, entry) in models)
                 {
-                    if (modelRef.Contains('/'))
+                    if (!modelRef.Contains('/'))
+                        continue;
+                    try
+                    {
                         entry.ProviderId = ParseModelReference(modelRef).ProviderName;
+                    }
+                    catch (InvalidOperationException)
+                    {
+                        entry.ProviderId = null;
+                    }
                 }
                 config.Models = models;
             }

@@ -216,11 +216,9 @@ public class Agent : IDisposable
     /// </summary>
     public async Task FlushAgentEventHooksAsync()
     {
-        IFlushableAgentHook[] flushable;
-        lock (_agentHooks)
-        {
-            flushable = _agentHooks.OfType<IFlushableAgentHook>().ToArray();
-        }
+        // 钩子注册（AddAgentHook）与触发遍历均无锁（单线程假设，同其余 hook 集合纪律），
+        // 此处读集合保持一致；drain 只读快照，不要求额外同步。
+        var flushable = _agentHooks.OfType<IFlushableAgentHook>().ToArray();
 
         foreach (var hook in flushable)
         {

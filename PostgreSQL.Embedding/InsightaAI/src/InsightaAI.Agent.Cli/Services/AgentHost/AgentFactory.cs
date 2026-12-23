@@ -319,12 +319,10 @@ public sealed class AgentFactory : IAgentFactory
         }
 
         // token 用量采集：框架内 hook + store，CLI 宿主仅在此装配。
-        // 模型标签取 models.json 键 "{provider}/{modelId}"（用户感知的模型身份），与 Provider 无关。
+        // 模型标签使用已解析的 provider 和实际 modelId。
         if (_tokenUsageStore is not null && !string.IsNullOrWhiteSpace(options.SessionId))
         {
-            var modelLabel = string.IsNullOrWhiteSpace(agentConfig.Provider)
-                ? agentConfig.Model
-                : $"{agentConfig.Provider}/{agentConfig.Model}";
+            var modelLabel = BuildModelLabel(agentConfig.Provider, agentConfig.Model);
             agent.AddAgentHook(new TokenUsageRecorderAgentHook(
                 _tokenUsageStore,
                 options.SessionId,
@@ -334,6 +332,17 @@ public sealed class AgentFactory : IAgentFactory
         }
 
         return agent;
+    }
+
+    /// <summary>
+    /// 用户感知的模型标签 "{provider}/{modelId}"；provider 缺失（手工构造的 ModelEntry /
+    /// 旧调用方）时退化为裸 modelId。禁止按 ModelId 反查 provider（多厂商同 modelId 会张冠李戴）。
+    /// </summary>
+    public static string BuildModelLabel(string? provider, string model)
+    {
+        if (string.IsNullOrWhiteSpace(model))
+            throw new ArgumentException("Model id must not be empty.", nameof(model));
+        return string.IsNullOrWhiteSpace(provider) ? model : $"{provider}/{model}";
     }
 
     /// <summary>
@@ -567,6 +576,7 @@ public sealed class AgentFactory : IAgentFactory
                 ? Math.Min(profileMaxTokens, cliMaxTokens)
                 : profile.MaxTokens ?? cliDefaults.MaxTokens,
             MaxToolRounds = Math.Min(profile.MaxToolRounds, cliDefaults.MaxToolRounds),
+            Provider = cliDefaults.Provider,
             UserId = cliDefaults.UserId,
             WorkingDirectory = cliDefaults.WorkingDirectory,
             DenyRules = cliDefaults.DenyRules,

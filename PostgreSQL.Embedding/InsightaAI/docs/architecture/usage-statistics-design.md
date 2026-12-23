@@ -148,21 +148,18 @@ insighta usage top --by session|model|project [--from <ts>] [--to <ts>]
 ```
 
 - **区间只有 `--from/--to` 一种形态**（元培拍板 v4 定名：CLI 不做预设枚举与互斥语义）。`--period today|7d` 这类预设由 desktop 侧换算成时间戳传入；CLI 缺省值 = 当日 UTC（00:00 UTC → 当前时刻），仅为终端人类用户兜底，desktop 永远显式传参。
-- **时区语义（v7：桶统一 UTC）**：`--from/--to` 传纯日期（如 `2026-12-22`）按 **UTC 日界**解析——from = 当日 00:00 UTC、to = 当日 23:59:59.999 UTC；带时区偏移的 ISO 8601 时间戳（如 `2026-12-22T09:00:00+08:00`）按其自带偏移解析为 UTC 后查询。区间语义 **含 from、含 to**（闭区间）。本地「今日」由 desktop 先换算成 UTC 时间戳再传入。
+- **时区语义（v7：桶统一 UTC）**：`--from/--to` 传纯日期（如 `2026-12-22`）按 **UTC 日界**解析——from = 当日 00:00 UTC、to = 当日 23:59:59.9999999 UTC；带时区偏移的 ISO 8601 时间戳（如 `2026-12-22T09:00:00+08:00`）按其自带偏移解析为 UTC 后查询。区间语义 **含 from、含 to**（闭区间）。本地「今日」由 desktop 先换算成 UTC 时间戳再传入。
 - **`--bucket` 时序序列（元培拍板：五档）**：`15min | 1h | 1d | 1w | 1mo`。**拼写纪律**：分钟用 `min`、月用 `mo`——`m` 同时是 minute 和 month 的惯用缩写（`15m` 已把 `m` 钉死为分钟），五档共存时 `1m` 自相矛盾，一律不用。
   - **对齐点（v7 统一 UTC，避免本地时区/Julian/Unix 反复换算错误）**：`15min/1h` 对 UTC 整点/15 分边界；`1d` 对 UTC 日界 00:00；`1w` 对 **UTC ISO 周（周一 00:00）**；`1mo` 对 **UTC 自然月首日 00:00**。`series[].from/to` 均为 UTC，本地展示由 desktop 层处理。
   - **空桶填零**输出连续时间轴，desktop 免补零；桶数 < 2 时序列退化为单点，desktop 自行降级为纯 totals 展示（不视为错误）。
   - **Σseries == totals**（契约测试锁定）；月级趋势直接用 `1mo` 序列，desktop 不再自行聚合。
   - **小窗口 × 大桶的冲突策略（v4 拍板，核心原则：过滤先行、桶裁剪到窗口）**：桶是分组维度、窗口是过滤维度，两者正交——
     1. **过滤先行**：所有行先按 `[from, to]` 闭区间过滤，桶聚合只覆盖窗口内的行。窗口外的行即使落在同一桶里也不计入（例：from=00:10、to=00:50、bucket=1h，00:05 的行不计入 00:00 桶）。
-    2. **桶序列裁剪到窗口**：生成的桶序列由 `[from, to]` 决定，不由首行/末行决定——桶键覆盖 `from` 的桶为第一桶、覆盖 `to` 的桶为最后一桶。上例只有一个桶 `[00:00,01:00)`，其 `series[].from/to` 输出**裁剪后的有效区间** `[00:10,00:50)`（而非桶的原始 `[00:00,01:00)`），避免 desktop 显示超出所选窗口的时间轴。首尾桶展示区间裁剪、中间桶保持完整。
-    3. **窗口窄于桶**：不报错、不扩窗、不拒答——退化为一个桶，直接输出（若 desktop 判定桶数 < 2 则按前述降级为纯 totals 展示）。
-    4. **窗口跨多个桶**：正常多桶输出，首尾桶裁剪、中间桶完整。
-    5. **自洽保证**：因为过滤先于分组，Σseries 恒等于 totals，与小窗口场景无关（契约测试用窄窗口断言）。
-  - **SQL 实现（2026-12-22 实测，Python sqlite3 3.35.5）**：五档全部 SQL 下推 GROUP BY，无内存分桶——
-    - `15min/1h`：`CAST(strftime('%s', created_at) AS INTEGER) / N * N` 整除分桶。`strftime('%s')` 返回 UTC epoch 秒，兼容 SQLite 3.35 以下；**不用 `unixepoch()`**（3.38+）也**不用 `julianday()`**（儒略日秒刻度与 Unix 秒换算易错，UTC 化后无必要）。
-    - `1d`：`date(created_at)`；`1w`：`date(date(created_at), '-' || ((CAST(strftime('%w', date(created_at)) AS INT)+6)%7) || ' days')`（`%w` 周日=0，+6 mod 7 回退到周一）；`1mo`：`date(created_at, 'start of month')`。全部 UTC。
-    - 空桶填充用 `WITH RECURSIVE` 生成桶序列 + `LEFT JOIN` + `COALESCE(SUM(...),0)`；固定桶按 `+900/+3600` 秒推进，日历桶按 `date(b, '+1 month')` / `+7 days` 逐桶推进（月长不等，不能乘法）。**桶序列的 lo/hi 从 `from/to` 计算**（`lo = bucket_of(from)`、`hi = bucket_of(to)`），不是从首行/末行计算；JOIN 的行侧必须保留 `[from,to]` 过滤条件（§上「过滤先行」）。实测脚本：`ego/xhs-note-20261222-0558/sqlite-bucket-clip-test.py`。
+    2. **按窗口裁剪**。完整桶是左闭右开区间，最后一桶包含查询终点。例如 00:10 至 00:50 查询小时桶时，只返回覆盖该区间的一个桶。短窗口若跨桶，仍按边界拆分。
+    3. **终点正好是桶起点**。若有记录恰好命中 `to`，单独返回 `[to,to]`，确保它计入新桶。若没有命中且 `from < to`，省略空的零宽尾桶。单点查询 `from == to` 始终返回一个桶。
+  - **SQL 分桶**。查询边界和记录时间使用同一个 `BucketOf` 表达式，分组键为 UTC 的 `yyyy-MM-dd HH:mm:ss`。
+    - `15min` 将分钟向下取整到 15 的倍数，`1h` 直接截到小时。日、周、月只使用日期部分，周起点为周一，月起点为 1 日。这样能避免 SQLite 解析小数秒时把最后一个 tick 舍入到下一桶。
+    - `WITH RECURSIVE` 从首桶生成到尾桶，按对应的分钟、小时、日、周或自然月推进。`LEFT JOIN` 聚合结果并将空桶填零。范围过滤直接比较定长 UTC 原文，保留全部七位小数。
     - 索引：`EXPLAIN QUERY PLAN` 实证 `created_at` B-tree 索引被 ISO 时间戳范围查询命中（`SEARCH ... USING INDEX`），分桶查询形态索引友好。
 - 时间解析复用项目内已有的 DateTime 解析习惯（`DateTime "O"` / ISO 8601）；非法输入 exit code + stderr（变更类子命令信号惯例，`--json` 仅供成功投影）。
 - 文本模式：Spectre 表格（人类消费）；`--json`：机读契约，desktop 只消费 JSON。
@@ -184,7 +181,7 @@ insighta usage top --by session|model|project [--from <ts>] [--to <ts>]
 { "version": 1, "dimension": "session",
   "items": [ { "key": "<sessionId>", "title": "...", "model": "...",
                "inputTokens": 0, "outputTokens": 0, "cacheHitTokens": 0, "turns": 0 } ] }
-// --by project：key=projectId + name（join projects，失败回退 id 原文）
+// --by project：key=projectId，关联到项目时另含 projectName
 // --by model：key=model 字符串
 ```
 
@@ -204,14 +201,16 @@ insighta usage top --by session|model|project [--from <ts>] [--to <ts>]
 命令层只做「解析/投影/输出」，聚合逻辑全部复用 `ITokenUsageStore`（PR-1 已实现 `SummaryAsync` / `TopAsync`，不重写 SQL）。
 
 - **注册**：`UsageCommand` 类（构造器接 `IServiceScopeFactory`），`Program.cs` 注册 `rootCommand.AddCommand(UsageCommand.Create(scopeFactory))`；`--json` 输出选项与 `SessionsCommand` 同构（camelCase / `WriteIndented` / `UnsafeRelaxedJsonEscaping` / ignore null）。
-- **时间解析**：`--from/--to` 先试 `DateTimeOffset.Parse(...)` 带偏移 ISO；纯日期（`yyyy-MM-dd`）按 UTC 日界解析（from=00:00:00Z、to=23:59:59.9999999Z）；非法输入 → stderr + exit 1（`--json` 只用于成功投影）。缺省：from=当日 UTC 00:00、to=当前 UTC 时刻。
+- **时间解析**：`--from/--to` 纯日期（`yyyy-MM-dd`）按 UTC 日界解析（from=00:00:00Z、to=23:59:59.9999999Z）；其余输入经 `DateTimeOffset.TryParse` + `AssumeUniversal|AdjustToUniversal`——无偏移时间戳（`2026-12-22T09:00:00`）按 **UTC** 解释（不静默落本机时区），带显式偏移的按其偏移换算；非法输入 → stderr + exit 1（`--json` 只用于成功投影）。缺省：from=当日 UTC 00:00、to=当前 UTC 时刻。
 - **summary**：`--project/--session` 直接传 `SummaryAsync` 同名过滤参数；`--bucket` 字符串原样传（`15min|1h|1d|1w|1mo`，store 内做白名单校验）；结果投影为 §6.2 JSON 信封（totals 加 `cacheHitRatio`，series 无 ratio 字段）；文本模式用 Spectre 表格输出 totals + 序列（`--bucket` 未指定时只输出 totals）。`Σseries == totals` 由 store 查询结构保证，命令层不重复计算。
-- **top**：`--by` 三值映射 store 的 dimension `session|model|project`，`--limit` 默认 10 传 `TopAsync`；`ITokenUsageStore.TopAsync` 返回 `{key, tokens..., turns}`，命令层按 dimension 做投影 join：
-  - `session`：join `ISessionStore` 取 title/model（按 key 查；删会话回退 "已删除会话"，model 显示会话当前值而非行级快照，§6.2 已注明）；
-  - `project`：join `IProjectStore` 取 name（失败回退 id 原文）；
-  - `model`：key 即显示值，无 join。
+- **top**：`--by` 三值映射 store 的 dimension `session|model|project`，`--limit` 默认 10 传 `TopAsync`。**join 实现在 store 侧**（v6 修订，替换早期「命令层经 ISessionStore/IProjectStore join」方案——ISessionStore 不进公共容器，且同库同文件直接 SQL join 更简单）：`TopAsync` 按维度 `LEFT JOIN sessions/projects` 取 title / `{provider}/{model}` / name，列别名 `join_title/join_model`，读取用 `GetOrdinal` 不依赖列序；**缺 join 表时降级**为无 join 查询（`TableExistsAsync` 检查 sqlite_master——临时库/旧库只有 token_usages 也能跑），title/model/name 为 null。会话未命名时用会话 ID 作为标题，关联不到会话时显示「已删除会话」。
   - 输出 JSON 信封 `{version, dimension, items}`；文本模式 Spectre 表格。
-- **测试**：命令契约测试沿用 `McpCommandTests` 的「temp 库 + 注入 store」模式——验证 JSON 信封 version、camelCase 字段名、非法参数 exit 1、top 各维度 join 投影、summary 的 series/totals 透传。禁止写真实 `~/.insighta/insighta.db`。
+- **测试（已兑现清单，PR-2 处置 commit 起生效）**：
+  - 命令契约（`UsageCommandTests`，Cli.Tests）：temp 库 + 注入 store——JSON 信封 version、camelCase 字段名、`Σseries == totals`、top 三维度 join 投影（session 的 title/model、project 的 projectName、model 无 join 字段）、无偏移时间解析、并列排序、标题回退、方括号渲染、非法 bucket/维度/limit/时间/区间倒置一律 exit 1 + stderr。
+  - 落库链（`FlushAgentEventHooksTests`，Agent.Tests）：`FlushAgentEventHooksAsync` no-op / drain 调用 / 单 hook 异常隔离。
+  - 标签装配（`ModelLabelAssemblyTests`，Cli.Tests）：`CliConfig.LoadFrom` 按 models.json key 填 ProviderId（多厂商同 model_id 判别）、畸形 key（无斜杠/空段）跳过不崩；`BuildModelLabel` 拼 `{provider}/{modelId}`、缺 provider 退化裸 modelId、空 model 拒绝。
+  - store 层（`SqliteTokenUsageStoreTests` / `UsageBucketBoundaryTests` / `TokenUsageRecorderAgentHookTests`，Agent.Tests）：见 §7.1。
+  - 禁止写真实 `~/.insighta/insighta.db`；全部临时库 GUID 命名并清理 `.db/-wal/-shm`。
 
 ## 7. 测试与验收
 
@@ -225,7 +224,7 @@ insighta usage top --by session|model|project [--from <ts>] [--to <ts>]
 - `AgentFactory` 模型标签装配：`ModelEntry.ProviderId` 已填充时 hook 写 `{provider}/{modelId}`；无 ProviderId 时退化为 `modelId`；不得按 ModelId 反查 provider（多厂商同 modelId 判别用例）。
 - `CliConfig` 加载：`models.json` 各 key 的 provider 部分被写入 `ModelEntry.ProviderId`；非法/缺 `/` 的 key 不填充。
 - 判别性用例：`--bucket` 非法值（如 `7m`、`1m` 歧义拼写）报错；`top` 缺 `--by` 报错；纯日期 `--from/--to` 的 UTC 日界换算断言；**Σseries == totals 自洽断言**；空桶填零与首尾不满桶（部分覆盖）断言；缺省区间 = 当日断言。
-- 五档桶专项：`1w` 跨周（UTC 周日/周一边界）断言；`1mo` 跨月与闰年 2 月断言；`15min/1h` 用 `strftime('%s')` 整除的边界断言（桶起点归属）；空库/单桶退化断言；`created_at` 范围查询的 EXPLAIN QUERY PLAN 索引命中断言；**桶边界不受本机时区影响**断言（进程 TZ 变化或固定 UTC 期望）。
+- 五档桶专项：`1w` 跨周（UTC 周日/周一边界）断言；`1mo` 跨月与闰年 2 月断言；`15min/1h` 精确到 tick 的边界断言（桶起点归属）；空库/单桶退化断言；`created_at` 范围查询的 EXPLAIN QUERY PLAN 索引命中断言；**桶边界不受本机时区影响**断言（进程 TZ 变化或固定 UTC 期望）。
 - **小窗口撞桶专项**：窗口窄于桶（如 40min 窗口 + 1h 桶）→ 单桶 + 裁剪后的 from/to + 只计窗口内行（窗口外同行不计）断言；跨桶窗口首尾裁剪、中间完整断言；窄窗口下 Σseries == totals 断言。
 
 ### 7.2 实弹验收

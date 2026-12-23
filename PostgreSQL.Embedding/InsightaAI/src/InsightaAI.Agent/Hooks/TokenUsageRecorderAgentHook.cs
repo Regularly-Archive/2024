@@ -47,14 +47,11 @@ public sealed class TokenUsageRecorderAgentHook : IFlushableAgentHook
         // 先登记 TCS，再启动写任务：保证 FlushAsync 快照时不会漏掉「已触发但尚未登记」的写入。
         var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         lock (_gate) _pending.Add(completion.Task);
-        _ = WriteAsync(context, completion, cancellationToken);
+        _ = WriteAsync(context, completion);
         return Task.CompletedTask;
     }
 
-    private async Task WriteAsync(
-        AgentEventHookContext context,
-        TaskCompletionSource completion,
-        CancellationToken cancellationToken)
+    private async Task WriteAsync(AgentEventHookContext context, TaskCompletionSource completion)
     {
         try
         {
@@ -68,7 +65,10 @@ public sealed class TokenUsageRecorderAgentHook : IFlushableAgentHook
                 result.Rounds,
                 result.DurationMs,
                 result.Status == AgentStatus.Completed);
-            await _store.AppendAsync(record, cancellationToken).ConfigureAwait(false);
+            // 不透传 hook 调用点的取消令牌：Ctrl+C 时序窗口内（turn-end 已触发、写任务未执行）
+            // 若 runToken 已取消，AppendAsync 会抛 OCE 被吞，末轮行即丢——恰好绕过 FlushAsync
+            // 的防丢收束。落库是持久性语义，不随 run 取消而弃写；进程硬杀丢行是 D7 已知限制。
+            await _store.AppendAsync(record, CancellationToken.None).ConfigureAwait(false);
         }
         catch (Exception ex)
         {

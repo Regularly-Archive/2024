@@ -171,7 +171,7 @@ public sealed class AgentFactoryTests
     }
 
     [Fact]
-    public async Task CreateAsync_ProfileOverride_InheritsHostInjectedProjectIdentity()
+    public async Task CreateAsync_ProfileOverride_InheritsHostProjectAndModelProvider()
     {
         // M1 回归（pi review）：ApplyProfile 的 with 白名单漏 ProjectId/ProjectName，
         // 导致子代理 / ad-hoc / run --profile 项目身份为 null —— save_memory type=project
@@ -193,7 +193,7 @@ public sealed class AgentFactoryTests
             Config = new CliConfig { PrimaryModel = "test/model", MaxToolRounds = 4 },
             Auth = new AuthConfig(),
             LlmClient = llmClient,
-            Model = new ModelEntry { ModelId = "test-model", MaxTokens = 128, ContextWindow = 4096 },
+            Model = new ModelEntry { ProviderId = "test", ModelId = "test-model", MaxTokens = 128, ContextWindow = 4096 },
             ToolRegistry = new ToolRegistry(),
             SkillRegistry = new SkillRegistry(),
             SummaryService = new SummaryService(new SummaryOptions { Model = "test/model", ClientFactory = _ => new MockLlmClient() }),
@@ -202,6 +202,7 @@ public sealed class AgentFactoryTests
             ProjectName = "InsightaAI"
         });
 
+        Assert.Equal("test", agent.Config.Provider);
         Assert.Equal("e673e7a157ef", agent.Config.ProjectId);
         Assert.Equal("InsightaAI", agent.Config.ProjectName);
     }
