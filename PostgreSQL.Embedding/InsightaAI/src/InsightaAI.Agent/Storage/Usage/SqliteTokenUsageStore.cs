@@ -294,10 +294,12 @@ public sealed class SqliteTokenUsageStore : ITokenUsageStore
         {
             var bucketStartUtc = ParseBucket(reader.GetString(0));
             // 闭区间：to 恰为桶起点时，保留命中该时刻的行；不额外输出空的零宽尾桶。
-            // 空判据是 tokens 全零而非 turns==0：v1.1 起纯辅助桶（summary/vision）turns=0 但有真实花费，
-            // 按 turns 裁会破坏 Σseries == totals。
+            // 空判据是五指标全零而非仅 tokens：v1.1 起纯辅助桶（summary/vision）turns=0 但有真实花费，
+            // 按 turns 裁会破坏 Σseries == totals；而 usage 缺失记 0 的 turn 行（D4 已知缺口）若只看
+            // tokens 全零，恰逢 to 边界会被裁掉并因 totals 派生自 series 而从报表双重消失（少报）。
             if (bucketStartUtc == to && from < to
-                && reader.GetInt64(1) == 0 && reader.GetInt64(2) == 0 && reader.GetInt64(3) == 0)
+                && reader.GetInt64(1) == 0 && reader.GetInt64(2) == 0 && reader.GetInt64(3) == 0
+                && reader.GetInt32(4) == 0 && reader.GetInt32(5) == 0)
                 continue;
 
             // 最后一个桶可能超出 SQLite 日期上界，此时直接裁剪到 to。

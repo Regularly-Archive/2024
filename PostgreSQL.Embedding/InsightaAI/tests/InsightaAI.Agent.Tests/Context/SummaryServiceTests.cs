@@ -215,6 +215,7 @@ public class SummaryServiceTests
 
         var title = await service.GenerateTitleAsync("hello world");
 
+        Assert.NotNull(title);
         Assert.NotEmpty(title);
         var row = Assert.Single(store.Records);
         Assert.Equal("summary", row.Source);
@@ -225,6 +226,23 @@ public class SummaryServiceTests
         Assert.Equal("completed", row.Status);
         Assert.Equal(10, row.InputTokens); // MockLlmClient 固定 usage 10/20
         Assert.Equal(20, row.OutputTokens);
+        // 落库持久性语义：不随调用取消弃写（CancellationToken.None）
+        Assert.Equal(CancellationToken.None, Assert.Single(store.CapturedTokens));
+    }
+
+    [Fact]
+    public async Task GenerateTitleAsync_WithoutUsage_Skips_Recording()
+    {
+        // 无 usage 不伪造 0 行（与 Vision 侧同语义）
+        var client = new MockLlmClient(response: "A quality title", omitUsage: true);
+        var store = new InsightaAI.Agent.Tests.Usage.RecordingTokenUsageStore();
+        var service = CreateService(client, usageStore: store, sessionId: "sess-1");
+
+        var title = await service.GenerateTitleAsync("hello world");
+
+        Assert.NotNull(title);
+        Assert.Equal("A quality title", title);
+        Assert.Empty(store.Records);
     }
 
     [Fact]

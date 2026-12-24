@@ -173,6 +173,46 @@ public sealed class VisionServiceTests
         Assert.Empty(store.Records);
     }
 
+    [Fact]
+    public async Task AnalyzeAsync_UsageStoreFailure_DoesNot_Affect_Result()
+    {
+        // 记账失败 != 视觉调用失败：store 抛异常被吞，主流程结果不受影响
+        var fs = new FakeFileSystem();
+        fs.AddFile("photo.jpg", TinyPng);
+        var client = new FakeVisionClient(new LlmResponse
+        {
+            Model = "glm-4.5v",
+            Content = [new TextBlock { Text = "a red apple on a wooden table" }],
+            FinishReason = DoneReason.Complete,
+            Usage = new TokenUsage { InputTokens = 500, OutputTokens = 30 }
+        });
+        var store = new InsightaAI.Agent.Tests.Usage.RecordingTokenUsageStore
+        {
+            AppendError = new InvalidOperationException("db locked")
+        };
+        var service = CreateService(fs, client, usageStore: store, sessionId: "sess-1");
+
+        var description = await service.AnalyzeAsync("photo.jpg", "What is in this photo?");
+
+        Assert.Equal("a red apple on a wooden table", description);
+        Assert.Empty(store.Records);
+    }
+
+    [Fact]
+    public async Task AnalyzeAsync_MissingSessionId_Skips_Recording()
+    {
+        // 无会话身份（如 ad-hoc 宿主）防御跳过，不写 NULL session 行
+        var fs = new FakeFileSystem();
+        fs.AddFile("photo.jpg", TinyPng);
+        var store = new InsightaAI.Agent.Tests.Usage.RecordingTokenUsageStore();
+        var service = CreateService(fs, CreateClient(), usageStore: store, sessionId: null);
+
+        var description = await service.AnalyzeAsync("photo.jpg", "What is in this photo?");
+
+        Assert.NotEmpty(description);
+        Assert.Empty(store.Records);
+    }
+
     // ---- 构造守卫 ----
 
     [Fact]

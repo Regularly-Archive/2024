@@ -62,7 +62,7 @@
 
 ### 3.3 辅助 LLM 调用纳入（v1.1，2026-12-24 设计定稿）
 
-**现状事实（2026-12-24 代码核查）**：标题生成与压缩摘要共用 `SummaryService`（独立 `ClientFactory` client，`response.Usage` 读出即弃）；视觉模型走 `VisionOptions.ClientFactory`（同样丢弃）；会话记忆（SessionMemoryHook）为 FTS 词法召回、**无 LLM 调用**，不涉及。v8 预留值中的 `title` 不再使用（标题与压缩同族，统一口径）。
+**现状事实（2026-12-24 代码核查，pi review 修正）**：标题生成与压缩摘要共用 `SummaryService`（独立 `ClientFactory` client，`response.Usage` 读出即弃）；视觉模型走 `VisionOptions.ClientFactory`（同样丢弃）；会话记忆的**增量摘要**（SessionMemoryHook → `_summaryService.UpdateAsync`，AgentFactory `EnableLlmSummary=true`）ride 带会话身份的 `SummaryService`——其 LLM 花费随主代理自动落 `source=summary` 行，无需单独接线（初次核查 grep 漏了 ISummaryService 依赖链，误判为无 LLM 调用；记忆的 FTS 检索本身仍是词法召回）。v8 预留值中的 `title` 不再使用（标题与压缩同族，统一口径）。
 
 **机制（v1.1 实施形态，2026-12-25 元培两次拍板收敛）**：**服务内注入，不做 ILlmClient 装饰器**——装饰器方案有与 `LlmClientTelemetryProxy`（遥测装饰器）叠加的风险，「谁调用谁记账」语义更直白（元培拍板否决装饰器）。`SummaryOptions` / `VisionOptions` 各加可选字段 `UsageStore` / `SessionId` / `ProjectId`（默认 null = 不记账，向后兼容测试装配面）；记账落库逻辑以**模块自有扩展方法**实现（元培拍板「各自模块下用扩展方法扩展」）：`Context/Summary/TokenUsageExtensions.FromSummary(this SummaryOptions, …)`、`Vision/TokenUsageExtensions.FromVision(this VisionOptions, …)`，内部经 `TokenUsageRecord.FromAuxiliary(source, …)` 写行——`source=summary|vision`、`rounds=1`、status=completed、model=辅助模型标签（secondary 解析链 / 视觉模型，非主模型标签）。**表结构零改动**。
 
@@ -262,6 +262,8 @@ insighta usage top --by session|model|project [--from <ts>] [--to <ts>]
 - **辅助调用（v1.1）**：真实触发一次标题生成（新会话首问）+ 一次视觉调用（read_image）→ `token_usages` 出现 source=summary / source=vision 行，model 为 secondary/视觉模型标签；`insighta usage summary` 的 turns/rounds 不因辅助行膨胀、tokens 含辅助花费。压缩摘要行可在触发 Level 2/3 压缩的会话中补验（非必须，扩展方法机制与标题同行覆盖）。
 - CLI 更新部署走 install-tool.ps1 后实弹（装配缺口单测验不出，纪律）。
 
+**v1.1 实弹记录（2026-12-25，UsageStore 注入修复后全链 PASS）**：① vision 行落库（`zhipu/glm-4.5v`，500/30/1 round）；② summary 行落库（标题生成触发，10/20）；③ `usage summary --from/--to` 与手工 SQL 对账吻合 D9 口径（tokens 三列含辅助行、turns/rounds 只数 turn）；④ SummaryService MaxTokens 重试逐次记账实证（2 attempt → 2 行）。**过程中发现并修复 ChatApplication/RunApplication 手动 new CliAgentRuntime 漏传 ITokenUsageStore 的装配缺口**（`_usageStore` 恒 null → FromSummary 防御跳过 → summary 行缺失）——验证「装配缺口单测验不出」纪律的再次应验。残余已知缺口：Chat/Run 装配传递链无单测锁定（构造参数 → runtime → options），靠本节实弹记录背书；子代理压缩不记账（身份隔离决策，见 §3.3）。
+
 ## 8. 决策点汇总
 
 > **2026-12-22 元培拍板**：D1 = turn 级（按 turn 统计可接受，调用次数不是重点、token 才是）；统计方向收束为——区间统一 `--from/--to`（v4 定名，desktop 侧换算预设，CLI 无互斥语义）、summary 双形态（累计 + `--bucket` 时序序列）、top 加 `--by` 分组受时间窗约束；小窗口撞桶策略 = 过滤先行 + 桶序列裁剪到窗口（§6.1）；**v7：桶与区间统一 UTC 对齐，本地展示交给 desktop**（§6.1/D3）。§6 契约已按此更新。
@@ -273,7 +275,7 @@ insighta usage top --by session|model|project [--from <ts>] [--to <ts>]
 | D3 | 「当日」日界 | **UTC**；CLI 仅作缺省兜底（desktop 显式传 UTC 时间戳），DB 存 UTC；桶也统一 UTC 对齐 |
 | D4 | usage 缺失（流式未返回）记 0 的不可区分问题 | v1 **维持 0 并文档标注**，与待办 #8 联动后续解决 |
 | D5 | 是否提供 config 关闭项（如 `usage_tracking`） | **默认开、暂不暴露开关**（本地写入无隐私外发面；有需求再加） |
-| D6 | 辅助调用（标题/摘要/记忆/视觉） | **v1.1 纳入**（§3.3）：标题+压缩统一 `summary`、视觉 `vision`；memory 无 LLM 调用不涉及；title 不再单独设值 |
+| D6 | 辅助调用（标题/摘要/记忆/视觉） | **v1.1 纳入**（§3.3）：标题+压缩统一 `summary`、视觉 `vision`；记忆增量摘要 rides SummaryService 随主代理落 summary 行（无需单独接线）；title 不再单独设值 |
 | D7 | Aborted 轮丢失 | 与待办 #6 一并处理，v1 记已知限制；**v1.1 维持待办**（元培 2026-12-24 拍板暂缓，待方案想定） |
 | D8 | token_usages 是否加 user_id 列 | **不加**，显式声明单用户假设（§4 要点）；多用户需求出现再加列迁移 |
 | D9 | 辅助行聚合口径 | **已拍板（2026-12-25 元培）**：source 三值枚举 `turn/summary/vision`，全部数据纳入统计——tokens 总量含全部 source；`turns`/`rounds` 只数 source='turn'（§3.3）；summary/top SQL 加 source 过滤 |

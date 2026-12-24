@@ -352,7 +352,11 @@ public sealed class ChatApplication : IChatApplication
 
                 // Title generation is auxiliary work. It must not delay the next user prompt
                 // after the main agent response has already completed.
-                titleTask = session.GenerateTitleIfNeededAsync(summaryService, userInput);
+                var pendingTitle = session.GenerateTitleIfNeededAsync(summaryService, userInput);
+                // TryBeginTitleGeneration guard 让后续调用直接返回已完成 Task：不得覆盖仍在飞的
+                // 首个真任务，否则退出时 await 到的是已完成占位，在飞任务成孤儿（标题与 usage 行丢失）。
+                if (!pendingTitle.IsCompleted)
+                    titleTask = pendingTitle;
 
                 // 构建上下文（用户消息由 Agent 自动持久化）
                 var context = new AgentContext
@@ -369,8 +373,15 @@ public sealed class ChatApplication : IChatApplication
         {
             // 退出前等待标题生成（若已触发）：管道/脚本化 chat 进程秒退会杀掉 fire-and-forget
             // 任务——标题与 source=summary 用量行同生共死；交互场景任务早已完成，此处零等待。
-            // 与 run 通道「awaited before exit」语义对齐。
-            await titleTask.ConfigureAwait(false);
+            // 预算 10s 与 run 通道 TitleGenerationBudget 对齐：LLM 挂起时不拖死退出，超时放弃
+            // （best-effort，任务放弃继续在飞至进程退出）。
+            try
+            {
+                await titleTask.WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
+            }
+            catch (TimeoutException)
+            {
+            }
             // 会话退出（正常 break / 异常）统一 drain 当前 agent 的 token 用量写入。
             await currentAgent.FlushAgentEventHooksAsync().ConfigureAwait(false);
         }

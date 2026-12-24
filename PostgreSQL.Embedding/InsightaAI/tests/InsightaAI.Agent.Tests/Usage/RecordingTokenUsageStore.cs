@@ -10,11 +10,15 @@ internal sealed class RecordingTokenUsageStore : ITokenUsageStore
 {
     public List<TokenUsageRecord> Records { get; } = [];
 
+    /// <summary>每次 AppendAsync 收到的 CancellationToken（验证落库用 CancellationToken.None）。</summary>
+    public List<CancellationToken> CapturedTokens { get; } = [];
+
     /// <summary>设置后 AppendAsync 抛出该异常（验证吞异常语义）。</summary>
     public Exception? AppendError { get; set; }
 
     public Task AppendAsync(TokenUsageRecord record, CancellationToken cancellationToken = default)
     {
+        CapturedTokens.Add(cancellationToken);
         if (AppendError is not null)
             throw AppendError;
         Records.Add(record);

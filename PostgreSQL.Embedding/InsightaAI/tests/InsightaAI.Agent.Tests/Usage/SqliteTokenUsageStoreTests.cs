@@ -336,4 +336,28 @@ public class SqliteTokenUsageStoreTests
         Assert.Equal(110, bySession[0].InputTokens);
         Assert.Equal(1, bySession[0].Turns);
     }
+
+    [Fact]
+    public async Task TopAsync_SessionDimension_WithSessionsTable_JoinsTitleAndTurnModel()
+    {
+        // 正常 join 路径（pi review M3-4）：有 sessions 表时 title 来自关联表、
+        // join_model 只看 turn 行——辅助行的模型标签不得代表主模型快照
+        using var db = new TempUsageDatabase();
+        db.ExecuteSql("CREATE TABLE sessions (id TEXT PRIMARY KEY, title TEXT)");
+        db.ExecuteSql("INSERT INTO sessions (id, title) VALUES ('s1', 'My Session')");
+        var t0 = new DateTime(2026, 12, 24, 10, 0, 0, DateTimeKind.Utc);
+        await db.Store.AppendAsync(Rec("s1", "b/main-model", "proj-1", t0, 100, 20, 30, 3));
+        await db.Store.AppendAsync(AuxRec("summary", "s1", "a/secondary-model", t0.AddMinutes(1), 10, 5, 0));
+        await db.Store.AppendAsync(AuxRec("vision", "s1", "z/glm-4.5v", t0.AddMinutes(1), 50, 3, 0));
+
+        var bySession = await db.Store.TopAsync("session", t0.AddMinutes(-1), t0.AddMinutes(2));
+
+        var row = Assert.Single(bySession);
+        Assert.Equal("s1", row.Key);
+        Assert.Equal("My Session", row.Title); // join_title 命中
+        Assert.Equal("b/main-model", row.Model); // MIN(CASE source=turn)：summary/vision 的模型不得代表
+        Assert.False(row.Deleted); // join 命中（非已删除会话）
+        Assert.Equal(160, row.InputTokens); // tokens 三源合计
+        Assert.Equal(1, row.Turns);
+    }
 }
