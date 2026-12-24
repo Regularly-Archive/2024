@@ -201,15 +201,24 @@ public sealed class VisionServiceTests
     [Fact]
     public async Task AnalyzeAsync_MissingSessionId_Skips_Recording()
     {
-        // 无会话身份（如 ad-hoc 宿主）防御跳过，不写 NULL session 行
+        // 无会话身份（如 ad-hoc 宿主）防御跳过，不写 NULL session 行。
+        // 响应必须带真实 usage：FromVision 的 usage-null 短路先于 SessionId guard 评估，
+        // 无 usage 的响应测不到本测试声称的分支（pi 二轮 Minor#1）。
         var fs = new FakeFileSystem();
         fs.AddFile("photo.jpg", TinyPng);
+        var client = new FakeVisionClient(new LlmResponse
+        {
+            Model = "glm-4.5v",
+            Content = [new TextBlock { Text = "a red apple on a wooden table" }],
+            FinishReason = DoneReason.Complete,
+            Usage = new TokenUsage { InputTokens = 500, OutputTokens = 30 }
+        });
         var store = new InsightaAI.Agent.Tests.Usage.RecordingTokenUsageStore();
-        var service = CreateService(fs, CreateClient(), usageStore: store, sessionId: null);
+        var service = CreateService(fs, client, usageStore: store, sessionId: null);
 
         var description = await service.AnalyzeAsync("photo.jpg", "What is in this photo?");
 
-        Assert.NotEmpty(description);
+        Assert.Equal("a red apple on a wooden table", description);
         Assert.Empty(store.Records);
     }
 

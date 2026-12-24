@@ -272,7 +272,8 @@ public sealed class ChatApplication : IChatApplication
     {
         var currentAgent = agent;
         // 标题生成任务（fire-and-forget 启动，退出前 await）：TryBeginTitleGeneration guard
-        // 保证仅首个真正执行，后续赋值为已完成 Task，await 零成本。
+        // 保证仅首个调用真正执行；后续 prompt 只在拿到未完成任务时覆盖赋值（guard 返回的
+        // 已完成 Task 跳过），防止在飞任务被占位引用孤儿化。
         Task titleTask = Task.CompletedTask;
 
         try
