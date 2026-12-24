@@ -206,8 +206,8 @@ public class SqliteTokenUsageStoreTests
         await db.Store.AppendAsync(Rec("s1", "workbuddy/new-model-a", "p1", t0, 50, 5, 0, 1));
 
         var bySession = await db.Store.TopAsync("session", t0.AddMinutes(-1), t0.AddMinutes(1));
-        Assert.Equal(1, bySession.Count);
-        Assert.Equal("workbuddy/new-model-a", bySession[0].Model); // MIN(行快照) ≠ sessions 当前值 old-model
+        var top = Assert.Single(bySession);
+        Assert.Equal("workbuddy/new-model-a", top.Model); // MIN(行快照) ≠ sessions 当前值 old-model
     }
 
     [Fact]
