@@ -1,4 +1,4 @@
-using InsightaAI.Agent.Cli.Commands;
+﻿using InsightaAI.Agent.Cli.Commands;
 using InsightaAI.Agent.Cli.Models;
 using InsightaAI.Agent.Cli.Apps.Run;
 using InsightaAI.Agent.Cli.Services;
@@ -313,6 +313,26 @@ public class ModelManagementTests : IDisposable
             auth,
             (_, _) => llm);
         return new RunHarness(application, storage, new StringWriter(), root);
+    }
+
+    // ---- 会话快照 model 口径统一（2026-12-25 元培拍板：sessions.model 存裸 modelId、provider 分列）----
+
+    [Theory]
+    [InlineData("glm-5.3-flash", "zhipu", "zhipu/glm-5.3-flash")]       // 统一后新格式：裸 id 拼 provider
+    [InlineData("zhipu/glm-5.3-flash", "zhipu", "zhipu/glm-5.3-flash")] // 存量 chat 会话：完整引用原样使用
+    [InlineData("zhipu/glm-5.3-flash", "other", "zhipu/glm-5.3-flash")] // 含 '/' 时 provider 列不参与
+    public void ToModelReference_HandlesLegacyAndUnifiedFormats(string sessionModel, string provider, string expected)
+    {
+        Assert.Equal(expected, CliConfig.ToModelReference(sessionModel, provider));
+    }
+
+    [Theory]
+    [InlineData("zhipu/glm-5.3-flash", "glm-5.3-flash")]
+    [InlineData("glm-5.3-flash", "glm-5.3-flash")] // 裸 id 原样（LastIndexOf=-1 → 从 0 切）
+    [InlineData("a/b/c", "c")]                      // 多段引用剥到最后段
+    public void StripProviderPrefix_HandlesLegacyAndUnifiedFormats(string modelRef, string expected)
+    {
+        Assert.Equal(expected, CliConfig.StripProviderPrefix(modelRef));
     }
 
     private sealed class RunHarness : IDisposable

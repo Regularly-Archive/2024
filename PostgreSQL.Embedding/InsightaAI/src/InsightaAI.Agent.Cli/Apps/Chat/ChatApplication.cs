@@ -546,8 +546,12 @@ public sealed class ChatApplication : IChatApplication
 
         // 落盘切换（设计 §7）：overrides 固化基准（§6.5 旧会话）+ 新主模型；兼容字段由 UpdateModelOverridesAsync 同步。
         // thinking 同步落盘：显式参数写入（null 即 default，清除 override 回落全局默认），缺省保留原值。
+        // 固化基准用 ToModelReference：统一前 chat 会话的 model 列是完整引用，直接用；统一后裸 id 拼接。
         var overrides = session.ModelOverrides
-            ?? new InsightaAI.Agent.Models.ModelSelectionSet { Primary = { Model = $"{session.Provider}/{session.Model}" } };
+            ?? new InsightaAI.Agent.Models.ModelSelectionSet
+            {
+                Primary = { Model = CliConfig.ToModelReference(session.Model, session.Provider) }
+            };
         overrides.Primary.Model = modelRef;
         if (parts.Length == 3)
             overrides.Primary.Thinking = requestedThinking;
@@ -751,7 +755,7 @@ public sealed class ChatApplication : IChatApplication
         var project = await _projectStore.UpsertAsync(workDir2);
         return await ChatSession.CreateAsync(
             _sessionManager,
-            config.PrimaryModel,
+            CliConfig.ParseModelReference(config.PrimaryModel).ModelKey, // 裸 modelId：sessions.model 与 run 统一，provider 分列存 providerName
             providerName,
             workDir2,
             project.Id,

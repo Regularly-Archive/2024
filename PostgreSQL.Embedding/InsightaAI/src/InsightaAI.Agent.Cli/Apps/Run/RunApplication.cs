@@ -590,7 +590,9 @@ public sealed class RunApplication
             var existing = await ChatSession.LoadAsync(_sessionManager, sessionId).ConfigureAwait(false)
                 ?? throw new InvalidOperationException($"Session '{sessionId}' was not found.");
             // 仅 profile 分支校验模型一致性（profile 锁模型）；普通 run 的单次覆盖是合法场景（§5.2）。
-            if (validateModel && !string.Equals(existing.Model, model.ModelId, StringComparison.Ordinal))
+            // StripProviderPrefix 消化存量 chat 会话（model 列为完整引用）：只比裸 modelId。
+            var existingModelId = CliConfig.StripProviderPrefix(existing.Model);
+            if (validateModel && !string.Equals(existingModelId, model.ModelId, StringComparison.Ordinal))
             {
                 throw new InvalidOperationException(
                     $"Session '{sessionId}' uses model '{existing.Model}', but run profile resolved '{model.ModelId}'.");
@@ -628,9 +630,11 @@ public sealed class RunApplication
         var sessionSet = session.ModelOverrides;
         var globalSet = _config.ModelDefaults;
 
-        // 旧记录映射（§6.5）：无 model_overrides 时 primary 会话来源 = provider/model 拼接
+        // 旧记录映射（§6.5）：无 model_overrides 时 primary 会话来源从会话快照拼 key。
+        // ToModelReference 读取宽容：统一前 chat 会话的 model 列是完整引用（含 '/'），直接用；
+        // 统一后的新格式（裸 modelId + provider 分列）按 provider/model 拼接——双前缀缺陷根除。
         var sessionPrimary = sessionSet?.Primary.Model
-            ?? (sessionSet is null ? $"{session.Provider}/{session.Model}" : null);
+            ?? (sessionSet is null ? CliConfig.ToModelReference(session.Model, session.Provider) : null);
 
         // ---- primary：无兜底，缺失即启动报错 ----
         var primaryKey = request.Model ?? sessionPrimary ?? _config.PrimaryModel;
