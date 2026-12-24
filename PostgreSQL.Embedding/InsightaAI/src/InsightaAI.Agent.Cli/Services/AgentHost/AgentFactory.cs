@@ -266,7 +266,12 @@ public sealed class AgentFactory : IAgentFactory
                     services.AddSingleton(new VisionOptions
                     {
                         Model = visionModel,
-                        ClientFactory = modelRef => LlmClientFactory.Create(_llmClientFactory, options.Auth, options.Config, modelRef)
+                        ClientFactory = modelRef => LlmClientFactory.Create(_llmClientFactory, options.Auth, options.Config, modelRef),
+                        // 视觉调用记账（usage-statistics-design.md §3.3 v1.1）：per-CreateAsync 装配，
+                        // 主/子代理各自实例天然带各自会话身份（source=vision）。
+                        UsageStore = _tokenUsageStore,
+                        SessionId = options.SessionId,
+                        ProjectId = options.ProjectId
                     });
                 }
                 else if (CliConfig.DeclaresMultimodal(options.Model) == false)

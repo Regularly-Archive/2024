@@ -73,7 +73,8 @@ public sealed class ChatApplication : IChatApplication
         CliConfig config,
         CliBootstrap bootstrap,
         CliAgentRuntime? runtime = null,
-        ILoggerFactory? loggerFactory = null)
+        ILoggerFactory? loggerFactory = null,
+        InsightaAI.Agent.Storage.Usage.ITokenUsageStore? usageStore = null)
     {
         _sessionManager = sessionManager;
         _projectStore = projectStore;
@@ -81,7 +82,8 @@ public sealed class ChatApplication : IChatApplication
         _llmClientFactory = llmClientFactory;
         _config = config;
         _bootstrap = bootstrap;
-        _runtime = runtime ?? new CliAgentRuntime(config, sessionManager, agentFactory, llmClientFactory, loggerFactory: loggerFactory);
+        _runtime = runtime ?? new CliAgentRuntime(config, sessionManager, agentFactory, llmClientFactory,
+            loggerFactory: loggerFactory, usageStore: usageStore);
     }
 
     /// <summary>
@@ -164,12 +166,14 @@ public sealed class ChatApplication : IChatApplication
             return 1;
         }
 
-        var summaryService = _runtime.CreateSummaryService(auth);
         var userId = AgentFactory.GetOrCreateUserId();
 
         // P5 记忆项目内化：宿主权威解析项目身份（resume 按会话归属回查，新会话按 workDir upsert）
         var project = await ResolveProjectAsync(session);
         if (project != null) await _projectStore.TouchAsync(project.Id);
+
+        // 摘要服务带会话身份（usage-statistics-design.md §3.3 v1.1）：标题生成与压缩摘要记账 source=summary
+        var summaryService = _runtime.CreateSummaryService(auth, sessionId: session.SessionId, projectId: project?.Id);
 
         // 创建 Agent（传入 sessionId 以注册会话记忆钩子）
         var agentOptions = new AgentCreationOptions
@@ -189,7 +193,7 @@ public sealed class ChatApplication : IChatApplication
             ThinkingPreference = primaryThinking,
             PermissionPolicy = permissionPolicy
         };
-        _runtime.AttachDelegationTools(toolRegistry, agentOptions, CreateChatSubagentChannel(permissionPolicy));
+        _runtime.AttachDelegationTools(toolRegistry, agentOptions, auth, CreateChatSubagentChannel(permissionPolicy));
         var agent = await CreateAgentAsync(agentOptions, permissionPolicy);
 
         // 显示欢迎信息（thinking 归一化为小写档位，null = 模型默认 → default）
@@ -267,6 +271,9 @@ public sealed class ChatApplication : IChatApplication
     private async Task RunChatLoopAsync(ChatSession session, Agent agent, ISummaryService summaryService, CliConfig config, AuthConfig auth, ToolRegistry toolRegistry, SkillRegistry skillRegistry, McpRegistry? mcpRegistry, string userId, PermissionPolicy permissionPolicy)
     {
         var currentAgent = agent;
+        // 标题生成任务（fire-and-forget 启动，退出前 await）：TryBeginTitleGeneration guard
+        // 保证仅首个真正执行，后续赋值为已完成 Task，await 零成本。
+        Task titleTask = Task.CompletedTask;
 
         try
         {
@@ -345,7 +352,7 @@ public sealed class ChatApplication : IChatApplication
 
                 // Title generation is auxiliary work. It must not delay the next user prompt
                 // after the main agent response has already completed.
-                _ = session.GenerateTitleIfNeededAsync(summaryService, userInput);
+                titleTask = session.GenerateTitleIfNeededAsync(summaryService, userInput);
 
                 // 构建上下文（用户消息由 Agent 自动持久化）
                 var context = new AgentContext
@@ -360,6 +367,10 @@ public sealed class ChatApplication : IChatApplication
         }
         finally
         {
+            // 退出前等待标题生成（若已触发）：管道/脚本化 chat 进程秒退会杀掉 fire-and-forget
+            // 任务——标题与 source=summary 用量行同生共死；交互场景任务早已完成，此处零等待。
+            // 与 run 通道「awaited before exit」语义对齐。
+            await titleTask.ConfigureAwait(false);
             // 会话退出（正常 break / 异常）统一 drain 当前 agent 的 token 用量写入。
             await currentAgent.FlushAgentEventHooksAsync().ConfigureAwait(false);
         }
@@ -518,7 +529,7 @@ public sealed class ChatApplication : IChatApplication
             ThinkingPreference = thinkingPreference,
             PermissionPolicy = permissionPolicy
         };
-        _runtime.AttachDelegationTools(toolRegistry, agentOptions, CreateChatSubagentChannel(permissionPolicy));
+        _runtime.AttachDelegationTools(toolRegistry, agentOptions, auth, CreateChatSubagentChannel(permissionPolicy));
         var newAgent = await CreateAgentAsync(agentOptions, permissionPolicy);
 
         // 落盘切换（设计 §7）：overrides 固化基准（§6.5 旧会话）+ 新主模型；兼容字段由 UpdateModelOverridesAsync 同步。

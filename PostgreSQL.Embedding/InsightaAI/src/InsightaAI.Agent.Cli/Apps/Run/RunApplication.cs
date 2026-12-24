@@ -58,7 +58,8 @@ public sealed class RunApplication
         AuthConfig? auth = null,
         Func<AuthConfig, string?, ILlmClient>? clientFactory = null,
         Func<string, CancellationToken, ValueTask<SubagentDefinition?>>? profileResolver = null,
-        Microsoft.Extensions.Logging.ILoggerFactory? loggerFactory = null)
+        Microsoft.Extensions.Logging.ILoggerFactory? loggerFactory = null,
+        InsightaAI.Agent.Storage.Usage.ITokenUsageStore? usageStore = null)
     {
         ArgumentNullException.ThrowIfNull(sessionManager);
         ArgumentNullException.ThrowIfNull(projectStore);
@@ -77,7 +78,7 @@ public sealed class RunApplication
         _profileResolver = profileResolver ?? ((profileId, cancellationToken) =>
             new LocalSubagentDefinitionStore().FindAsync(profileId, cancellationToken));
         // 装配底座（chat/run 共用，设计 §3）：clientFactory 覆盖透传，保留测试 fake 客户端装配面
-        _runtime = new CliAgentRuntime(_config, _sessionManager, _agentFactory, llmClientFactory, clientFactory, loggerFactory);
+        _runtime = new CliAgentRuntime(_config, _sessionManager, _agentFactory, llmClientFactory, clientFactory, loggerFactory, usageStore);
     }
 
     public async Task<RunExecutionResult> ExecuteAsync(
@@ -240,7 +241,9 @@ public sealed class RunApplication
                     Model = primaryEntry,
                     ToolRegistry = toolRegistry,
                     SkillRegistry = _runtime.CreateSkillRegistry(),
-                    SummaryService = _runtime.CreateSummaryService(_auth, modelReference: secondaryRef),
+                    // 摘要服务带会话身份（usage-statistics-design.md §3.3 v1.1）：标题生成与压缩摘要记账 source=summary
+                    SummaryService = _runtime.CreateSummaryService(_auth, modelReference: secondaryRef,
+                        sessionId: session.SessionId, projectId: project?.Id),
                     McpRegistry = _runtime.CreateMcpRegistry(),
                     IsInteractiveSession = false,
                     ThinkingPreference = primaryThinking,
@@ -253,7 +256,7 @@ public sealed class RunApplication
 
                 // Passthrough 通道（设计 §3.2/§3.3）：Default 时 hook+ask 齐备，子代理审批/ask
                 // 经父通道透传；FullAccess 无通道 → adapter 降级 Silent + Warning（§7）。
-                _runtime.AttachDelegationTools(toolRegistry, options,
+                _runtime.AttachDelegationTools(toolRegistry, options, _auth,
                     ipcHook is not null && ipcAsk is not null
                         ? new IpcSubagentChannel(ipcHook, ipcAsk, runToken)
                         : null);
@@ -542,6 +545,8 @@ public sealed class RunApplication
             Model = model,
             ToolRegistry = toolRegistry,
             SkillRegistry = _runtime.CreateSkillRegistry(),
+            // 无身份摘要服务（usage-statistics-design.md §3.3）：profile 子代理会话 id 后生成，
+            // 服务侧 SessionId 空则防御跳过——子代理压缩暂不记账（已知限制），绝不写错误归账。
             SummaryService = _runtime.CreateSummaryService(auth, modelReference),
             McpRegistry = _runtime.CreateMcpRegistry(),
             IsInteractiveSession = false,

@@ -35,6 +35,7 @@ public sealed class CliAgentRuntime
     private readonly InsightaAI.LLM.LlmClientFactory _llmClientFactory;
     private readonly Func<AuthConfig, string?, ILlmClient>? _clientFactory;
     private readonly Microsoft.Extensions.Logging.ILoggerFactory? _loggerFactory;
+    private readonly InsightaAI.Agent.Storage.Usage.ITokenUsageStore? _usageStore;
 
     public CliAgentRuntime(
         CliConfig config,
@@ -42,7 +43,8 @@ public sealed class CliAgentRuntime
         IAgentFactory agentFactory,
         InsightaAI.LLM.LlmClientFactory llmClientFactory,
         Func<AuthConfig, string?, ILlmClient>? clientFactory = null,
-        Microsoft.Extensions.Logging.ILoggerFactory? loggerFactory = null)
+        Microsoft.Extensions.Logging.ILoggerFactory? loggerFactory = null,
+        InsightaAI.Agent.Storage.Usage.ITokenUsageStore? usageStore = null)
     {
         ArgumentNullException.ThrowIfNull(config);
         ArgumentNullException.ThrowIfNull(sessionManager);
@@ -54,6 +56,7 @@ public sealed class CliAgentRuntime
         _llmClientFactory = llmClientFactory;
         _clientFactory = clientFactory;
         _loggerFactory = loggerFactory;
+        _usageStore = usageStore;
     }
 
     /// <summary>
@@ -143,12 +146,17 @@ public sealed class CliAgentRuntime
     public void AttachDelegationTools(
         ToolRegistry target,
         AgentCreationOptions template,
+        AuthConfig auth,
         ISubagentInteractionChannel? channel = null)
     {
         var delegationTemplate = template with
         {
             ToolRegistry = CreateHostToolPool(),
-            UserId = template.UserId ?? AgentFactory.GetOrCreateUserId()
+            UserId = template.UserId ?? AgentFactory.GetOrCreateUserId(),
+            // 子代理 SummaryService 不带身份（usage-statistics-design.md §3.3）：主代理实例携带
+            // 主会话 sessionId，子代理压缩若继承会错误归账到主会话——替换为无身份实例，
+            // 服务侧 SessionId 空则防御跳过，子代理压缩暂不记账（已知限制）。
+            SummaryService = CreateSummaryService(auth)
         };
 
         _insightaAdapter ??= new CliInsightaSubagentAdapter(_agentFactory, _sessionManager, _llmClientFactory);
@@ -208,11 +216,15 @@ public sealed class CliAgentRuntime
     /// 摘要服务：模型解析链 modelReference &gt; secondaryModel &gt; 全局 secondary_model &gt; primary_model。
     /// clientFactory 默认走容器注入的 LlmClientFactory（共享 resilience HttpClient）；
     /// 构造函数注入的 clientFactory 覆盖保留测试装配面（RunProtocolTests fake 客户端）。
+    /// 用量记账（usage-statistics-design.md §3.3 v1.1）：sessionId 非空时 SummaryService 带身份记账
+    /// （source=summary）；缺省（子代理模板/测试装配）无身份 → 服务侧防御跳过，不记账。
     /// </summary>
     public ISummaryService CreateSummaryService(
         AuthConfig auth,
         string? modelReference = null,
-        string? secondaryModel = null)
+        string? secondaryModel = null,
+        string? sessionId = null,
+        string? projectId = null)
     {
         // secondaryModel 覆盖 config secondary_model：校验后仍以模型引用（provider/model key）传递
         if (secondaryModel is not null && modelReference is null)
@@ -226,7 +238,10 @@ public sealed class CliAgentRuntime
         return new SummaryService(new SummaryOptions
         {
             Model = model,
-            ClientFactory = reference => clientFactory(auth, reference)
+            ClientFactory = reference => clientFactory(auth, reference),
+            UsageStore = _usageStore,
+            SessionId = sessionId,
+            ProjectId = projectId
         });
     }
 }

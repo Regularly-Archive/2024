@@ -1,6 +1,6 @@
 ﻿# 用量统计与 usage 命令设计（usage-statistics）
 
-> 状态：**草案 v8**（2026-12-23；元培评审四条落地：`llmCalls→rounds` 更名、series/top 全粒度 `cacheHitRatio`、series 桶改 `{time, 指标列}` 绘图友好宽表（ECharts/Chart.js 直绑，空桶填零保证时间轴连续）、明确 `--bucket` 缺省仅返回 totals。见 §6.2/§6.4。v7 见 git 历史：turn 粒度、五档时间桶统一 UTC、小窗口裁剪、Provider 显式传递、测试强制临时库）
+> 状态：**草案 v9**（2026-12-24 起稿、2026-12-25 实施定稿；辅助调用纳入——§3.3 由「v1 不计入」改为「v1.1 服务内注入 + 模块扩展方法」纳入（装饰器方案经元培两次拍板否决，见 §3.3 机制段），source 拍板：标题+压缩统一 `summary`、视觉 `vision`（"version" 系笔误已确认纠正）；中止归账维持待办（元培拍板暂缓，待方案想定）；辅助行聚合口径 D9 已拍板（2026-12-25：source 三值、全量纳入）。v8 见 git 历史：2026-12-23；元培评审四条落地：`llmCalls→rounds` 更名、series/top 全粒度 `cacheHitRatio`、series 桶改 `{time, 指标列}` 绘图友好宽表（ECharts/Chart.js 直绑，空桶填零保证时间轴连续）、明确 `--bucket` 缺省仅返回 totals。见 §6.2/§6.4。）
 > Review：pi-coder 2026-12-22 一轮（**needs-changes：2 Major / 4 Minor / 3 Nit，已全部核实属实并处置**，session `d563663f894e`）+ 二轮增量复审（1 Minor / 1 Nit：`run.exit` 帧不存在改终态帧表述、「午界」笔误，**已处置**，session `b43be991136f`）。M1 Gemini 缓存解析、M2 hook fire-and-forget 语义为事实性修正；其余为契约完备性补强。
 > 实弹：2026-12-23 复验通过——run（zhipu/glm-5.3-flash）落库↔读取逐位一致（8,517/65/1 round）；三窗口对账（12-22 基线 190,836/1,629/147,840 复现）；Σseries==totals；top 三维度 join + ratio 手算吻合。基线记录勘误：昨报「77 turns」系 77.47% 前缀误抄，库中 12-22 恒为 5 turn 行（turn 粒度），SQL 自 2bdf0db 起未变。
 > 关联：`session-storage-sqlite-design.md`（insighta.db 与命令契约先例）、`docs/observability/observability-design.md`（实时观测栈）、`context-usage-event-design.md`（用量口径）、AGENTS.md「当前待办」#6/#8
@@ -41,7 +41,8 @@
 5. **失败轮照实记录**：`CreateFailedTurnEndEvent` 携带已发生的 `totalUsage`（失败前各轮真实消耗），status 标 `failed`。
 6. **已知缺口（如实入档，不掩盖）**：
    - 流式响应模型未返回 usage 时记 0，与「真实 0」不可区分——AGENTS.md 待办 #8，本设计不解决但字段设计预留 `usage_present` 语义空间（见 §5 决策点 D4）。
-   - 用户中止（Aborted）场景的 hook 契约未细化（待办 #6）：中止轮可能不产生 TurnEnd → 该轮用量丢失。范围记入已知限制。
+   - 用户中止（Aborted）场景的 hook 契约未细化（待办 #6）：中止轮不产生 TurnEnd → 已完成轮次用量丢失。**v1.1 维持待办**（元培 2026-12-24 拍板暂缓，待记账方案想定后再设计；`AgentStatus.Aborted` 枚举已存在但主循环从未产出，OCE 直接冒出 RunAsync）。
+7. **辅助调用行（v1.1 新增口径）**：source=`summary`/`vision` 的行按真实花费计入 tokens 总量；`turns`/`rounds` 两个指标只统计 source=`turn` 的行——辅助行 rounds 恒 1，混入即污染调用次数口径。口径细节与待拍板项见 §3.3 / D9。
 
 ## 3. 方案对比与取舍
 
@@ -56,12 +57,32 @@
 
 - 上下文齐全：AgentFactory 通道无关化后，chat / run / subagent 子会话全部经 factory 创建，`SessionId / ProjectId / Model` 在创建点一次拿齐；会话内切换模型 = 新 Agent 实例，模型维度天然按 Agent 生命周期稳定。
 - 口径一致：落库值就是 `AgentTurnEndEvent.Result.Usage`——与 CLI 终端展示、desktop 事件流里 agentTurnEnd 的 usage 同源，对账成本为零。
-- 粒度取舍：**turn 粒度而非 LLM 请求粒度**。请求粒度需要在 LLM 工厂加 recording 装饰器 + AsyncLocal 环境上下文传播 session/project/source，侵入 LlmClientFactory 与全部辅助调用点，收益只有「turn 内模型拆分」和「辅助调用归因」两处——前者在模型不随轮切换的现状下为零，后者见 §3.3 明确 v1 不计。turn 粒度一行 hook 落一行，复杂度比低一个量级。
-- 预留：行内 `source` 字段（v1 恒 `turn`），未来辅助调用若要计入，加 `title / summary / memory / vision` 枚举值即可，表结构不动。
+- 粒度取舍：**turn 粒度而非 LLM 请求粒度**。请求粒度需要在 LLM 工厂加 recording 装饰器 + AsyncLocal 环境上下文传播 session/project/source，侵入 LlmClientFactory 与全部辅助调用点，收益只有「turn 内模型拆分」和「辅助调用归因」两处——前者在模型不随轮切换的现状下为零，后者由 v1.1 在装配点显式捕获解决（§3.3，无需 AsyncLocal 传播）。turn 粒度一行 hook 落一行，复杂度比低一个量级。
+- 预留：行内 `source` 字段（v1 恒 `turn`）；**v1.1 起启用 `summary`/`vision`（§3.3）**——预留兑现，表结构未动。
 
-### 3.3 辅助 LLM 调用缺口（v1 明确不计入）
+### 3.3 辅助 LLM 调用纳入（v1.1，2026-12-24 设计定稿）
 
-标题生成（SummaryService）、上下文压缩摘要（ISummaryService）、会话记忆抽取（SessionMemoryHook）、视觉模型（VisionOptions）都走独立 client，不进 `AgentResult.Usage`，因此不计入用量行。这些调用单次量小（标题几百 token），对 R1/R2 的统计结论影响有限；如需补全，v1.1 走「工厂级 recording 装饰器 + source 标注」，不动表结构。
+**现状事实（2026-12-24 代码核查）**：标题生成与压缩摘要共用 `SummaryService`（独立 `ClientFactory` client，`response.Usage` 读出即弃）；视觉模型走 `VisionOptions.ClientFactory`（同样丢弃）；会话记忆（SessionMemoryHook）为 FTS 词法召回、**无 LLM 调用**，不涉及。v8 预留值中的 `title` 不再使用（标题与压缩同族，统一口径）。
+
+**机制（v1.1 实施形态，2026-12-25 元培两次拍板收敛）**：**服务内注入，不做 ILlmClient 装饰器**——装饰器方案有与 `LlmClientTelemetryProxy`（遥测装饰器）叠加的风险，「谁调用谁记账」语义更直白（元培拍板否决装饰器）。`SummaryOptions` / `VisionOptions` 各加可选字段 `UsageStore` / `SessionId` / `ProjectId`（默认 null = 不记账，向后兼容测试装配面）；记账落库逻辑以**模块自有扩展方法**实现（元培拍板「各自模块下用扩展方法扩展」）：`Context/Summary/TokenUsageExtensions.FromSummary(this SummaryOptions, …)`、`Vision/TokenUsageExtensions.FromVision(this VisionOptions, …)`，内部经 `TokenUsageRecord.FromAuxiliary(source, …)` 写行——`source=summary|vision`、`rounds=1`、status=completed、model=辅助模型标签（secondary 解析链 / 视觉模型，非主模型标签）。**表结构零改动**。
+
+**装配点（sessionId/projectId 在装配点可得，显式捕获进 Options，不用 AsyncLocal 魔法）**：
+
+| 调用 | 装配点 | source | 记账 |
+|---|---|---|---|
+| 标题 + 压缩摘要（chat：同一 SummaryService 实例传 AgentCreationOptions 与 ChatSession 标题生成） | `ChatApplication`（project 解析后 `CreateSummaryService(auth, sessionId, projectId)`） | `summary` | ✓ |
+| 标题 + 压缩摘要（run 主链路：标题 awaited before exit） | `RunApplication` 主 run options 的 `CreateSummaryService(…, sessionId, projectId)` | `summary` | ✓ |
+| 视觉模型（read_image 工具） | `AgentFactory` VisionOptions 构造处（per-CreateAsync，`UsageStore/SessionId/ProjectId`） | `vision` | ✓（主/子代理各自实例天然带各自会话身份） |
+| 压缩摘要（chat 通道子代理：delegate 继承模板） | `CliAgentRuntime.AttachDelegationTools` 替换为**无身份实例** `CreateSummaryService(auth)` | — | ✗ 防错误归账（见下） |
+| 压缩摘要（run profile 子代理） | `RunApplication.ResolveProfileAsync` 保持无身份 | — | ✗ 同上 |
+
+**子代理边界（防错误归账）**：子代理经 `template with` 继承主代理的 SummaryService 实例——若带主会话身份，子代理压缩会记账到**主会话**（错误归账）。故 `AttachDelegationTools` 的 `delegationTemplate` 拷贝上显式替换为无身份实例（`SessionId` 空 → 服务侧防御跳过）；run profile 子代理装配点同理。**子代理压缩暂不记账是已知限制**（低频路径）；子代理视觉不受影响（VisionOptions 在 factory per-CreateAsync 装配，天然带子会话身份）。
+
+**写入时机与失败语义**：扩展方法内同步 `await` 落库后才返回 LLM 响应（本地 SQLite 单行 insert，延迟可忽略）；**重试 attempt 逐次记账**（MaxTokens 重试的每次调用都是真实花费）；usage 缺失不伪造 0 行；`SessionId` 空防御跳过不写脏行；写失败吞掉仅 Debug 输出，辅助调用本身不受影响（统计失败 ≠ 辅助调用失败，与 hook 纪律一致）。落库用 `CancellationToken.None`（持久性语义，同 `TokenUsageRecorderAgentHook` 决策）。**无新增 flush 面**：chat 常驻进程；run 标题生成本就 awaited before exit；压缩与视觉发生在 turn 内。
+
+**source 值拍板（2026-12-24 元培）**：标题+压缩统一 `summary`；视觉 `vision`（拍板过程中笔误 "version"，ask_user 确认纠正为 `vision`）。**source 当前枚举仅 `turn`/`summary`/`vision` 三值**（元培 2026-12-25 确认；v8 预留值中的 `title`/`memory` 不启用——记忆抽取未来若引入 LLM 届时再加值，Orchestrator TaskPlanner 亦为未来项）。
+
+**聚合口径（D9，已拍板 2026-12-25 元培）**：「全部的数据都纳入统计」——tokens 总量含全部 source 行（真实花费原则，与 failed 轮同待遇）；`turns` = COUNT(*) WHERE source='turn'、`rounds` = SUM(rounds) WHERE source='turn'（辅助行 rounds 恒 1，混入即污染调用次数口径）。summary/top 聚合 SQL 按此加 source 过滤；命令面**不加** source 过滤/分组参数（YAGNI，需求出现再加）。
 
 ### 3.4 子代理（delegate）归账
 
@@ -83,7 +104,7 @@ CREATE TABLE IF NOT EXISTS token_usages (
     rounds           INTEGER NOT NULL,
     duration_ms      INTEGER NOT NULL,
     status           TEXT NOT NULL,             -- completed | failed
-    source           TEXT NOT NULL,             -- v1 恒 'turn'；预留 title/summary/memory/vision
+    source           TEXT NOT NULL,             -- 'turn' | 'summary'（标题+压缩） | 'vision'（D9 拍板：三值枚举）
     created_at       TEXT NOT NULL              -- UTC，DateTime "O" 定长（写 DateTime.UtcNow，读 DateTime.Parse，同 sessions 表纪律）
 );
 CREATE INDEX IF NOT EXISTS idx_token_usages_created  ON token_usages(created_at);
@@ -188,7 +209,7 @@ insighta usage top --by session|model|project [--from <ts>] [--to <ts>]
 // --by model：key=model 字符串，deleted 恒为 false（非可空 bool，wire 上不省略）
 ```
 
-- **`rounds`**（v8 更名，原 `llmCalls`）：主循环每个 round 恰好一次主模型 LLM 调用，turn 行的 rounds 字段即调用次数——turn 粒度不丢调用次数（元培关切）；辅助调用次数不在（D6 预留）。v8 起 JSON 直接暴露 `rounds`，与 CLI 文本/库表列名一致，desktop 不需要维护两套名词。
+- **`rounds`**（v8 更名，原 `llmCalls`）：主循环每个 round 恰好一次主模型 LLM 调用，turn 行的 rounds 字段即调用次数——turn 粒度不丢调用次数（元培关切）；**辅助调用次数不在 rounds 口径**（v1.1：rounds 只数 source=`turn` 行，§3.3/D9）。v8 起 JSON 直接暴露 `rounds`，与 CLI 文本/库表列名一致，desktop 不需要维护两套名词。
 - **series 桶形态（v8，绘图友好）**：每桶 `{time, inputTokens, outputTokens, cacheHitTokens, cacheHitRatio, turns, rounds}`——`time` 为桶起点 ISO UTC（15min 档输出 00:00/00:15/00:30 连续桶）。这是主流图表库的直接绑定形态：ECharts `dataset.source`（dimensions: time + 指标列）或 Chart.js `parsing.yAxisKey` 宽表，input/output/cache 三列天然支持堆叠柱状/叠加折线；桶终点由 time + 档位推导，不重复输出 `to`。
 - series 各桶求和恒等于 totals（自洽断言），desktop 的趋势图与数字卡永远对得上账；首尾桶裁剪到查询窗口，中间桶为完整桶边界；空桶填零保证时间轴连续可绘。
 - 排序键 = input + output 总量（缓存命中是 input 子集不重复计）；并列按 key 字典序稳定排序。
@@ -230,12 +251,15 @@ insighta usage top --by session|model|project [--from <ts>] [--to <ts>]
 - 判别性用例：`--bucket` 非法值（如 `7m`、`1m` 歧义拼写）报错；`top` 缺 `--by` 报错；纯日期 `--from/--to` 的 UTC 日界换算断言；**Σseries == totals 自洽断言**；空桶填零与首尾不满桶（部分覆盖）断言；缺省区间 = 当日断言。
 - 五档桶专项：`1w` 跨周（UTC 周日/周一边界）断言；`1mo` 跨月与闰年 2 月断言；`15min/1h` 精确到 tick 的边界断言（桶起点归属）；空库/单桶退化断言；`created_at` 范围查询的 EXPLAIN QUERY PLAN 索引命中断言；**桶边界不受本机时区影响**断言（进程 TZ 变化或固定 UTC 期望）。
 - **小窗口撞桶专项**：窗口窄于桶（如 40min 窗口 + 1h 桶）→ 单桶 + 裁剪后的 from/to + 只计窗口内行（窗口外同行不计）断言；跨桶窗口首尾裁剪、中间完整断言；窄窗口下 Σseries == totals 断言。
+- **辅助调用记账（v1.1）**：`FromSummary` / `FromVision` 扩展方法——每次 CompleteAsync（含重试 attempt）写一行且 source/rounds=1/model 标签正确；无 usage 的响应不伪造 0 行；SessionId 空防御跳过；写库失败吞掉且 LLM 响应正常返回；`CancellationToken.None` 落库不随调用取消弃写。
+- **聚合口径（v1.1，D9 用例锁定）**：混入 source=summary/vision 行后——tokens 总量含辅助行、`turns`/`rounds` 不含（只数 source='turn'）；series 各桶同样口径；Σseries == totals 自洽在混合 source 下仍成立。
 
 ### 7.2 实弹验收
 
 - `insighta chat` 真实一轮（有工具调用、≥2 round）→ `insighta usage summary --from/--to 今日 --json` 的 tokens 与终端 EventRenderer 显示值对账一致；rounds 与实际主模型调用次数一致；cacheHit 与模型缓存行为吻合（Anthropic / Gemini 主模型 > 0）。
 - `insighta run` 一轮 → 同样落行（验证 run 通道经 factory 生效），且**进程退出后行不丢**（M2 实弹核心项）。
 - delegate 一轮 → 父、子两个 session 各有行；子会话用量经 `token_usages.session_id` join `sessions.parent_session_id` 可关联到父会话。
+- **辅助调用（v1.1）**：真实触发一次标题生成（新会话首问）+ 一次视觉调用（read_image）→ `token_usages` 出现 source=summary / source=vision 行，model 为 secondary/视觉模型标签；`insighta usage summary` 的 turns/rounds 不因辅助行膨胀、tokens 含辅助花费。压缩摘要行可在触发 Level 2/3 压缩的会话中补验（非必须，扩展方法机制与标题同行覆盖）。
 - CLI 更新部署走 install-tool.ps1 后实弹（装配缺口单测验不出，纪律）。
 
 ## 8. 决策点汇总
@@ -249,12 +273,14 @@ insighta usage top --by session|model|project [--from <ts>] [--to <ts>]
 | D3 | 「当日」日界 | **UTC**；CLI 仅作缺省兜底（desktop 显式传 UTC 时间戳），DB 存 UTC；桶也统一 UTC 对齐 |
 | D4 | usage 缺失（流式未返回）记 0 的不可区分问题 | v1 **维持 0 并文档标注**，与待办 #8 联动后续解决 |
 | D5 | 是否提供 config 关闭项（如 `usage_tracking`） | **默认开、暂不暴露开关**（本地写入无隐私外发面；有需求再加） |
-| D6 | 辅助调用（标题/摘要/记忆/视觉） | v1 **不计入**，source 字段预留 |
-| D7 | Aborted 轮丢失 | 与待办 #6 一并处理，v1 记已知限制 |
+| D6 | 辅助调用（标题/摘要/记忆/视觉） | **v1.1 纳入**（§3.3）：标题+压缩统一 `summary`、视觉 `vision`；memory 无 LLM 调用不涉及；title 不再单独设值 |
+| D7 | Aborted 轮丢失 | 与待办 #6 一并处理，v1 记已知限制；**v1.1 维持待办**（元培 2026-12-24 拍板暂缓，待方案想定） |
 | D8 | token_usages 是否加 user_id 列 | **不加**，显式声明单用户假设（§4 要点）；多用户需求出现再加列迁移 |
+| D9 | 辅助行聚合口径 | **已拍板（2026-12-25 元培）**：source 三值枚举 `turn/summary/vision`，全部数据纳入统计——tokens 总量含全部 source；`turns`/`rounds` 只数 source='turn'（§3.3）；summary/top SQL 加 source 过滤 |
 
 ## 9. 实施切分（建议两个 PR，均走新分支）
 
 1. **主库 PR-1**：TokenUsage 落库链路——Agent 框架内的 `ITokenUsageStore/SqliteTokenUsageStore`（`Storage/Usage/`）+ `TokenUsageRecorderAgentHook`（`Hooks/`，含 `FlushAsync`）+ 宿主传 `{provider}/{modelId}` 标签 + factory 注册 + **RunApplication / ChatApplication 退出 drain 点** + 单测；不动命令面。
 2. **主库 PR-2**：`usage` 命令 + CliStrings 双语资源 + 契约测试 + AGENTS.md 增补。
 3. **desktop 侧**：usage-catalog + IPC 通道 + UI（独立排期，消费 PR-2 契约）。
+4. **主库 PR-3（v1.1，分支 `feat/token-usage-coverage`）**：辅助调用纳入——`SummaryOptions`/`VisionOptions` 记账字段 + 模块扩展方法（`FromSummary`/`FromVision`）+ 装配点接线（ChatApplication / RunApplication 主链路 / AgentFactory VisionOptions；子代理模板替换无身份实例）+ store 聚合 source 过滤（D9 口径）+ §7.1 新增用例。④中止归账维持待办，**不进本 PR**。
