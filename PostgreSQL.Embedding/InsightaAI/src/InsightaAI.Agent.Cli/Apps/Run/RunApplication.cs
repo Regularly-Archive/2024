@@ -204,9 +204,11 @@ public sealed class RunApplication
 
                 // 已存在会话时，显式 --model / --thinking 与记录不一致则以参数更新（含顶层兼容字段同步）；
                 // 未带参数的一侧保持会话记录不动。--thinking default 持久化为清除 override（评审 M2）。
+                // effectivePrimary 走 ToModelReference：legacy 行（model 列含 '/'）原样用，
+                // 避免裸拼接的 key 与 --model 参数假性不等而误判 modelChanged 多写一次 overrides（pi review M2）。
                 var overrides = session.ModelOverrides;
                 var effectivePrimary = overrides?.Primary.Model
-                    ?? $"{session.Provider}/{session.Model}";
+                    ?? CliConfig.ToModelReference(session.Model, session.Provider);
                 var effectiveThinking = overrides?.Primary.Thinking;
                 var targetThinking = request.Thinking == ReasoningPreference.Default
                     ? null

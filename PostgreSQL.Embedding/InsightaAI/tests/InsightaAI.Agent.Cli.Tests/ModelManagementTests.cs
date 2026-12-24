@@ -326,10 +326,20 @@ public class ModelManagementTests : IDisposable
         Assert.Equal(expected, CliConfig.ToModelReference(sessionModel, provider));
     }
 
+    // 空串边界（pi 二轮 M5）：SessionRecord.Model/Provider 默认 ""，当前创建点均传非空值故不可达，
+    // 但 helper 语义仍应确定（产出垃圾 key 由 EnsureModelUsable 报错拦截，而非静默通过）。
+    [Theory]
+    [InlineData("", "zhipu", "zhipu/")]
+    [InlineData("glm-5.3-flash", "", "/glm-5.3-flash")]
+    public void ToModelReference_EmptyParts_ProduceDeterministicGarbage(string sessionModel, string provider, string expected)
+    {
+        Assert.Equal(expected, CliConfig.ToModelReference(sessionModel, provider));
+    }
+
     [Theory]
     [InlineData("zhipu/glm-5.3-flash", "glm-5.3-flash")]
-    [InlineData("glm-5.3-flash", "glm-5.3-flash")] // 裸 id 原样（LastIndexOf=-1 → 从 0 切）
-    [InlineData("a/b/c", "c")]                      // 多段引用剥到最后段
+    [InlineData("glm-5.3-flash", "glm-5.3-flash")] // 裸 id 原样（IndexOf=-1 → 从 0 切）
+    [InlineData("a/b/c", "b/c")]                    // 与 ParseModelReference 对齐：第一段 provider、其余归 ModelKey
     public void StripProviderPrefix_HandlesLegacyAndUnifiedFormats(string modelRef, string expected)
     {
         Assert.Equal(expected, CliConfig.StripProviderPrefix(modelRef));
