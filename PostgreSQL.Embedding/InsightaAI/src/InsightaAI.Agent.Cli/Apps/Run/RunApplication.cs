@@ -58,7 +58,8 @@ public sealed class RunApplication
         AuthConfig? auth = null,
         Func<AuthConfig, string?, ILlmClient>? clientFactory = null,
         Func<string, CancellationToken, ValueTask<SubagentDefinition?>>? profileResolver = null,
-        Microsoft.Extensions.Logging.ILoggerFactory? loggerFactory = null)
+        Microsoft.Extensions.Logging.ILoggerFactory? loggerFactory = null,
+        InsightaAI.Agent.Storage.Usage.ITokenUsageStore? usageStore = null)
     {
         ArgumentNullException.ThrowIfNull(sessionManager);
         ArgumentNullException.ThrowIfNull(projectStore);
@@ -77,7 +78,7 @@ public sealed class RunApplication
         _profileResolver = profileResolver ?? ((profileId, cancellationToken) =>
             new LocalSubagentDefinitionStore().FindAsync(profileId, cancellationToken));
         // 装配底座（chat/run 共用，设计 §3）：clientFactory 覆盖透传，保留测试 fake 客户端装配面
-        _runtime = new CliAgentRuntime(_config, _sessionManager, _agentFactory, llmClientFactory, clientFactory, loggerFactory);
+        _runtime = new CliAgentRuntime(_config, _sessionManager, _agentFactory, llmClientFactory, clientFactory, loggerFactory, usageStore);
     }
 
     public async Task<RunExecutionResult> ExecuteAsync(
@@ -203,9 +204,11 @@ public sealed class RunApplication
 
                 // 已存在会话时，显式 --model / --thinking 与记录不一致则以参数更新（含顶层兼容字段同步）；
                 // 未带参数的一侧保持会话记录不动。--thinking default 持久化为清除 override（评审 M2）。
+                // effectivePrimary 走 ToModelReference：legacy 行（model 列含 '/'）原样用，
+                // 避免裸拼接的 key 与 --model 参数假性不等而误判 modelChanged 多写一次 overrides（pi review M2）。
                 var overrides = session.ModelOverrides;
                 var effectivePrimary = overrides?.Primary.Model
-                    ?? $"{session.Provider}/{session.Model}";
+                    ?? CliConfig.ToModelReference(session.Model, session.Provider);
                 var effectiveThinking = overrides?.Primary.Thinking;
                 var targetThinking = request.Thinking == ReasoningPreference.Default
                     ? null
@@ -240,7 +243,9 @@ public sealed class RunApplication
                     Model = primaryEntry,
                     ToolRegistry = toolRegistry,
                     SkillRegistry = _runtime.CreateSkillRegistry(),
-                    SummaryService = _runtime.CreateSummaryService(_auth, modelReference: secondaryRef),
+                    // 摘要服务带会话身份（usage-statistics-design.md §3.3 v1.1）：标题生成与压缩摘要记账 source=summary
+                    SummaryService = _runtime.CreateSummaryService(_auth, modelReference: secondaryRef,
+                        sessionId: session.SessionId, projectId: project?.Id),
                     McpRegistry = _runtime.CreateMcpRegistry(),
                     IsInteractiveSession = false,
                     ThinkingPreference = primaryThinking,
@@ -253,7 +258,7 @@ public sealed class RunApplication
 
                 // Passthrough 通道（设计 §3.2/§3.3）：Default 时 hook+ask 齐备，子代理审批/ask
                 // 经父通道透传；FullAccess 无通道 → adapter 降级 Silent + Warning（§7）。
-                _runtime.AttachDelegationTools(toolRegistry, options,
+                _runtime.AttachDelegationTools(toolRegistry, options, _auth,
                     ipcHook is not null && ipcAsk is not null
                         ? new IpcSubagentChannel(ipcHook, ipcAsk, runToken)
                         : null);
@@ -542,6 +547,8 @@ public sealed class RunApplication
             Model = model,
             ToolRegistry = toolRegistry,
             SkillRegistry = _runtime.CreateSkillRegistry(),
+            // 无身份摘要服务（usage-statistics-design.md §3.3）：profile 子代理会话 id 后生成，
+            // 服务侧 SessionId 空则防御跳过——子代理压缩暂不记账（已知限制），绝不写错误归账。
             SummaryService = _runtime.CreateSummaryService(auth, modelReference),
             McpRegistry = _runtime.CreateMcpRegistry(),
             IsInteractiveSession = false,
@@ -585,7 +592,9 @@ public sealed class RunApplication
             var existing = await ChatSession.LoadAsync(_sessionManager, sessionId).ConfigureAwait(false)
                 ?? throw new InvalidOperationException($"Session '{sessionId}' was not found.");
             // 仅 profile 分支校验模型一致性（profile 锁模型）；普通 run 的单次覆盖是合法场景（§5.2）。
-            if (validateModel && !string.Equals(existing.Model, model.ModelId, StringComparison.Ordinal))
+            // StripProviderPrefix 消化存量 chat 会话（model 列为完整引用）：只比裸 modelId。
+            var existingModelId = CliConfig.StripProviderPrefix(existing.Model);
+            if (validateModel && !string.Equals(existingModelId, model.ModelId, StringComparison.Ordinal))
             {
                 throw new InvalidOperationException(
                     $"Session '{sessionId}' uses model '{existing.Model}', but run profile resolved '{model.ModelId}'.");
@@ -623,9 +632,11 @@ public sealed class RunApplication
         var sessionSet = session.ModelOverrides;
         var globalSet = _config.ModelDefaults;
 
-        // 旧记录映射（§6.5）：无 model_overrides 时 primary 会话来源 = provider/model 拼接
+        // 旧记录映射（§6.5）：无 model_overrides 时 primary 会话来源从会话快照拼 key。
+        // ToModelReference 读取宽容：统一前 chat 会话的 model 列是完整引用（含 '/'），直接用；
+        // 统一后的新格式（裸 modelId + provider 分列）按 provider/model 拼接——双前缀缺陷根除。
         var sessionPrimary = sessionSet?.Primary.Model
-            ?? (sessionSet is null ? $"{session.Provider}/{session.Model}" : null);
+            ?? (sessionSet is null ? CliConfig.ToModelReference(session.Model, session.Provider) : null);
 
         // ---- primary：无兜底，缺失即启动报错 ----
         var primaryKey = request.Model ?? sessionPrimary ?? _config.PrimaryModel;

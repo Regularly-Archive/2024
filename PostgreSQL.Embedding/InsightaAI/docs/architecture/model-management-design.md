@@ -238,6 +238,10 @@ if slot == vision    and model == null: model = primary（必查 DeclaresMultimo
 
 `model_overrides` 缺失的旧会话记录：primary 从旧 `SessionRecord.Model` 字段读取（该字段保留，创建时仍记录），secondary/vision 落全局 → 主模型兜底。不迁移历史数据，读取时映射。
 
+**2026-12-25 口径统一（元培拍板）**：`sessions.model` 存裸 modelId、provider 分列（run 原有格式为基准，chat 创建点已对齐）；`model_overrides` 各槽位仍存完整 `provider/model` key（两条通道本就一致）。读取宽容消化存量：`CliConfig.ToModelReference` 判 model 列含 `/` 则原样用（统一前 chat 会话），否则按 provider/model 拼接（统一后新格式）——此前无条件拼接会产出 `zhipu/zhipu/...` 双前缀，chat 会话经 run resume 必挂。`--profile` 锁模型校验用 `StripProviderPrefix` 剥前缀比较，同样兼容两代格式。
+
+宽容消费点全集（pi review 枚举锁定）：run `ResolveModelSelections` 旧记录映射、run `--session` resume 的 `effectivePrimary`、`sessions update` 的 §6.5 固化基准、chat `/model` 的 overrides 固化基准、`--profile` 锁校验。**启发式前提不变量：ModelKey 本身不含 `/`**（当前 models.json 约定）——含 `/` 的裸 id（如 openrouter 的 `anthropic/claude` 形态）会被 `Contains('/')` 误判为 legacy 完整引用；若未来引入此类 modelId，需改用显式格式标记（版本列）替代启发式。
+
 ## 7. 会话切换通道
 
 切换会话模型 = 更新 `SessionRecord.model_overrides` 的独立操作（`sessions update --model/--secondary-model/--vision-model/--thinking`，或宿主经等价接口写入）：

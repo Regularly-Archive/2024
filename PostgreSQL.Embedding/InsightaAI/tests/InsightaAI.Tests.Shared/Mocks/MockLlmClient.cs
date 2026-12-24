@@ -18,6 +18,7 @@ public class MockLlmClient : ILlmClient
     private readonly DoneReason _secondFinishReason;
     private readonly bool _shortCircuitTitleRequests;
     private readonly DoneReason? _toolCallsFinishReason;
+    private readonly bool _omitUsage;
     private int _callCount = 0;
 
     public int CallCount => _callCount;
@@ -34,7 +35,8 @@ public class MockLlmClient : ILlmClient
         DoneReason firstFinishReason = DoneReason.Complete,
         DoneReason secondFinishReason = DoneReason.Complete,
         bool shortCircuitTitleRequests = false,
-        DoneReason? toolCallsFinishReason = null)
+        DoneReason? toolCallsFinishReason = null,
+        bool omitUsage = false)
     {
         _response = response ?? "Default response";
         _firstResponseToolCalls = firstResponseToolCalls;
@@ -44,6 +46,7 @@ public class MockLlmClient : ILlmClient
         _secondFinishReason = secondFinishReason;
         _shortCircuitTitleRequests = shortCircuitTitleRequests;
         _toolCallsFinishReason = toolCallsFinishReason;
+        _omitUsage = omitUsage;
     }
 
     public LlmStream Streaming(LlmRequest request)
@@ -95,7 +98,7 @@ public class MockLlmClient : ILlmClient
                 Model = request.Model,
                 Content = [new TextBlock { Text = titleText }],
                 FinishReason = DoneReason.Complete,
-                Usage = new TokenUsage { InputTokens = 10, OutputTokens = 20 }
+                Usage = _omitUsage ? null : new TokenUsage { InputTokens = 10, OutputTokens = 20 }
             });
         }
 
@@ -116,7 +119,7 @@ public class MockLlmClient : ILlmClient
             FinishReason = _firstResponseToolCalls != null && _callCount == 1
                 ? (_toolCallsFinishReason ?? DoneReason.ToolCalls)
                 : (_callCount == 1 ? _firstFinishReason : _secondFinishReason),
-            Usage = new TokenUsage { InputTokens = 10, OutputTokens = 20 }
+            Usage = _omitUsage ? null : new TokenUsage { InputTokens = 10, OutputTokens = 20 }
         });
     }
 

@@ -111,12 +111,13 @@ public sealed class SqliteTokenUsageStore : ITokenUsageStore
         // join 列统一别名为 join_title / join_model / join_hit：session 带出 title + 行快照 model，
         // project 把 name 放 join_title（命令层按维度取名），读取用 GetOrdinal 不依赖列序。
         // join_hit = 关联表的 id 是否命中（LEFT JOIN miss → 0）。显式判据，不再从 model 是否为 null 反推。
-        // join_model 用 MIN(t.model)：model 不在 GROUP BY，裸列会让跨 /model 切换的会话取任意行，MIN 保证确定。
+        // join_model 用 MIN(CASE source='turn')：model 不在 GROUP BY，裸列会让跨 /model 切换的会话取任意行，
+        // MIN 保证确定；v1.1 起 MIN 只看 turn 行——辅助行（summary/vision）的模型标签不得代表主模型快照。
         var (column, joinSql, extraCols, extraGroup, joinTable) = dimension switch
         {
             "session" => ("session_id",
                 "LEFT JOIN sessions s ON s.id = t.session_id",
-                ", s.title AS join_title, MIN(t.model) AS join_model, (s.id IS NOT NULL) AS join_hit",
+                ", s.title AS join_title, MIN(CASE WHEN t.source = 'turn' THEN t.model END) AS join_model, (s.id IS NOT NULL) AS join_hit",
                 ", s.title", "sessions"),
             "model" => ("model", "", ", NULL AS join_title, NULL AS join_model, 0 AS join_hit",
                 "", (string?)null),
@@ -137,7 +138,7 @@ public sealed class SqliteTokenUsageStore : ITokenUsageStore
         if (joinTable is not null && !await TableExistsAsync(connection, joinTable, cancellationToken))
         {
             joinSql = "";
-            extraCols = ", NULL AS join_title, MIN(t.model) AS join_model, 0 AS join_hit";
+            extraCols = ", NULL AS join_title, MIN(CASE WHEN t.source = 'turn' THEN t.model END) AS join_model, 0 AS join_hit";
             extraGroup = "";
             joinTable = null;
         }
@@ -148,7 +149,8 @@ public sealed class SqliteTokenUsageStore : ITokenUsageStore
                    COALESCE(SUM(t.input_tokens), 0) AS input,
                    COALESCE(SUM(t.output_tokens), 0) AS output,
                    COALESCE(SUM(t.cache_hit_tokens), 0) AS cache,
-                   COUNT(*) AS turns
+                   -- D9 口径：tokens 含全部 source（真实花费），turns/rounds 只数 turn 行
+                   COUNT(CASE WHEN t.source = 'turn' THEN 1 END) AS turns
                    {extraCols}
             FROM token_usages t
             {joinSql}
@@ -208,7 +210,9 @@ public sealed class SqliteTokenUsageStore : ITokenUsageStore
         await using var command = connection.CreateCommand();
         command.CommandText = """
             SELECT COALESCE(SUM(input_tokens), 0), COALESCE(SUM(output_tokens), 0),
-                   COALESCE(SUM(cache_hit_tokens), 0), COUNT(*), COALESCE(SUM(rounds), 0)
+                   COALESCE(SUM(cache_hit_tokens), 0),
+                   COUNT(CASE WHEN source = 'turn' THEN 1 END),
+                   COALESCE(SUM(CASE WHEN source = 'turn' THEN rounds END), 0)
             FROM token_usages
             {{WHERE_CLAUSE}}
             """.Replace("{{WHERE_CLAUSE}}", RangeWhere(projectId, sessionId));
@@ -265,8 +269,9 @@ public sealed class SqliteTokenUsageStore : ITokenUsageStore
                      COALESCE(SUM(input_tokens), 0) AS input,
                      COALESCE(SUM(output_tokens), 0) AS output,
                      COALESCE(SUM(cache_hit_tokens), 0) AS cache_hit,
-                     COUNT(*) AS turns,
-                     COALESCE(SUM(rounds), 0) AS rounds
+                     -- D9 口径：桶内 tokens 含全部 source，turns/rounds 只数 turn 行
+                     COUNT(CASE WHEN source = 'turn' THEN 1 END) AS turns,
+                     COALESCE(SUM(CASE WHEN source = 'turn' THEN rounds END), 0) AS rounds
               FROM token_usages
               {{RangeWhere(projectId, sessionId)}}
               GROUP BY {{bucketExpr}}
@@ -289,7 +294,12 @@ public sealed class SqliteTokenUsageStore : ITokenUsageStore
         {
             var bucketStartUtc = ParseBucket(reader.GetString(0));
             // 闭区间：to 恰为桶起点时，保留命中该时刻的行；不额外输出空的零宽尾桶。
-            if (bucketStartUtc == to && from < to && reader.GetInt32(4) == 0)
+            // 空判据是五指标全零而非仅 tokens：v1.1 起纯辅助桶（summary/vision）turns=0 但有真实花费，
+            // 按 turns 裁会破坏 Σseries == totals；而 usage 缺失记 0 的 turn 行（D4 已知缺口）若只看
+            // tokens 全零，恰逢 to 边界会被裁掉并因 totals 派生自 series 而从报表双重消失（少报）。
+            if (bucketStartUtc == to && from < to
+                && reader.GetInt64(1) == 0 && reader.GetInt64(2) == 0 && reader.GetInt64(3) == 0
+                && reader.GetInt32(4) == 0 && reader.GetInt32(5) == 0)
                 continue;
 
             // 最后一个桶可能超出 SQLite 日期上界，此时直接裁剪到 to。

@@ -204,11 +204,107 @@ public class SummaryServiceTests
         Assert.Equal("😀😀😀…", title);
     }
 
+    // ---------- v1.1 辅助调用记账（usage-statistics-design.md §3.3） ----------
+
+    [Fact]
+    public async Task GenerateTitleAsync_WithUsageStore_RecordsAuxiliaryRow()
+    {
+        var client = new MockLlmClient(response: "A quality title");
+        var store = new InsightaAI.Agent.Tests.Usage.RecordingTokenUsageStore();
+        var service = CreateService(client, usageStore: store, sessionId: "sess-1", projectId: "proj-1");
+
+        var title = await service.GenerateTitleAsync("hello world");
+
+        Assert.NotNull(title);
+        Assert.NotEmpty(title);
+        var row = Assert.Single(store.Records);
+        Assert.Equal("summary", row.Source);
+        Assert.Equal("sess-1", row.SessionId);
+        Assert.Equal("proj-1", row.ProjectId);
+        Assert.Equal("mock/test-model", row.Model);
+        Assert.Equal(1, row.Rounds); // 辅助调用单次 CompleteAsync，rounds 恒 1
+        Assert.Equal("completed", row.Status);
+        Assert.Equal(10, row.InputTokens); // MockLlmClient 固定 usage 10/20
+        Assert.Equal(20, row.OutputTokens);
+        // 落库持久性语义：不随调用取消弃写（CancellationToken.None）
+        Assert.Equal(CancellationToken.None, Assert.Single(store.CapturedTokens));
+    }
+
+    [Fact]
+    public async Task GenerateTitleAsync_WithoutUsage_Skips_Recording()
+    {
+        // 无 usage 不伪造 0 行（与 Vision 侧同语义）
+        var client = new MockLlmClient(response: "A quality title", omitUsage: true);
+        var store = new InsightaAI.Agent.Tests.Usage.RecordingTokenUsageStore();
+        var service = CreateService(client, usageStore: store, sessionId: "sess-1");
+
+        var title = await service.GenerateTitleAsync("hello world");
+
+        Assert.NotNull(title);
+        Assert.Equal("A quality title", title);
+        Assert.Empty(store.Records);
+    }
+
+    [Fact]
+    public async Task SummarizeAsync_RetryRecords_PerAttempt()
+    {
+        // 首轮 MaxTokens 触发 aggressive 重试：每次 attempt 都是真实花费，逐次记账
+        var client = new MockLlmClient(
+            response: "partial",
+            secondResponse: "a complete summary of the conversation",
+            firstFinishReason: DoneReason.MaxTokens,
+            secondFinishReason: DoneReason.Stop);
+        var store = new InsightaAI.Agent.Tests.Usage.RecordingTokenUsageStore();
+        var service = CreateService(client, maxAttempts: 2, usageStore: store, sessionId: "sess-1");
+
+        await service.SummarizeAsync([Message.FromUser("conversation")]);
+
+        Assert.Equal(2, store.Records.Count);
+        Assert.All(store.Records, r =>
+        {
+            Assert.Equal("summary", r.Source);
+            Assert.Equal(1, r.Rounds);
+        });
+    }
+
+    [Fact]
+    public async Task UsageStore_Failure_DoesNot_Affect_Result()
+    {
+        // 统计失败 ≠ 辅助调用失败：写库抛异常被吞，标题照常返回
+        var client = new MockLlmClient(response: "A quality title");
+        var store = new InsightaAI.Agent.Tests.Usage.RecordingTokenUsageStore
+        {
+            AppendError = new InvalidOperationException("db locked")
+        };
+        var service = CreateService(client, usageStore: store, sessionId: "sess-1");
+
+        var title = await service.GenerateTitleAsync("hello world");
+
+        Assert.Equal("A quality title", title);
+        Assert.Empty(store.Records);
+    }
+
+    [Fact]
+    public async Task Missing_SessionId_Skips_Recording()
+    {
+        // 子代理模板/测试装配（无身份）：防御跳过，不写脏行
+        var client = new MockLlmClient(response: "A quality title");
+        var store = new InsightaAI.Agent.Tests.Usage.RecordingTokenUsageStore();
+        var service = CreateService(client, usageStore: store, sessionId: null);
+
+        await service.GenerateTitleAsync("hello world");
+
+        Assert.Empty(store.Records);
+    }
+
     private static SummaryService CreateService(
         MockLlmClient client,
         int maxAttempts = 2,
         int titleMaxCharacters = 40,
-        int titleFallbackMaxCharacters = 30) =>
+        int titleFallbackMaxCharacters = 30,
+        InsightaAI.Agent.Storage.Usage.ITokenUsageStore? usageStore = null,
+        string? sessionId = null,
+        string? projectId = null) =>
         new(new SummaryOptions
         {
             Model = "mock/test-model",
@@ -217,6 +313,9 @@ public class SummaryServiceTests
             TargetTokens = 1200,
             MaxAttempts = maxAttempts,
             TitleMaxCharacters = titleMaxCharacters,
-            TitleFallbackMaxCharacters = titleFallbackMaxCharacters
+            TitleFallbackMaxCharacters = titleFallbackMaxCharacters,
+            UsageStore = usageStore,
+            SessionId = sessionId,
+            ProjectId = projectId
         });
 }

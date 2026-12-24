@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text.RegularExpressions;
 using InsightaAI.Agent.Prompts;
 using InsightaAI.LLM;
@@ -65,6 +66,7 @@ public sealed class SummaryService : ISummaryService
                     ["MAX_CHARACTERS"] = _options.TitleMaxCharacters.ToString()
                 });
                 var maxTokens = checked(_options.TitleMaxTokens * attempt);
+                var stopwatch = Stopwatch.StartNew();
                 var response = await client.CompleteAsync(new LlmRequest
                 {
                     Model = modelName,
@@ -76,6 +78,8 @@ public sealed class SummaryService : ISummaryService
                     ReasoningPreference = ReasoningPreference.Off,
                     AllowReasoningFallbackToDefault = true
                 }, cancellationToken);
+                stopwatch.Stop();
+                await _options.FromSummary(response, stopwatch.ElapsedMilliseconds);
 
                 var title = NormalizeTitle(response.GetTextContent());
                 if (title != null)
@@ -129,7 +133,11 @@ public sealed class SummaryService : ISummaryService
             {
                 var request = await BuildRequestAsync(
                     mode, modelName, messages, previousSummary, aggressive: attempt > 1);
+                var stopwatch = Stopwatch.StartNew();
                 var response = await client.CompleteAsync(request, cancellationToken);
+                stopwatch.Stop();
+                // MaxTokens 重试的 attempt 也是真实花费：每次 CompleteAsync 返回即记账（§3.3）。
+                await _options.FromSummary(response, stopwatch.ElapsedMilliseconds);
                 lastFinishReason = response.FinishReason;
 
                 if (response.FinishReason == DoneReason.MaxTokens)

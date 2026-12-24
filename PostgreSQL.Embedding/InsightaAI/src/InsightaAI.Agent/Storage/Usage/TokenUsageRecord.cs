@@ -38,11 +38,24 @@ public sealed record TokenUsageRecord
     /// <summary>终态：completed | failed。</summary>
     public required string Status { get; init; }
 
-    /// <summary>用量来源；v1 恒 "turn"，预留 title/summary/memory/vision。</summary>
-    public string Source { get; init; } = "turn";
+    /// <summary>用量来源（D9 拍板三值枚举）：turn | summary | vision。</summary>
+    public string Source { get; init; } = Sources.Turn;
 
     /// <summary>UTC 创建时间，定长 "O" 格式（同 sessions 表纪律）。</summary>
     public DateTime CreatedAt { get; init; } = DateTime.UtcNow;
+
+    /// <summary>source 枚举（usage-statistics-design.md §3.3/D9）：全部纳入 tokens 统计，turns/rounds 只数 <see cref="Turn"/>。</summary>
+    public static class Sources
+    {
+        /// <summary>主循环 Turn 聚合行（TokenUsageRecorderAgentHook）。</summary>
+        public const string Turn = "turn";
+
+        /// <summary>标题生成 + 压缩摘要（SummaryService）。</summary>
+        public const string Summary = "summary";
+
+        /// <summary>视觉模型（VisionService）。</summary>
+        public const string Vision = "vision";
+    }
 
     /// <summary>由 Agent 层 TokenUsage + turn 元数据构造一条持久化记录。</summary>
     public static TokenUsageRecord FromTurn(
@@ -64,6 +77,32 @@ public sealed record TokenUsageRecord
             Rounds = rounds,
             DurationMs = durationMs,
             Status = completed ? "completed" : "failed",
+            CreatedAt = createdAt ?? DateTime.UtcNow
+        };
+
+    /// <summary>
+    /// 由辅助 LLM 调用（标题/压缩摘要/视觉）构造一条持久化记录（v1.1 纳入）。
+    /// 辅助调用单次 CompleteAsync 即一次 LLM 调用：rounds 恒 1（元培 2026-12-25 拍板）、status 恒 completed。
+    /// </summary>
+    public static TokenUsageRecord FromAuxiliary(
+        string source,
+        string sessionId,
+        string? projectId,
+        string model,
+        TokenUsage usage,
+        long durationMs,
+        DateTime? createdAt = null) => new()
+        {
+            SessionId = sessionId,
+            ProjectId = string.IsNullOrEmpty(projectId) ? null : projectId,
+            Model = model,
+            InputTokens = usage.InputTokens,
+            OutputTokens = usage.OutputTokens,
+            CacheHitTokens = usage.CacheHitTokens,
+            Rounds = 1,
+            DurationMs = durationMs,
+            Status = "completed",
+            Source = source,
             CreatedAt = createdAt ?? DateTime.UtcNow
         };
 }

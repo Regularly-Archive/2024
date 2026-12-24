@@ -554,6 +554,28 @@ public class CliConfig
     }
 
     /// <summary>
+    /// 会话快照 model 列 → 模型引用 key（provider/model）。
+    /// 统一约定（2026-12-25 元培拍板，与 run 对齐）：sessions.model 存裸 modelId、provider 分列，
+    /// 读取时按 provider/model 拼接；存量 chat 会话（统一前写入）的 model 列已是完整引用，
+    /// 判 Contains('/') 后原样使用——读取宽容消化存量，不做数据迁移。
+    /// 启发式前提不变量：ModelKey 本身不含 '/'（当前 models.json 约定，见 design §6.5）——
+    /// 含 '/' 的裸 id（如 openrouter 的 anthropic/claude 形态）会被误判为 legacy 完整引用。
+    /// </summary>
+    public static string ToModelReference(string sessionModel, string sessionProvider) =>
+        sessionModel.Contains('/')
+            ? sessionModel
+            : $"{sessionProvider}/{sessionModel}";
+
+    /// <summary>
+    /// 模型引用 key → 裸 modelId（剥 provider 前缀）。裸 modelId（无 '/'）原样返回，
+    /// 故对统一前后的 sessions.model 均安全；注意 ParseModelReference 对裸 id 会抛异常，不适用此处。
+    /// 语义与 ParseModelReference 对齐（Split('/', 2)：第一个 '/' 前是 provider、其余归 ModelKey），
+    /// 因此剥的是第一个 '/' 前的前缀（LastIndexOf 会把含 '/' 的 ModelKey 错误剥到最后段）。
+    /// </summary>
+    public static string StripProviderPrefix(string modelRef) =>
+        modelRef[(modelRef.IndexOf('/') + 1)..];
+
+    /// <summary>
     /// 获取指定 provider 的 ProviderEntry
     /// </summary>
     public ProviderEntry GetProvider(AuthConfig auth, string providerName)

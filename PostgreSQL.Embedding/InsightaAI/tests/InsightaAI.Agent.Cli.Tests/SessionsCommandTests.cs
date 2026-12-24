@@ -409,6 +409,25 @@ public class SessionsCommandTests : IDisposable
     }
 
     [Fact]
+    public async Task UpdateAsync_ThinkingOnly_LegacyFullRefModel_IsNotDoublePrefixed()
+    {
+        // pi 二轮 M1：统一前 chat 会话的 model 列存完整引用（含 '/'）。thinking-only 更新固化
+        // primary 基准时不得产出 provider/provider/model 双前缀并持久化（resume 双通道必挂）。
+        var session = await NewSessionAsync();
+        var record = await _storage.GetMainSessionAsync(session.Id);
+        record!.Model = "test-provider/test-model"; // legacy 行：统一前 chat 创建点写入完整引用
+        await _storage.UpdateSessionAsync(record);
+
+        var exitCode = await _command.UpdateAsync(session.Id, null, null, null, "fast", false, false, false);
+        Assert.Equal(0, exitCode);
+
+        var reloaded = await ChatSession.LoadAsync(_storage, session.Id);
+        Assert.NotNull(reloaded!.ModelOverrides);
+        Assert.Equal("test-provider/test-model", reloaded.ModelOverrides!.Primary.Model); // 原样，非双前缀
+        Assert.Equal(ReasoningPreference.Fast, reloaded.ModelOverrides!.Primary.Thinking);
+    }
+
+    [Fact]
     public async Task UpdateAsync_ClearSlots_LeavesOverridesNull()
     {
         // --clear-* = 回退跟随全局：清后槽位为 null（即使固化基准也被清除）
