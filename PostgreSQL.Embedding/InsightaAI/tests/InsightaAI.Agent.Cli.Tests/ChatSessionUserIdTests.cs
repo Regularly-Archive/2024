@@ -29,7 +29,7 @@ public sealed class ChatSessionUserIdTests
         var factory = new AgentFactory(sessionManager, LoggerFactory.Create(_ => { }), LlmClientFactory);
         return new ChatApplication(
             sessionManager,
-            new JsonProjectStore(Path.Combine(Path.GetTempPath(), "insighta-cli-tests", "projects.json")),
+            new JsonProjectStore(Path.Combine(Path.GetTempPath(), "insighta-chat-userid-tests", Guid.NewGuid().ToString("N"), "projects.json")),
             factory,
             LlmClientFactory,
             config,
@@ -44,7 +44,7 @@ public sealed class ChatSessionUserIdTests
     private static async Task<ChatSession?> InvokeGetOrCreateSessionAsync(
         ChatApplication app, CliConfig config, string userId)
     {
-        // GetOrCreateSessionAsync 为 private：与 AgentFactoryTests 的反射姿势一致。
+        // GetOrCreateSessionAsync 为 private：反射姿势同 ChatApprovalHookAttachmentTests.ToolHooks。
         // 走新建分支（sessionId=null, continueLast=false），resume 分支不经创建路径。
         var method = typeof(ChatApplication).GetMethod(
             "GetOrCreateSessionAsync",
