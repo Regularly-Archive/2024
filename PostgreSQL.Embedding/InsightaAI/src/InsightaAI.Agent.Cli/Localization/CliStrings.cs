@@ -310,6 +310,7 @@ public static class CliStrings
     public static string UsageDescription => Get(nameof(UsageDescription));
     public static string UsageSummaryDescription => Get(nameof(UsageSummaryDescription));
     public static string UsageTopDescription => Get(nameof(UsageTopDescription));
+    public static string UsageSourcesDescription => Get(nameof(UsageSourcesDescription));
     public static string UsageFromOption => Get(nameof(UsageFromOption));
     public static string UsageToOption => Get(nameof(UsageToOption));
     public static string UsageBucketOption => Get(nameof(UsageBucketOption));

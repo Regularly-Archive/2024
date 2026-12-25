@@ -193,6 +193,36 @@ public sealed class SqliteTokenUsageStore : ITokenUsageStore
         return items;
     }
 
+    public async Task<IReadOnlyList<TokenUsageSourceItem>> SourcesAsync(
+        DateTime from,
+        DateTime to,
+        string? projectId = null,
+        string? sessionId = null,
+        CancellationToken cancellationToken = default)
+    {
+        await using var connection = new SqliteConnection(_connectionString);
+        await connection.OpenAsync(cancellationToken);
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT source, COALESCE(SUM(input_tokens), 0) + COALESCE(SUM(output_tokens), 0) AS tokens
+            FROM token_usages
+            {{WHERE_CLAUSE}}
+            GROUP BY source
+            ORDER BY tokens DESC, source ASC
+            """.Replace("{{WHERE_CLAUSE}}", RangeWhere(projectId, sessionId));
+        BindRange(command, from, to, projectId, sessionId);
+
+        var items = new List<TokenUsageSourceItem>();
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            items.Add(new TokenUsageSourceItem(
+                reader.GetString(0),
+                reader.GetInt64(1)));
+        }
+        return items;
+    }
+
     private static async Task<bool> TableExistsAsync(
         SqliteConnection connection, string table, CancellationToken ct)
     {

@@ -1031,6 +1031,9 @@
   <data name="UsageTopDescription" xml:space="preserve">
     <value>按会话、模型或项目查看 token 用量 Top N</value>
   </data>
+  <data name="UsageSourcesDescription" xml:space="preserve">
+    <value>按来源查看 token 用量占比（turn / summary / vision）</value>
+  </data>
   <data name="UsageFromOption" xml:space="preserve">
     <value>时间范围起点（UTC，ISO 8601 或 yyyy-MM-dd）</value>
   </data>

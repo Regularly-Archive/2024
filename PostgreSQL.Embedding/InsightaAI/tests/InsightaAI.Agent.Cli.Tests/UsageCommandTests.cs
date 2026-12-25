@@ -89,6 +89,83 @@ public sealed class UsageCommandTests : IDisposable
     }
 
     [Fact]
+    public async Task Sources_Json_Shares_Consistent_And_Table_Renders()
+    {
+        await SeedAsync(); // turn: in=100 out=20 → tokens=120
+        await _store.AppendAsync(new TokenUsageRecord
+        {
+            SessionId = "s1",
+            ProjectId = "p1",
+            Model = "workbuddy/auto",
+            InputTokens = 60,
+            OutputTokens = 40,
+            CacheHitTokens = 0,
+            Rounds = 1,
+            DurationMs = 200,
+            Status = "completed",
+            Source = TokenUsageRecord.Sources.Summary,
+            CreatedAt = DateTimeOffset.Parse("2026-12-22T09:30:00.0000000Z", System.Globalization.CultureInfo.InvariantCulture).UtcDateTime
+        }); // summary: tokens=100
+
+        var (exit, stdout, stderr) = await InvokeAsync("sources --from 2026-12-22 --to 2026-12-22 --json");
+        Assert.Equal(0, exit);
+        Assert.Equal("", stderr);
+        using var doc = JsonDocument.Parse(stdout);
+        var root = doc.RootElement;
+
+        Assert.Equal(1, root.GetProperty("version").GetInt32());
+        Assert.Equal(220, root.GetProperty("totalTokens").GetInt64());
+
+        var items = root.GetProperty("items");
+        Assert.Equal(2, items.GetArrayLength());
+
+        var turn = items[0];
+        Assert.Equal("turn", turn.GetProperty("source").GetString());
+        Assert.Equal(120, turn.GetProperty("tokens").GetInt64());
+        Assert.Equal(0.5455, turn.GetProperty("share").GetDouble()); // 写死期望：锁定文档钉死的 4 位舍入口径
+
+        var summary = items[1];
+        Assert.Equal("summary", summary.GetProperty("source").GetString());
+        Assert.Equal(100, summary.GetProperty("tokens").GetInt64());
+        Assert.Equal(0.4545, summary.GetProperty("share").GetDouble());
+
+        // Σshare == 1（饼图自洽；舍入 4 位后偏差可忽略）
+        var shareSum = 0.0;
+        for (var i = 0; i < items.GetArrayLength(); i++)
+        {
+            shareSum += items[i].GetProperty("share").GetDouble();
+        }
+        Assert.Equal(1.0, shareSum, 3);
+
+        // 渲染冒烟：表格经静态 AnsiConsole 输出（CapturingConsole 不可见），只验证命令不失败。
+        var (tableExit, _, tableStderr) = await InvokeAsync("sources --from 2026-12-22 --to 2026-12-22");
+        Assert.Equal(0, tableExit);
+        Assert.Equal("", tableStderr);
+    }
+
+    [Fact]
+    public async Task Sources_InvalidRange_Exits1()
+    {
+        var (exit, _, stderr) = await InvokeAsync("sources --from garbage --to 2026-12-22");
+        Assert.Equal(1, exit);
+        Assert.NotEqual("", stderr);
+    }
+
+    [Fact]
+    public async Task Sources_EmptyRange_EmptyItems_And_ZeroTotal()
+    {
+        // 空区间契约（§6.2）：items 为空数组、totalTokens = 0——desktop 饼图空态渲染依据。
+        await SeedAsync(); // 库里有数据，但区间完全避开
+        var (exit, stdout, stderr) = await InvokeAsync("sources --from 1999-01-01 --to 1999-01-02 --json");
+        Assert.Equal(0, exit);
+        Assert.Equal("", stderr);
+        using var doc = JsonDocument.Parse(stdout);
+        var root = doc.RootElement;
+        Assert.Equal(0, root.GetProperty("totalTokens").GetInt64());
+        Assert.Equal(0, root.GetProperty("items").GetArrayLength());
+    }
+
+    [Fact]
     public async Task Summary_Json_Envelope_CamelCase_And_Values()
     {
         await SeedAsync();

@@ -70,6 +70,68 @@ public class SqliteTokenUsageStoreTests
     }
 
     [Fact]
+    public async Task Sources_Groups_Aggregates_And_Sorts_By_Total_Tokens()
+    {
+        using var db = new TempUsageDatabase();
+        var t0 = new DateTime(2026, 12, 22, 0, 0, 0, DateTimeKind.Utc);
+        await db.Store.AppendAsync(Rec("s1", "m1", "p1", t0, 1000, 100, 900, 3));            // turn 1100
+        await db.Store.AppendAsync(Rec("s1", "m1", "p1", t0.AddHours(1), 500, 50, 400, 2)); // turn 550
+        await db.Store.AppendAsync(AuxRec(TokenUsageRecord.Sources.Summary, "s1", "m2", t0.AddHours(2), 60, 40, 0));  // 100
+        await db.Store.AppendAsync(AuxRec(TokenUsageRecord.Sources.Vision, "s1", "m3", t0.AddHours(3), 20, 5, 0));    // 25
+
+        var sources = await db.Store.SourcesAsync(t0.AddMinutes(-1), t0.AddHours(4));
+
+        Assert.Equal(3, sources.Count);
+        Assert.Equal("turn", sources[0].Source);
+        Assert.Equal(1650, sources[0].Tokens);
+        Assert.Equal("summary", sources[1].Source);
+        Assert.Equal(100, sources[1].Tokens);
+        Assert.Equal("vision", sources[2].Source);
+        Assert.Equal(25, sources[2].Tokens);
+    }
+
+    [Fact]
+    public async Task Sources_Respects_Range_And_Scope_Filters()
+    {
+        using var db = new TempUsageDatabase();
+        var t0 = new DateTime(2026, 12, 22, 0, 0, 0, DateTimeKind.Utc);
+        await db.Store.AppendAsync(Rec("s1", "m", "p1", t0, 100, 10, 0, 1));                  // 区间内 s1
+        await db.Store.AppendAsync(Rec("s2", "m", "p1", t0.AddHours(1), 200, 20, 0, 1));      // 区间内 s2
+        await db.Store.AppendAsync(AuxRec(TokenUsageRecord.Sources.Summary, "s1", "m", t0.AddHours(9), 50, 5, 0)); // 区间外
+
+        var all = await db.Store.SourcesAsync(t0.AddMinutes(-1), t0.AddHours(2));
+        Assert.Single(all);
+        Assert.Equal("turn", all[0].Source);
+        Assert.Equal(330, all[0].Tokens);
+
+        var bySession = await db.Store.SourcesAsync(t0.AddMinutes(-1), t0.AddHours(2), sessionId: "s1");
+        Assert.Single(bySession);
+        Assert.Equal(110, bySession[0].Tokens);
+
+        var byProject = await db.Store.SourcesAsync(t0.AddMinutes(-1), t0.AddHours(2), projectId: "p1");
+        Assert.Single(byProject);
+        Assert.Equal(330, byProject[0].Tokens);
+    }
+
+    [Fact]
+    public async Task Sources_Ties_Fall_Back_To_Source_Dictionary_Order()
+    {
+        // 文档承诺（§6.2）：tokens 并列时按 source 字典序稳定排序。
+        // 早期版本 ORDER BY 缺 source ASC 时本用例会翻车（仅 tokens 降序测不出）。
+        using var db = new TempUsageDatabase();
+        var t0 = new DateTime(2026, 12, 22, 0, 0, 0, DateTimeKind.Utc);
+        await db.Store.AppendAsync(AuxRec(TokenUsageRecord.Sources.Vision, "s1", "m", t0, 50, 5, 0));             // 55
+        await db.Store.AppendAsync(AuxRec(TokenUsageRecord.Sources.Summary, "s1", "m", t0.AddHours(1), 50, 5, 0)); // 55
+
+        var sources = await db.Store.SourcesAsync(t0.AddMinutes(-1), t0.AddHours(2));
+
+        Assert.Equal(2, sources.Count);
+        Assert.Equal(55, sources[0].Tokens);
+        Assert.Equal("summary", sources[0].Source); // 字典序 summary < vision
+        Assert.Equal("vision", sources[1].Source);
+    }
+
+    [Fact]
     public async Task Summary_With_Bucket_Keeps_Series_Sum_Equal_To_Totals_And_Fills_Empty_Buckets()
     {
         using var db = new TempUsageDatabase();
