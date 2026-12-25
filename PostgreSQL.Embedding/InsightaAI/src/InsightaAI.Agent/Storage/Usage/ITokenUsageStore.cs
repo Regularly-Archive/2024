@@ -32,6 +32,19 @@ public interface ITokenUsageStore
         DateTime to,
         int limit = 10,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// 按 source 聚合区间 token 总量（turn | summary | vision；含 failed 行——成本已发生）。
+    /// tokens = SUM(input_tokens) + SUM(output_tokens)（缓存命中是 input 子集，不重复计）；
+    /// 不做 status 过滤（与 summary/top 全量口径一致）；排序 tokens 降序，并列按 source 字典序。
+    /// 只给原始聚合——share 由命令层投影派生（usage-statistics-design §6.4 v9）。
+    /// </summary>
+    Task<IReadOnlyList<TokenUsageSourceItem>> SourcesAsync(
+        DateTime from,
+        DateTime to,
+        string? projectId = null,
+        string? sessionId = null,
+        CancellationToken cancellationToken = default);
 }
 
 /// <summary>区间累计用量。</summary>
@@ -89,3 +102,8 @@ public sealed record TokenUsageTopItem(
     /// <summary>缓存命中率（input 为 0 时为 0）。</summary>
     public double CacheHitRatio => InputTokens > 0 ? (double)CacheHitTokens / InputTokens : 0;
 }
+
+/// <summary>按 source 聚合的单项（sources 命令数据源；tokens = input+output，share 由命令层投影派生）。</summary>
+public sealed record TokenUsageSourceItem(
+    string Source,
+    long Tokens);

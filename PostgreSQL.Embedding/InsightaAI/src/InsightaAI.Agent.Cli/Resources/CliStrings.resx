@@ -1028,6 +1028,9 @@
   <data name="UsageTopDescription" xml:space="preserve">
     <value>Show top N token usage by session, model or project</value>
   </data>
+  <data name="UsageSourcesDescription" xml:space="preserve">
+    <value>Show token usage share by source (turn / summary / vision)</value>
+  </data>
   <data name="UsageFromOption" xml:space="preserve">
     <value>Start of the UTC time range (ISO 8601 or yyyy-MM-dd)</value>
   </data>

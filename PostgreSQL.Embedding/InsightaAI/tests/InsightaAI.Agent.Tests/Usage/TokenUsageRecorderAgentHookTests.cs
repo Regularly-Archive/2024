@@ -119,5 +119,10 @@ public class TokenUsageRecorderAgentHookTests
             string dimension, DateTime from, DateTime to, int limit = 10,
             CancellationToken cancellationToken = default) =>
             throw new NotSupportedException();
+
+        public Task<IReadOnlyList<TokenUsageSourceItem>> SourcesAsync(
+            DateTime from, DateTime to, string? projectId = null,
+            string? sessionId = null, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
     }
 }

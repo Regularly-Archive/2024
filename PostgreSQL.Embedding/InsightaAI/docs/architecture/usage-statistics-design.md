@@ -1,6 +1,6 @@
 ﻿# 用量统计与 usage 命令设计（usage-statistics）
 
-> 状态：**草案 v9**（2026-12-24 起稿、2026-12-25 实施定稿；辅助调用纳入——§3.3 由「v1 不计入」改为「v1.1 服务内注入 + 模块扩展方法」纳入（装饰器方案经元培两次拍板否决，见 §3.3 机制段），source 拍板：标题+压缩统一 `summary`、视觉 `vision`（"version" 系笔误已确认纠正）；中止归账维持待办（元培拍板暂缓，待方案想定）；辅助行聚合口径 D9 已拍板（2026-12-25：source 三值、全量纳入）。v8 见 git 历史：2026-12-23；元培评审四条落地：`llmCalls→rounds` 更名、series/top 全粒度 `cacheHitRatio`、series 桶改 `{time, 指标列}` 绘图友好宽表（ECharts/Chart.js 直绑，空桶填零保证时间轴连续）、明确 `--bucket` 缺省仅返回 totals。见 §6.2/§6.4。）
+> 状态：**草案 v9**（2026-12-24 起稿、2026-12-25 实施定稿；辅助调用纳入——§3.3 由「v1 不计入」改为「v1.1 服务内注入 + 模块扩展方法」纳入（装饰器方案经元培两次拍板否决，见 §3.3 机制段），source 拍板：标题+压缩统一 `summary`、视觉 `vision`（"version" 系笔误已确认纠正）；中止归账维持待办（元培拍板暂缓，待方案想定）；辅助行聚合口径 D9 已拍板（2026-12-25：source 三值、全量纳入）。v8 见 git 历史：2026-12-23；元培评审四条落地：`llmCalls→rounds` 更名、series/top 全粒度 `cacheHitRatio`、series 桶改 `{time, 指标列}` 绘图友好宽表（ECharts/Chart.js 直绑，空桶填零保证时间轴连续）、明确 `--bucket` 缺省仅返回 totals。见 §6.2/§6.4。**v9 增补（2026-12-25，元培拍板）**：新增 `usage sources` 子命令——按 source 的 token 消耗分布，只呈现每个 source 的 token 总数与百分比，desktop 据此展现饼图（动机：summary 辅助调用零缓存、体量占比可疑，量化后作为内核优化依据）；不做 calls/rounds/cacheHit/billed 拆分（饼图单一序列，成本视角将来如需另立命令或增字段，遵守「字段只增不改」）。见 §6.1/§6.2/§6.4/§7.1。）
 > Review：pi-coder 2026-12-22 一轮（**needs-changes：2 Major / 4 Minor / 3 Nit，已全部核实属实并处置**，session `d563663f894e`）+ 二轮增量复审（1 Minor / 1 Nit：`run.exit` 帧不存在改终态帧表述、「午界」笔误，**已处置**，session `b43be991136f`）。M1 Gemini 缓存解析、M2 hook fire-and-forget 语义为事实性修正；其余为契约完备性补强。
 > 实弹：2026-12-23 复验通过——run（zhipu/glm-5.3-flash）落库↔读取逐位一致（8,517/65/1 round）；三窗口对账（12-22 基线 190,836/1,629/147,840 复现）；Σseries==totals；top 三维度 join + ratio 手算吻合。基线记录勘误：昨报「77 turns」系 77.47% 前缀误抄，库中 12-22 恒为 5 turn 行（turn 粒度），SQL 自 2bdf0db 起未变。
 > 关联：`session-storage-sqlite-design.md`（insighta.db 与命令契约先例）、`docs/observability/observability-design.md`（实时观测栈）、`context-usage-event-design.md`（用量口径）、AGENTS.md「当前待办」#6/#8
@@ -167,6 +167,7 @@ insighta usage summary [--from <ts>] [--to <ts>] [--bucket 15min|1h|1d|1w|1mo]
                        [--project <id>] [--session <id>] [--json]
 insighta usage top --by session|model|project [--from <ts>] [--to <ts>]
                    [--limit 10] [--json]
+insighta usage sources [--from <ts>] [--to <ts>] [--project <id>] [--session <id>] [--json]
 ```
 
 - **区间只有 `--from/--to` 一种形态**（元培拍板 v4 定名：CLI 不做预设枚举与互斥语义）。`--period today|7d` 这类预设由 desktop 侧换算成时间戳传入；CLI 缺省值 = 当日 UTC（00:00 UTC → 当前时刻），仅为终端人类用户兜底，desktop 永远显式传参。
@@ -207,6 +208,16 @@ insighta usage top --by session|model|project [--from <ts>] [--to <ts>]
                "cacheHitRatio": 0.0, "turns": 0, "deleted": false } ] }
 // --by project：key=projectId，关联到项目时另含 projectName；同上 deleted
 // --by model：key=model 字符串，deleted 恒为 false（非可空 bool，wire 上不省略）
+
+// sources（v9 增补，desktop 饼图直绑形态）：tokens = input+output 总量，
+// share = tokens / totalTokens（四舍五入 4 位）；排序 tokens 降序、并列按 source 字典序；
+// totalTokens = Σitems.tokens；区间无数据时 items 为空数组、totalTokens = 0。
+// source 三值见 §3.3/D9（turn | summary | vision；含 failed 行——成本已发生，不过滤 status）。
+{ "version": 1,
+  "range": { "from": "...", "to": "..." },
+  "totalTokens": 0,
+  "items": [ { "source": "turn", "tokens": 0, "share": 0.0 },
+             { "source": "summary", "tokens": 0, "share": 0.0 } ] }
 ```
 
 - **`rounds`**（v8 更名，原 `llmCalls`）：主循环每个 round 恰好一次主模型 LLM 调用，turn 行的 rounds 字段即调用次数——turn 粒度不丢调用次数（元培关切）；**辅助调用次数不在 rounds 口径**（v1.1：rounds 只数 source=`turn` 行，§3.3/D9）。v8 起 JSON 直接暴露 `rounds`，与 CLI 文本/库表列名一致，desktop 不需要维护两套名词。
@@ -230,6 +241,7 @@ insighta usage top --by session|model|project [--from <ts>] [--to <ts>]
 - **summary**：`--project/--session` 直接传 `SummaryAsync` 同名过滤参数；`--bucket` 字符串原样传（`15min|1h|1d|1w|1mo`，store 内做白名单校验）；结果投影为 §6.2 JSON 信封（totals / series / top items 均带 `cacheHitRatio`）；文本模式用 Spectre 表格输出 totals + 序列（`--bucket` 未指定时只输出 totals）。`Σseries == totals` 由 store 查询结构保证，命令层不重复计算。
 - **top**：`--by` 三值映射 store 的 dimension `session|model|project`，`--limit` 默认 10 传 `TopAsync`。**join 实现在 store 侧**（v6 修订，替换早期「命令层经 ISessionStore/IProjectStore join」方案——ISessionStore 不进公共容器，且同库同文件直接 SQL join 更简单）：`TopAsync` 按维度 `LEFT JOIN sessions/projects` 取 title / name，列别名 `join_title/join_model`，另取 `join_hit = (s.id IS NOT NULL)`（关联表命中判据，不靠 model 是否为 null 反推）；session 维度的 `model` 取用量行 `MIN(t.model)` 快照（不再拼 `{provider}/{model}` 当前值——与 `--by model` 分组口径一致，会话删除后不丢；MIN 使跨 /model 切换会话的取值确定而非任意行）；读取用 `GetOrdinal` 不依赖列序。**缺 join 表时降级**为无 join 查询（`TableExistsAsync` 检查 sqlite_master——临时库/旧库只有 token_usages 也能跑），title/name 为 null、`deleted` 恒 false（无表可关联 ≠ 已删除）、model 仍取 MIN(t.model)。`deleted` = join 表存在但未命中（会话/项目已删除）；title/projectName 为裸值或 null（null 即 wire 上省略字段），**不塞占位符**——占位符随语言变、desktop 无法判定，JSON 的 `key` 恒为原始 id（会话未命名 `title` 也为 null，看 `deleted` 区分）。CLI 文本表格对 `deleted` 行显示本地化占位（`{0} (deleted)` / `{0}（已删除）`，`UsageDeletedRowFormat`）。
   - 输出 JSON 信封 `{version, dimension, items}`；文本模式 Spectre 表格。
+- **sources（v9 增补）**：`--from/--to/--project/--session` 语义与 summary 相同；store 层 `SourcesAsync`（GROUP BY source，`SUM(input)+SUM(output)` 单列聚合，tokens 降序、并列按 source 字典序）——store 只给原始聚合，`share = tokens / totalTokens` 由命令层投影派生（四舍五入 4 位）。文本模式 Spectre 表格三列（Source / Tokens / Share %）；JSON 信封 `{version, range, totalTokens, items[{source, tokens, share}]}`，desktop 饼图直绑 `items`。**拍板边界**：不做 calls/rounds/cacheHitRatio/billed 拆分（元培 2026-12-25：饼图单一序列；成本视角将来如需，走「字段只增不改」另议）。
 - **测试（已兑现清单，PR-2 处置 commit 起生效）**：
   - 命令契约（`UsageCommandTests`，Cli.Tests）：temp 库 + 注入 store——JSON 信封 version、camelCase 字段名、`Σseries == totals`、top 三维度 join 投影（session 的 title/model、project 的 projectName、model 无 join 字段）、无偏移时间解析、并列排序、标题回退、方括号渲染、非法 bucket/维度/limit/时间/区间倒置一律 exit 1 + stderr。
   - 落库链（`FlushAgentEventHooksTests`，Agent.Tests）：`FlushAgentEventHooksAsync` no-op / drain 调用 / 单 hook 异常隔离。
@@ -243,7 +255,7 @@ insighta usage top --by session|model|project [--from <ts>] [--to <ts>]
 
 **测试纪律（PR-1 起执行）**：所有涉及 `SqliteTokenUsageStore` / `TokenUsageRecorderAgentHook` 的测试必须使用临时数据库文件（如 `Path.Combine(Path.GetTempPath(), $"usage-test-{Guid.NewGuid():N}.db")`），测试结束在 `finally` 中删除 `.db` 以及 SQLite 可能产生的 `.db-wal` / `.db-shm` 旁文件。**禁止测试写入真实 `~/.insighta/insighta.db`**（避免污染用户数据、并发跑测试互相干扰）。建议封装 `TempUsageDatabase : IDisposable` 测试夹具统一创建/清理。
 
-- `SqliteTokenUsageStore`：temp 库建表；Append/Summary/Top 的时间窗边界（UTC 存储换算）、分组正确性、空库/无项目 NULL 分组、Top by session/model/project 排序与并列稳定性。
+- `SqliteTokenUsageStore`：temp 库建表；Append/Summary/Top/Sources 的时间窗边界（UTC 存储换算）、分组正确性、空库/无项目 NULL 分组、Top by session/model/project 排序与并列稳定性、Sources 按 source 分组聚合与排序稳定性、scope（project/session）过滤。
 - `TokenUsageRecorderAgentHook`：Completed/Failed 两路各写一行且字段正确；写库失败仅记录日志不抛；`FlushAsync` 收束语义（turn-end 触发后立即 flush，断言写入不丢）；flush 幂等（多次调用安全）。
 - `Agent.FlushAgentEventHooksAsync`：遍历 `IFlushableAgentHook`；单个 hook 异常不影响其余 hook；无 flushable hook 时是 no-op。
 - `AgentFactory` 模型标签装配：`ModelEntry.ProviderId` 已填充时 hook 写 `{provider}/{modelId}`；无 ProviderId 时退化为 `modelId`；不得按 ModelId 反查 provider（多厂商同 modelId 判别用例）。

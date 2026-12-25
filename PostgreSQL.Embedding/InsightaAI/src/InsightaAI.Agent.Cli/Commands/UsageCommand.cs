@@ -129,8 +129,35 @@ public sealed class UsageCommand
                 ctx.Console);
         });
 
+        var sourcesCommand = new Command("sources", CliStrings.UsageSourcesDescription);
+        sourcesCommand.AddOption(fromOption);
+        sourcesCommand.AddOption(toOption);
+        sourcesCommand.AddOption(projectOption);
+        sourcesCommand.AddOption(sessionOption);
+        sourcesCommand.AddOption(jsonOption);
+        sourcesCommand.SetHandler(async ctx =>
+        {
+            var (from, to, error) = ResolveRange(
+                ctx.ParseResult.GetValueForOption(fromOption),
+                ctx.ParseResult.GetValueForOption(toOption));
+            if (error is not null)
+            {
+                ctx.Console.Error.Write(error);
+                ctx.ExitCode = 1;
+                return;
+            }
+
+            ctx.ExitCode = await ExecuteSourcesAsync(
+                from, to,
+                ctx.ParseResult.GetValueForOption(projectOption),
+                ctx.ParseResult.GetValueForOption(sessionOption),
+                ctx.ParseResult.GetValueForOption(jsonOption),
+                ctx.Console);
+        });
+
         command.AddCommand(summaryCommand);
         command.AddCommand(topCommand);
+        command.AddCommand(sourcesCommand);
         return command;
     }
 
@@ -311,6 +338,48 @@ public sealed class UsageCommand
             return 1;
         }
     }
+
+    /// <summary>
+    /// 按 source 的 token 消耗分布（turn | summary | vision）。只呈现每个 source 的
+    /// token 总数与百分比（元培拍板 v9：desktop 据此展现饼图，单一序列）。
+    /// </summary>
+    private async Task<int> ExecuteSourcesAsync(
+        DateTime from, DateTime to, string? projectId, string? sessionId,
+        bool json, IConsole console)
+    {
+        try
+        {
+            using var scope = _scopeFactory.CreateScope();
+            var store = scope.ServiceProvider.GetRequiredService<ITokenUsageStore>();
+            var items = await store.SourcesAsync(from, to, projectId, sessionId);
+            var doc = UsageSourcesDocument.From(from, to, items);
+
+            if (json)
+            {
+                console.Out.Write(JsonSerializer.Serialize(doc, JsonOutputOptions));
+                return 0;
+            }
+
+            var table = new Table().Border(TableBorder.Rounded);
+            table.AddColumn("Source");
+            table.AddColumn("Tokens");
+            table.AddColumn("Share");
+            foreach (var item in doc.Items)
+            {
+                table.AddRow(
+                    Markup.Escape(item.Source),
+                    item.Tokens.ToString("N0"),
+                    item.Share.ToString("P1"));
+            }
+            AnsiConsole.Write(table);
+            return 0;
+        }
+        catch (Exception ex)
+        {
+            console.Error.Write(ex.Message + Environment.NewLine);
+            return 1;
+        }
+    }
 }
 
 /// <summary>usage summary --json 投影契约（camelCase 字段名由测试锁定）。</summary>
@@ -367,3 +436,32 @@ public sealed record UsageTopItem(
     double CacheHitRatio,
     int Turns,
     bool Deleted = false);
+
+/// <summary>usage sources --json 投影契约（camelCase 字段名由测试锁定；v9 饼图直绑形态）。</summary>
+public sealed record UsageSourcesDocument(
+    int Version,
+    UsageRangeJson Range,
+    long TotalTokens,
+    IReadOnlyList<UsageSourceItemJson> Items)
+{
+    public static UsageSourcesDocument From(DateTime from, DateTime to, IReadOnlyList<TokenUsageSourceItem> items)
+    {
+        var total = items.Sum(i => i.Tokens);
+        var json = items.Select(i => new UsageSourceItemJson(
+            i.Source,
+            i.Tokens,
+            Share(i.Tokens, total))).ToList();
+        return new UsageSourcesDocument(
+            1, new UsageRangeJson(Format(from), Format(to)), total, json);
+    }
+
+    private static double Share(long part, long whole) => whole > 0 ? Math.Round((double)part / whole, 4) : 0;
+
+    private static string Format(DateTime utc) =>
+        utc.ToString("yyyy-MM-dd'T'HH:mm:ss.fffffff'Z'", CultureInfo.InvariantCulture);
+}
+
+public sealed record UsageSourceItemJson(
+    string Source,
+    long Tokens,
+    double Share);
