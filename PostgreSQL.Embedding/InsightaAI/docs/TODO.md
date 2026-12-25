@@ -975,6 +975,18 @@ P5 项目内化主体已合入（87d3f1c + a8fdf76），pi 三路 review 的 4 M
 
 **候选方案**：resume 加载后 `record.UserId is null` 则补一行 targeted UPDATE（只回填 user_id 不整条覆盖），两通道对称；或仅在 chat 侧做。属演进项非缺陷，低优先。运维纪律：任何直接回填 user_id 的操作须在 insighta CLI 进程关闭后执行（避免运行中进程以陈旧内存记录回写冲掉回填值）。
 
+### 61. SessionMemoryHook 触发节奏缺陷：节流竞态 / 失败静默重试 / 零可观测性（2026-12-25 实弹观察发现）
+
+**背景**：真实 chat 会话约 30 个 Round 的只读长任务观察（读大文件 + 网络检索 + 周期性检查落盘），报告见 `memory/session-memory-hook-throttling-observation.md`。摘要的锚定增量本身工作良好（`TakeLast(10)` 避开了 hermes #42821 式 O(n²) 重提取），问题集中在触发节奏的边缘行为：
+
+- [ ] **节流竞态**：`metadata.json` 在 LLM 摘要完成**之后**才落盘（`CreateOrUpdateMetadata` :245，晚于 :225 的 `UpdateAsync`），提取处于"LLM 调用中 / metadata 未落盘"阶段时后续 Round 读到 null/旧值，5 分钟节流失效——实测 **8 秒内两次完整摘要 LLM 调用**（04:27:51 / 04:27:59 UTC），后者覆盖前者。方向：提取启动即记录内存级"上次尝试时间"，落盘 `UpdatedAt` 仅作跨进程恢复兜底。
+- [ ] **失败静默重试风暴**：失败有两个静默出口——后台 catch（:178-181，**全量兜底**：摘要调用、MEMORY.md 替换、metadata 写盘的异常统统只 `Debug.WriteLine`）与空摘要出口（:228，`Success=false` / 空白摘要直接结束），均不更新 `UpdatedAt` → 每个后续 Round End 重新触发提取，推定均到达 LLM 调用并再次失败——实测窗口过期后 2 分钟内 7+ 次提取尝试无一落盘、零告警（具体失败点无日志无法定位）。方向：失败接 `_logger`（Warning，含异常摘要）+ 指数退避（封顶 SummaryInterval）。
+- [ ] **可观测性**：Skip 分支（:215）与失败分支（:180）均走 `Debug.WriteLine`（Release 不可见）；构造函数已注入 `ILogger` 但仅 `EnsureMemoryDir`（:133）在用。改结构化日志。
+- [ ] **测试补齐**：`SessionMemoryHookTests` 现有 10 项均未覆盖节流与失败场景——补：并发触发只执行一次 LLM（竞态锁定）、失败退避、Skip 日志。
+- [ ] **附带排查**（可另立待办）：观察期间当前 chat 进程未在 `~/.insighta/logs/` 创建任何日志文件（最新为当日 `_004`，早于进程启动约 20 分钟），会话行为无文件级痕迹，启动路径待查。
+
+优先级：中——功能本身正常，缺陷在成本（重复 LLM 调用）与可观测性。
+
 ## 当前优先级
 
 已完成（近期）：**Memory P5 项目内化（2026-12-03/04，一天半）**——save_memory 去 project 参数、宿主经 AgentCreationOptions→ToolExecutionContext 注入 ProjectId/ProjectName、绑定决策在 SaveMemoryAsync 分类后做、get_user_profile 纯 user 维度、tags 中文原样落库、legacy project 列下线（手动脚本 tools/migrate-drop-legacy-project-column.py）；pi 三路 review 4 Major 全修（ApplyProfile 继承、绑定时序、孤儿行清理、get_user_profile 去参），实弹三链路（写入/召回/更新）验收过；详见 memory-system-design.md §16 与提交 87d3f1c/a8fdf76。**会话索引 SQLite 化（2026-12-03/04，P1-P5 全部完成，2026-12-07 与元培确认收口）**——接口三分（ISessionStore/IMessageStore/ISessionDirectoryProvider）+ SessionManager 窄门面、SqliteSessionStore/SqliteProjectStore（insighta.db，手写 Microsoft.Data.Sqlite，SqlSugar 移除）、Storage.Migrator 实弹迁 596 会话 + 28 projects、CLI 装配切换（run PONG 落 SQLite / list 对账 / resume 迁移前 fail-fast）；P5 由 Memory 项目内化覆盖（模型零感知 + 宿主注入，实现强于原验收标准「不一致覆盖提示」）；desktop sessions list/rename/delete 回归元培人工验证通过（2026-12-07）；后续收尾提交：8dac2ed storage 命名空间重组、3c5c19e UserId 经 ToolExecutionContext 注入、a6cc76e pi 会话目录改名 pi_sessions；设计见 session-storage-sqlite-design.md。更早：stop 判定 Step 1 + AgentFactory 通道无关化合入并完成自主实弹验证（2026-11-27）；#49 chat ask_user 卡住闭环；#38 sessions delete 文件锁（b280d2）；#51 run 进程健壮性（2026-12-01，三轮 review）。
