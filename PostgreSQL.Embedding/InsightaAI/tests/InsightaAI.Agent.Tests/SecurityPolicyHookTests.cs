@@ -83,6 +83,62 @@ public sealed class SecurityPolicyHookTests
         Assert.Contains("security policy", toolEnd.ResultPreview);
     }
 
+    [Fact]
+    public async Task Denies_Structured_Tool_When_Path_Hits_Sensitive_Rule()
+    {
+        var hook = new SecurityPolicyHook([], ["**/.env", "**/.ssh/**"]);
+
+        var readFile = await hook.OnBeforeExecutionAsync(
+            "read_file", "{\"file_path\":\"D:\\\\proj\\\\api\\\\.env\"}", CreateContext());
+        var glob = await hook.OnBeforeExecutionAsync(
+            "glob", "{\"path\":\"C:\\\\Users\\\\x\\\\.ssh\"}", CreateContext());
+        var grep = await hook.OnBeforeExecutionAsync(
+            "grep", "{\"path\":\"..\\\\..\\\\.env\",\"pattern\":\"secret\"}", CreateContext());
+
+        Assert.Equal(ToolHookResult.DenyByPolicy, readFile);
+        Assert.Equal(ToolHookResult.DenyByPolicy, glob);
+        Assert.Equal(ToolHookResult.DenyByPolicy, grep);
+    }
+
+    [Fact]
+    public async Task Allows_Structured_Tool_When_Path_Is_Not_Sensitive()
+    {
+        var hook = new SecurityPolicyHook([], ["**/.env"]);
+
+        var result = await hook.OnBeforeExecutionAsync(
+            "read_file", "{\"file_path\":\"D:\\\\proj\\\\api\\\\Program.cs\"}", CreateContext());
+
+        Assert.Equal(ToolHookResult.Allow, result);
+    }
+
+    [Fact]
+    public async Task Ignores_Tools_Without_Path_Arguments()
+    {
+        var hook = new SecurityPolicyHook([], ["**/.env"]);
+
+        // bash has no sensitive-path mapping; its command check stays on the deny-list path.
+        var bash = await hook.OnBeforeExecutionAsync(
+            "bash", "{\"file_path\":\"D:\\\\proj\\\\.env\",\"command\":\"dotnet test\"}", CreateContext());
+        // read_image is deliberately excluded from L1 (decision 2026-12-18).
+        var image = await hook.OnBeforeExecutionAsync(
+            "read_image", "{\"source\":\"D:\\\\proj\\\\.env\"}", CreateContext());
+
+        Assert.Equal(ToolHookResult.Allow, bash);
+        Assert.Equal(ToolHookResult.Allow, image);
+    }
+
+    [Fact]
+    public async Task Deny_List_Still_Enforced_When_Sensitive_Paths_Configured()
+    {
+        var hook = new SecurityPolicyHook(
+            [new DenyRule("rm -rf *", DenyMatchMode.Glob)], ["**/.env"]);
+
+        var bash = await hook.OnBeforeExecutionAsync(
+            "bash", "{\"command\":\"rm -rf /var/tmp\"}", CreateContext());
+
+        Assert.Equal(ToolHookResult.DenyByPolicy, bash);
+    }
+
     private static ToolExecutionContext CreateContext() => new()
     {
         AgentId = "security-test",

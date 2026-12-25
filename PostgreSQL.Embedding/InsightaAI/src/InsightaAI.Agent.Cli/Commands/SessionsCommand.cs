@@ -448,10 +448,12 @@ public class SessionsCommand
             return 1;
         }
 
-        // §6.5 旧记录固化：无 model_overrides 的旧会话以 provider/Model 建 primary 基准，避免只改辅助槽位时丢失会话主模型语义
+        // §6.5 旧记录固化：无 model_overrides 的旧会话以 provider/Model 建 primary 基准，避免只改辅助槽位时丢失会话主模型语义。
+        // ToModelReference 读取宽容：统一前 chat 会话的 model 列是完整引用（含 '/'），直接用；统一后裸 id 拼接。
+        // 此前的无条件拼接对 legacy 行产出 provider/provider/model 双前缀并持久化，resume 双通道必挂（pi review M1）。
         var set = session.ModelOverrides ?? new InsightaAI.Agent.Models.ModelSelectionSet
         {
-            Primary = { Model = $"{session.Provider}/{session.Model}" },
+            Primary = { Model = CliConfig.ToModelReference(session.Model, session.Provider) },
         };
 
         // 新 key 统一过 EnsureModelUsable（存在性 + enabled + provider）

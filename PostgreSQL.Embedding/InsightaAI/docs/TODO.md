@@ -953,22 +953,41 @@ P5 项目内化主体已合入（87d3f1c + a8fdf76），pi 三路 review 的 4 M
 - [ ] 实弹验证：真实限流或 magpie 模拟 429，观察宽退避等待序列与恢复（待排期）
 - [ ] 明确不做（中立性边界，见设计文档 §4/§7）：业务码分流、事件字段扩展、SSE finish_reason 识别、跨模型 fallback、主动节流；另有 409 白名单**暂缓**（端点实测未出现、语义未知，与中立性无关）与配额耗尽的**不重试分流**不做（无法识别厂商码，照常走满 5 次重试后 Failed）
 
-### 59. write_file 大内容 JSON 参数绑定失败（2026-12-15 元培报告，bug 线索待查）
+### 59. write_file 大内容 JSON 参数绑定失败（2026-12-15 元培报告；根因实证 + 修复完成 2026-12-21，待元培实弹验收）
 
-**现象**：`write_file` 工具的 `content` 特别大时，JSON 绑定似乎拿不到参数（工具参数反序列化失败/为空）。复现阈值未知。
+**根因（2026-12-21 实弹钉死，探针直证）**：glm-5.3-flash 单响应输出预算 4096 tokens，大 content（135KB 探针，需 ~34K tokens）在 tool call arguments delta 中途被 `finish_reason=max_tokens` 掐断 → 残缺 JSON 流经三家 adapter 公共汇点 `LlmStream.FinalizePendingToolCalls` 的静默 catch → 参数被替换 `{}` → 工具报 `Missing required parameter` → 模型重试同样大内容 → 循环挣扎。历史落盘对齐：`outputTokens=4096` 轮与 `write_file` 空 arguments 精确对应；37 次空参全部是大文件写、零次部分字段缺失。主现场 adapter 为 **Anthropic 兼容端点**（zhipu/glm-5.3-flash），非 OpenAI chat。
 
-**排查方向**（不锁死，按嫌疑排序）：
-1. **LLM 输出截断**：模型生成超大文件内容时逼近 max_tokens → tool call arguments JSON 被截断 → 反序列化失败（WasTruncated 语义可能相关，见 #24）；嫌疑最大，因为大 content 与输出上限天然相关。
-2. **流式聚合器丢片段**：`ToolCallStartEvent`/`ToolCallEndEvent` 的 arguments delta 拼接在大 payload / 多 chunk 下丢失片段（参考 #55 Gemini 单 chunk 多 functionCall 的 adapter 差异先例）。
-3. **System.Text.Json 绑定限制**：MaxDepth / 大字符串处理的隐性上限。
-4. **adapter 特定**：单一模型/协议复现还是全 adapter？（智谱 / magpie / Anthropic 对比）
-5. **IPC/事件流通道**：若 desktop 场景复现，检查 run JSONL 通道对大 payload 的处理。
+**修复（v2 无字段方案，pi-coder 两轮 review + 主流框架调研背书；详见 tool-args-and-file-serialization-design.md）**：
+- [x] 消息级拦截：`FinishReason=MaxTokens` 且本轮有 tool calls → 全部拒绝（pi agent-loop 同款策略），逐调用伪造 tool_result 入历史（Anthropic tool_use/tool_result 配对硬约束）+ 合成 Start/End(IsError) 事件（防 live/回放不对称）；文案带预算注入（见前置引导条目）
+- [x] 主汇点日志：`LlmStream.FinalizePendingToolCalls` catch 加 Warning（记录 args 长度，不再完全静默）；泵 EOF 兜底伪装 Complete 处加 Warning；logger 穿线 DefaultLlmClient → LlmStreamImpl
+- [x] Registry 空参检测：`{}` + schema required 非空 → 指向"参数捕获失败、整体重发"的改良文案；无 required 工具（capture_screen）豁免
+- [x] 前置引导：FileWriteTool.Description + core-instructions.txt 分段规则（压低发生率第一道防线）；拦截文案带预算注入（`BuildTruncatedToolCallMessage(request.MaxTokens)`：配置了 AgentConfig.MaxTokens 时告知真实预算让模型自己换算，未配置只说命中上限；静态 ~12KB 已移除——模型对自身 tokenizer 的感知比硬编码字节数准）
+- [x] OpenAI 首 chunk 复合事件：name+arguments 同 chunk 不再丢参数（CompositeStreamEvent，Gemini 同款）
+- [x] 同族问题 B（同文件编辑竞态）：执行器同文件分桶串行（BucketByFile）+ FileMutationGate 兜底 + write 后 RecordRead（write→edit 直通）——见设计文档 §2/§3 Phase 3
+- [x] 单测 16 项新增（ToolArgsTruncationGuardTests + ParallelFileBucketTests）+ 全量 1382 全绿 + lint 双绿
+- [x] 实弹验收：glm-5.3-flash 主现场全链路（2026-12-21）——大写入触发拦截（unparseable + rejecting 双 Warning 同秒）→ 模型按文案分段恢复成功；长恨歌 8.9KB 预算内一次成功 + read 后同轮并行两 edit 共存；同文件对抗测试通过
 
-**排查入口**：抓一次现场（复现时的 CLI 日志 + tool call 原始 arguments 长度 vs 绑定后参数）、写复现脚本（构造大 content 的工具调用）、对比同一 content 在小/大两种尺寸下的行为差异。
+**明确不做**：MalformedArgumentsJson 字段方案（v1，协议面改动大、与消息级信号重合）；adapter 层四处非流式 catch 的日志穿线（低频，后果在主汇点可见，收尾统一评估）；EofFallback 拦截（带内不可区分，Warning 留痕代替）。
 
-**优先级**：待排期（先挂账；下次实际遇到时抓现场，不要凭空复现浪费排查时间）。
+### 60. 会话 user_id 的 resume 自愈（2026-12-25 pi review 发现，随 fix/chat-session-userid 记档）
 
-### 60. InboxCommand 命令面 i18n 迁移（Phase 1 评审 PI-Mi8）
+**背景**：chat 创建会话历史上不传 userId（fix/chat-session-userid 已修 create 路径；存量 NULL 行已在本机库一次性回填，运维脚本不入版本库）。pi review M2 指出残留窗口：resume 加载遗留 NULL 记录后不补写，而 `ChatSession.UpdateModelOverridesAsync` → `UpdateSessionAsync` 是全字段回写（SqliteSessionStore UPDATE 含 user_id 列）——未回填的机器上，遗留 NULL 会话 resume + `/model` 后继续 NULL；回填与运行中 chat 进程并发时，进程内陈旧的 NULL 记录会把回填值冲掉。run 侧 resume 同样不自愈（两通道共同现状）。
+
+**候选方案**：resume 加载后 `record.UserId is null` 则补一行 targeted UPDATE（只回填 user_id 不整条覆盖），两通道对称；或仅在 chat 侧做。属演进项非缺陷，低优先。运维纪律：任何直接回填 user_id 的操作须在 insighta CLI 进程关闭后执行（避免运行中进程以陈旧内存记录回写冲掉回填值）。
+
+### 61. SessionMemoryHook 触发节奏缺陷：节流竞态 / 失败静默重试 / 零可观测性（2026-12-25 实弹观察发现）
+
+**背景**：真实 chat 会话约 30 个 Round 的只读长任务观察（读大文件 + 网络检索 + 周期性检查落盘），报告见 `memory/session-memory-hook-throttling-observation.md`。摘要的锚定增量本身工作良好（`TakeLast(10)` 避开了 hermes #42821 式 O(n²) 重提取），问题集中在触发节奏的边缘行为：
+
+- [ ] **节流竞态**：`metadata.json` 在 LLM 摘要完成**之后**才落盘（`CreateOrUpdateMetadata` :245，晚于 :225 的 `UpdateAsync`），提取处于"LLM 调用中 / metadata 未落盘"阶段时后续 Round 读到 null/旧值，5 分钟节流失效——实测 **8 秒内两次完整摘要 LLM 调用**（04:27:51 / 04:27:59 UTC），后者覆盖前者。方向：提取启动即记录内存级"上次尝试时间"，落盘 `UpdatedAt` 仅作跨进程恢复兜底。
+- [ ] **失败静默重试风暴**：失败有两个静默出口——后台 catch（:178-181，**全量兜底**：摘要调用、MEMORY.md 替换、metadata 写盘的异常统统只 `Debug.WriteLine`）与空摘要出口（:228，`Success=false` / 空白摘要直接结束），均不更新 `UpdatedAt` → 每个后续 Round End 重新触发提取，推定均到达 LLM 调用并再次失败——实测窗口过期后 2 分钟内 7+ 次提取尝试无一落盘、零告警（具体失败点无日志无法定位）。方向：失败接 `_logger`（Warning，含异常摘要）+ 指数退避（封顶 SummaryInterval）。
+- [ ] **可观测性**：Skip 分支（:215）与失败分支（:180）均走 `Debug.WriteLine`（Release 不可见）；构造函数已注入 `ILogger` 但仅 `EnsureMemoryDir`（:133）在用。改结构化日志。
+- [ ] **测试补齐**：`SessionMemoryHookTests` 现有 10 项均未覆盖节流与失败场景——补：并发触发只执行一次 LLM（竞态锁定）、失败退避、Skip 日志。
+- [ ] **附带排查**（可另立待办）：观察期间当前 chat 进程未在 `~/.insighta/logs/` 创建任何日志文件（最新为当日 `_004`，早于进程启动约 20 分钟），会话行为无文件级痕迹，启动路径待查。
+
+优先级：中——功能本身正常，缺陷在成本（重复 LLM 调用）与可观测性。
+
+### 64. InboxCommand 命令面 i18n 迁移（Phase 1 评审 PI-Mi8）
 
 - [ ] 将 InboxCommand 的命令说明、选项说明和用户可见错误迁移到 CliStrings/resx，沿用 CLI 中英文资源惯例。
 
@@ -1005,11 +1024,10 @@ P5 项目内化主体已合入（87d3f1c + a8fdf76），pi 三路 review 的 4 M
 2. Subagent 审批透传后续（#41）：chat 侧 Passthrough 已完成（2026-12-02，2465fb4，见 #41 明细）；剩 run 级自动化集成测试（RunProtocolTests 锁实弹路径，可将 2026-11-27 验证 driver `D:\test\verify-20261127\driver.py` 沉淀为测试资产）；config 命令面（元培手动）。desktop source 身份展示已完成（见 #41 明细）。
 3. **run 进程健壮性（#51 + run 取消传播，同族合并）——已完成（2026-12-01）**：① stdout broken pipe：`RunJsonlWriter.HostLost` 事件（幂等、持写锁同步触发）+ `RunApplication` linked CTS 三源合一（外部取消 + HostLost + stdin EOF）；② stdin EOF/异常即取消整个 run（不再只 deny 挂起权限）；`IpcPermissionHook` / `IpcAskChannel` 挂起等待观察 runToken，取消立即 fail-closed（Deny / UnansweredNote）不等 10 分钟超时；`StdioSubagentChannel` 构造捕获 runToken 透传；主代理审批经 `context.CancellationToken`（= loop token）直连；OCE/IOException(cancelled) 收尾统一 130/run.cancelled 契约，完成帧 best-effort 不掩蔽退出码；pending 字典写入失败孤儿清理（pi review N2）。双 review：pi-coder 一轮 3 Major（broken-pipe 契约归 130、stdin reader CTS dispose 竞态 TryCancel+token 快照、主代理审批接 runToken）全修复；codex exec review 二轮零 findings（穷举式排查全部自我排除，含 UTF-8/GBK 控制台显示误判）。单测 +5（HostLost 触发/幂等/正常不触发/IOException 分支/取消立即 Deny），全量 1173 绿 + lint 绿。实弹（`D:\test\verify-20261127\verify51_a.py` / `verify51_b.py`）：场景 A 管道关闭 5-9s 自退（修复前挂死）、场景 B stdin EOF 0.5s exit 130。**实弹经验：验证「管道断开自退」类行为时任务必须产生持续 stdout 流量——含 write_file 的任务会卡审批挂起，没有流式写入，误判 FAIL；改纯文本任务即 PASS。** claude code review（第三轮）：#1 已修（HostLost 订阅由裸 `runCts.Cancel` 改 TryCancel lambda，防 dispose 竞态 ODE 替换原 IOException）；#2 记档——stdin EOF 即取消整个 run 是有意契约，宿主必须在 run 期间保持 stdin 打开（desktop 符合），协议文档正式化时写明；#3 不采纳（IsHostLost 精确判据收益不抵成本：该 catch 路径 runToken 必已取消，exit 语义对已死宿主无观测差异）；#4 核实 3 参 AskAsync 旧重载仅测试在用，生产两处均带 token。
 4. Stop Decision：Step 1（Soft 档，2026-11-27 实弹全过）+ Step 2 Hard 档（裸 run/FullAccess + MaxStopHookBlocks + `StopCheckGaveUp`，b8946f7 已合入主线，2026-12-01 实弹 verify-stop-hard.py 5/5）均已完成；**max-rounds 收尾 prompt 定稿不走注入管线**（2026-12-14，元培拍板：收尾是"最终请求"而非机制注入，与 SystemInjection 语义相反，永久保持裸 FromUser，见 stop-decision-design.md §4.10 定稿记录）。剩 desktop 消费 `Result.Reason`（「继续跑？」弹窗数据源已就绪，desktop 侧待接）。#52 TodoStopPolicy 判据可被模型全表替换架空——先挂账观察真实频率，见 #52。
-5. Agent 安全增强（#14）：优先完成 Phase 2 L1 敏感路径保护——按 `SecurityConfig.SensitivePaths` 拦截 `read_file` / `grep` / `write_file` 等结构化工具；L3 结果脱敏已完成。
-6. CLI 命令面与健壮性：#40 根 --help（2026-11-18 已修，当时清单未同步）、#29 chat 管道 stdin crash（2026-11-30 已修）、#53 StopDecision 换行符统一（2026-11-30 已修）均闭环；剩 #54 空会话目录惰性创建时机排查（低优先，chat crash 残留来源已实证）。#35 遗留 BOM 读取加固已于 #48 ReadAllBytesSafe 落地（2026-11-27 核实闭环）。
-7. 运行时用量：区分流式模型未返回 token usage 与真实的 0，并继续推进 #16 的用户、会话与模型用量审计设计。
-8. 可观测性：补充 Agent Dashboard 的 Turn 指标与 Jaeger Trace Drilldown；context compaction、每 Turn 工具链长度、AskUser 频率仅在确认语义后新增低基数指标。
-9. Memory 自动注入校准：基于已记录的候选与入选/淘汰原因，根据真实会话调整门槛与身份查询兜底策略；#57 P5 收尾低优先项（迁移脚本加固、EnsureSchema 顺序、Layer-4 计数、Migrator user_id 空串召回）。
-10. Hook：明确取消/中止场景的 Agent 事件契约。
+5. CLI 命令面与健壮性：#40 根 --help（2026-11-18 已修，当时清单未同步）、#29 chat 管道 stdin crash（2026-11-30 已修）、#53 StopDecision 换行符统一（2026-11-30 已修）均闭环；剩 #54 空会话目录惰性创建时机排查（低优先，chat crash 残留来源已实证）。#35 遗留 BOM 读取加固已于 #48 ReadAllBytesSafe 落地（2026-11-27 核实闭环）。
+6. 运行时用量：区分流式模型未返回 token usage 与真实的 0，并继续推进 #16 的用户、会话与模型用量审计设计。
+7. 可观测性：补充 Agent Dashboard 的 Turn 指标与 Jaeger Trace Drilldown；context compaction、每 Turn 工具链长度、AskUser 频率仅在确认语义后新增低基数指标。
+8. Memory 自动注入校准：基于已记录的候选与入选/淘汰原因，根据真实会话调整门槛与身份查询兜底策略；#57 P5 收尾低优先项（迁移脚本加固、EnsureSchema 顺序、Layer-4 计数、Migrator user_id 空串召回）。
+9. Hook：明确取消/中止场景的 Agent 事件契约。
 
 Agent 服务生命周期已完成当前阶段决策：私有 Provider 支持 Singleton/Transient，不支持 Scoped；见 `architecture/agent-service-lifetime.md`。

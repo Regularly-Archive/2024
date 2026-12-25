@@ -305,4 +305,19 @@ public static class CliStrings
     public static string SessionsUpdateDoneFormat => Get(nameof(SessionsUpdateDoneFormat));
     public static string SessionsUpdateInvalidThinkingFormat => Get(nameof(SessionsUpdateInvalidThinkingFormat));
     public static string SessionsUpdateNothingFormat => Get(nameof(SessionsUpdateNothingFormat));
+
+    // usage 命令（PR-2）
+    public static string UsageDescription => Get(nameof(UsageDescription));
+    public static string UsageSummaryDescription => Get(nameof(UsageSummaryDescription));
+    public static string UsageTopDescription => Get(nameof(UsageTopDescription));
+    public static string UsageSourcesDescription => Get(nameof(UsageSourcesDescription));
+    public static string UsageFromOption => Get(nameof(UsageFromOption));
+    public static string UsageToOption => Get(nameof(UsageToOption));
+    public static string UsageBucketOption => Get(nameof(UsageBucketOption));
+    public static string UsageProjectOption => Get(nameof(UsageProjectOption));
+    public static string UsageSessionOption => Get(nameof(UsageSessionOption));
+    public static string UsageByOption => Get(nameof(UsageByOption));
+    public static string UsageLimitOption => Get(nameof(UsageLimitOption));
+    public static string UsageInvalidLimit => Get(nameof(UsageInvalidLimit));
+    public static string UsageDeletedRowFormat => Get(nameof(UsageDeletedRowFormat));
 }

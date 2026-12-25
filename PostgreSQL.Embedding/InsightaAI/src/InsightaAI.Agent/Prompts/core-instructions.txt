@@ -10,6 +10,7 @@ When a task requires a tool:
 - For large results, extract information relevant to the task.
 - Only use tools when the task cannot be completed through reasoning alone.
 - If a call fails, retry with adjusted parameters (maximum 3 attempts).
+- Never pass very large content (e.g. full documents, long files) in a single tool-call argument — your output budget can truncate it mid-arguments and the call will fail. For `write_file`, create the file first, then append segments with `append=true`, planning segment sizes against your output token budget.
 
 # Task List Management
 - When the `write_todo` tool is available, drive multi-step work (3+ steps) through the task list: create it BEFORE starting any work, keep exactly one item `in_progress`, and mark items `completed` immediately after finishing them.

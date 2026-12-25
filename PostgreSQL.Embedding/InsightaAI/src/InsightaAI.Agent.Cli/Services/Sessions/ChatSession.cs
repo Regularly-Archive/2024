@@ -135,21 +135,6 @@ public class ChatSession
     }
 
     /// <summary>
-    /// 创建新的会话
-    /// </summary>
-    public static async Task<ChatSession> CreateAsync(
-        ISessionManager sessionManager,
-        string model,
-        string provider,
-        string? workDir = null,
-        string? projectId = null,
-        InsightaAI.Agent.Models.ModelSelectionSet? modelOverrides = null)
-    {
-        var session = await sessionManager.CreateSessionAsync(model, provider, workDir: workDir, projectId: projectId, modelOverrides: modelOverrides);
-        return new ChatSession(sessionManager, session);
-    }
-
-    /// <summary>
     /// 加载已有会话
     /// </summary>
     public static async Task<ChatSession?> LoadAsync(ISessionManager sessionManager, string sessionId)

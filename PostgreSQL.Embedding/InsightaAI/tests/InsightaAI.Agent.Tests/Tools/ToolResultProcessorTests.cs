@@ -41,7 +41,7 @@ public sealed class ToolResultProcessorTests
             Assert.Same(metadata, processed.Result.Metadata);
             var persisted = await File.ReadAllTextAsync(processed.State.Artifact.Path);
             Assert.DoesNotContain(secret, persisted);
-            Assert.Contains("[REDACTED]", persisted);
+            Assert.Contains("[REDACTED_", persisted);
             Assert.DoesNotContain(secret, processed.Result.Content.OfType<TextBlock>().Single().Text);
             Assert.True(processed.CurrentLength < original.Length);
         }
@@ -128,7 +128,7 @@ public sealed class ToolResultProcessorTests
 
         var toolEnd = Assert.Single(events.OfType<AgentToolEndEvent>());
         Assert.DoesNotContain(secret, toolEnd.ResultPreview);
-        Assert.Contains("[REDACTED]", toolEnd.ResultPreview);
+        Assert.Contains("[REDACTED_", toolEnd.ResultPreview);
         Assert.DoesNotContain(secret, executor.Results.Single().Result.Content.OfType<TextBlock>().Single().Text);
     }
 
@@ -159,7 +159,7 @@ public sealed class ToolResultProcessorTests
 
         var progress = Assert.Single(events.OfType<AgentToolProgressEvent>());
         Assert.DoesNotContain(secret, progress.Progress.Text);
-        Assert.Contains("[REDACTED]", progress.Progress.Text);
+        Assert.Contains("[REDACTED_", progress.Progress.Text);
     }
 
     [Fact]

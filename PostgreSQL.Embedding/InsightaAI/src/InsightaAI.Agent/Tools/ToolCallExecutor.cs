@@ -7,6 +7,7 @@ using InsightaAI.LLM.Models;
 using Microsoft.Extensions.DependencyInjection;
 using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
+using System.Text.Json;
 using System.Threading.Channels;
 
 namespace InsightaAI.Agent.Tools;
@@ -80,12 +81,19 @@ public class ToolCallExecutor
         var toolEvents = CreateToolEventsChannel();
         var toolResults = new ConcurrentDictionary<string, ToolExecutionResult>();
 
+        // 同文件分桶（tool-args-and-file-serialization-design.md §2 问题 B 层 1）：并行
+        // 批次中同一文件的 edit/write/read 调用按规范化路径串行化——并行 edit 同文件会
+        // 互相基于旧快照覆盖、静默丢改动（AGENTS.md 记录的真实事故）。桶间保持
+        // Task.WhenAll 并发；解析不出 file_path 的调用（如截断产生的空参调用）独立成
+        // 桶不强行归并，由工具层 FileMutationGate 兜底跨批竞态。
+        var buckets = BucketByFile(toolCalls);
+
         var producer = Task.Run(async () =>
         {
             try
             {
-                await Task.WhenAll(toolCalls.Select(toolCall => RunToolAsync(
-                    toolCall, toolEvents.Writer, toolResults, cancellationToken)));
+                await Task.WhenAll(buckets.Select(bucket => RunBucketAsync(
+                    bucket, toolEvents.Writer, toolResults, cancellationToken)));
                 toolEvents.Writer.TryComplete();
             }
             catch (Exception exception)
@@ -99,6 +107,79 @@ public class ToolCallExecutor
 
         await producer;
         Results = toolCalls.Select(toolCall => toolResults[toolCall.Id]).ToArray();
+    }
+
+    /// <summary>
+    /// 并行批次按文件分桶：同一规范化路径的文件工具调用进同一桶（桶内按原始顺序串行），
+    /// 其余调用各自独立桶（桶间并发不受影响）。Results 仍按原始 toolCalls 顺序重建。
+    /// </summary>
+    internal static List<List<ToolCallBlock>> BucketByFile(IReadOnlyList<ToolCallBlock> toolCalls)
+    {
+        var buckets = new List<List<ToolCallBlock>>();
+        var bucketsByPath = new Dictionary<string, List<ToolCallBlock>>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var toolCall in toolCalls)
+        {
+            var path = TryResolveFilePath(toolCall);
+            if (path is null)
+            {
+                buckets.Add([toolCall]);
+                continue;
+            }
+
+            if (!bucketsByPath.TryGetValue(path, out var bucket))
+            {
+                bucket = new List<ToolCallBlock>();
+                bucketsByPath[path] = bucket;
+                buckets.Add(bucket);
+            }
+
+            bucket.Add(toolCall);
+        }
+
+        return buckets;
+    }
+
+    /// <summary>
+    /// 文件工具（edit/write/read）从已解析参数中提取规范化路径；其余工具或参数不可解析
+    /// （空参/非对象/非法路径）返回 null——不强行归桶。
+    /// </summary>
+    internal static string? TryResolveFilePath(ToolCallBlock toolCall)
+    {
+        if (toolCall.Name is not ("edit_file" or "write_file" or "read_file"))
+        {
+            return null;
+        }
+
+        if (toolCall.Arguments.ValueKind != JsonValueKind.Object
+            || !toolCall.Arguments.TryGetProperty("file_path", out var pathElement)
+            || pathElement.ValueKind != JsonValueKind.String
+            || pathElement.GetString() is not { Length: > 0 } path)
+        {
+            return null;
+        }
+
+        try
+        {
+            return Path.GetFullPath(path);
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>桶内按原始顺序串行执行；事件直接写入共享 channel，桶间事件允许交错。</summary>
+    private async Task RunBucketAsync(
+        List<ToolCallBlock> bucket,
+        ChannelWriter<AgentEvent> toolEvents,
+        ConcurrentDictionary<string, ToolExecutionResult> toolResults,
+        CancellationToken cancellationToken)
+    {
+        foreach (var toolCall in bucket)
+        {
+            await RunToolAsync(toolCall, toolEvents, toolResults, cancellationToken);
+        }
     }
 
     private async IAsyncEnumerable<AgentEvent> ExecuteToolsSequentialCoreAsync(

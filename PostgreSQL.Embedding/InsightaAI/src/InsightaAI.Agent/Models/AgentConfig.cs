@@ -47,6 +47,12 @@ public sealed record AgentConfig
     /// <summary>使用的模型</summary>
     public required string Model { get; init; }
 
+    /// <summary>
+    /// 模型提供方标识（可选）。与 Model 拼接为 "{provider}/{modelId}" 用户感知标签，
+    /// 用于 token 用量按模型分组；null = 宿主未提供（旧调用方/无 provider 语境）。
+    /// </summary>
+    public string? Provider { get; init; }
+
     /// <summary>温度</summary>
     public double? Temperature { get; init; }
 
@@ -105,6 +111,12 @@ public sealed record AgentConfig
 
     /// <summary>执行前强制拒绝的工具调用规则</summary>
     public IReadOnlyList<DenyRule> DenyRules { get; init; } = [];
+
+    /// <summary>
+    /// 敏感路径 glob 规则（L1）：命中即拒绝 read_file/write_file/edit_file/grep/glob 的路径参数。
+    /// 硬边界——不弹审批、allowAlways 不可绕过；放行需修改配置。
+    /// </summary>
+    public IReadOnlyList<string> SensitivePaths { get; init; } = [];
 
     /// <summary>
     /// 当前 Agent 不可用的工具名称。这些工具不会暴露给 LLM，也不能被执行。

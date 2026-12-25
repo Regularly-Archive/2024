@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <root>
   <!-- 
     Microsoft ResX Schema 
@@ -1021,5 +1021,53 @@
   </data>
   <data name="McpListAuthNone" xml:space="preserve">
     <value>-</value>
+  </data>
+  <data name="UsageDescription" xml:space="preserve">
+    <value>查看 token 用量统计</value>
+  </data>
+  <data name="UsageSummaryDescription" xml:space="preserve">
+    <value>查看累计 token 用量及可选时间序列</value>
+  </data>
+  <data name="UsageTopDescription" xml:space="preserve">
+    <value>按会话、模型或项目查看 token 用量 Top N</value>
+  </data>
+  <data name="UsageSourcesDescription" xml:space="preserve">
+    <value>按来源查看 token 用量占比（turn / summary / vision）</value>
+  </data>
+  <data name="UsageFromOption" xml:space="preserve">
+    <value>时间范围起点（UTC，ISO 8601 或 yyyy-MM-dd）</value>
+  </data>
+  <data name="UsageToOption" xml:space="preserve">
+    <value>时间范围终点（UTC，ISO 8601 或 yyyy-MM-dd）</value>
+  </data>
+  <data name="UsageBucketOption" xml:space="preserve">
+    <value>时间桶：15min | 1h | 1d | 1w | 1mo</value>
+  </data>
+  <data name="UsageProjectOption" xml:space="preserve">
+    <value>按项目 id 过滤</value>
+  </data>
+  <data name="UsageSessionOption" xml:space="preserve">
+    <value>按会话 id 过滤</value>
+  </data>
+  <data name="UsageByOption" xml:space="preserve">
+    <value>分组维度：session | model | project</value>
+  </data>
+  <data name="UsageLimitOption" xml:space="preserve">
+    <value>返回条数上限（默认 10）</value>
+  </data>
+  <data name="UsageInvalidTimeRange" xml:space="preserve">
+    <value>时间范围无效：{0}</value>
+  </data>
+  <data name="UsageInvalidBucket" xml:space="preserve">
+    <value>时间桶 &apos;{0}&apos; 无效。可选：15min、1h、1d、1w、1mo。</value>
+  </data>
+  <data name="UsageInvalidDimension" xml:space="preserve">
+    <value>--by 值 &apos;{0}&apos; 无效。可选：session、model、project。</value>
+  </data>
+  <data name="UsageInvalidLimit" xml:space="preserve">
+    <value>--limit 必须是正整数。</value>
+  </data>
+  <data name="UsageDeletedRowFormat" xml:space="preserve">
+    <value>{0}（已删除）</value>
   </data>
 </root>

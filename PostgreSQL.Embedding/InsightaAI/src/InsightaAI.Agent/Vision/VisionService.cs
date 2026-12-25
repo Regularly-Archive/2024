@@ -65,6 +65,7 @@ public sealed class VisionService : IVisionService
             ]
         };
 
+        var stopwatch = System.Diagnostics.Stopwatch.StartNew();
         var response = await client.CompleteAsync(new LlmRequest
         {
             Model = modelId,
@@ -76,6 +77,8 @@ public sealed class VisionService : IVisionService
             ReasoningPreference = ReasoningPreference.Off,
             AllowReasoningFallbackToDefault = true
         }, cancellationToken);
+        stopwatch.Stop();
+        await _options.FromVision(response, stopwatch.ElapsedMilliseconds);
 
         return response.GetTextContent();
     }

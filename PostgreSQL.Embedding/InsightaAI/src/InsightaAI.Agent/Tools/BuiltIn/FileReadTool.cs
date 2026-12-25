@@ -13,15 +13,17 @@ public class FileReadTool : ITool, IToolResultProjector
 {
     private readonly IFileSystem _fileSystem;
     private readonly FileReadState _readState;
+    private readonly FileMutationGate? _mutationGate;
 
     public string Name => "read_file";
 
     public ToolDefinition Definition { get; }
 
-    public FileReadTool(IFileSystem fileSystem, FileReadState readState)
+    public FileReadTool(IFileSystem fileSystem, FileReadState readState, FileMutationGate? mutationGate = null)
     {
         _fileSystem = fileSystem;
         _readState = readState;
+        _mutationGate = mutationGate;
 
         Definition = new ToolDefinition
         {
@@ -71,26 +73,42 @@ public class FileReadTool : ITool, IToolResultProjector
                 return ToolResult.FromError($"File not found: {filePath}");
             }
 
-            // 获取文件修改时间
-            var fileInfo = new FileInfo(Path.GetFullPath(filePath));
-            var lastModified = fileInfo.LastWriteTimeUtc;
+            // 同文件锁域（tool-args-and-file-serialization-design.md §2 层 2）：read 与
+            // 同文件的 write/edit 串行，避免读到半成品或在 edit 中途采样 mtime。
+            IDisposable? gateLease = null;
+            try
+            {
+                if (_mutationGate is not null)
+                {
+                    gateLease = await _mutationGate.EnterAsync(
+                        FileReadState.NormalizeKey(filePath), context.CancellationToken);
+                }
 
-            // 按行读取
-            var result = await _fileSystem.ReadFileLinesAsync(
-                filePath,
-                offset,
-                limit,
-                context.CancellationToken);
+                // 获取文件修改时间
+                var fileInfo = new FileInfo(Path.GetFullPath(filePath));
+                var lastModified = fileInfo.LastWriteTimeUtc;
 
-            // 读取完整内容用于状态跟踪（edit_file 需要）
-            var fullContent = await _fileSystem.ReadFileAsync(filePath, context.CancellationToken);
-            _readState.RecordRead(filePath, fullContent, lastModified);
+                // 按行读取
+                var result = await _fileSystem.ReadFileLinesAsync(
+                    filePath,
+                    offset,
+                    limit,
+                    context.CancellationToken);
 
-            var content = AddLineNumbers(result.Content, result.StartLine);
-            return ToolResult.FromText(
-                $"File: {result.Path}\n" +
-                $"Lines: {result.StartLine}-{result.StartLine + result.LineCount} of {result.TotalLines}\n" +
-                $"---\n{content}");
+                // 读取完整内容用于状态跟踪（edit_file 需要）
+                var fullContent = await _fileSystem.ReadFileAsync(filePath, context.CancellationToken);
+                _readState.RecordRead(filePath, fullContent, lastModified);
+
+                var content = AddLineNumbers(result.Content, result.StartLine);
+                return ToolResult.FromText(
+                    $"File: {result.Path}\n" +
+                    $"Lines: {result.StartLine}-{result.StartLine + result.LineCount} of {result.TotalLines}\n" +
+                    $"---\n{content}");
+            }
+            finally
+            {
+                gateLease?.Dispose();
+            }
         }
         catch (Exception ex)
         {

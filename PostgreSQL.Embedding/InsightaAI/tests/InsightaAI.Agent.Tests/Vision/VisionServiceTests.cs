@@ -98,17 +98,27 @@ public sealed class VisionServiceTests
 
     #endregion
 
-    private static VisionOptions CreateOptions(FakeVisionClient client) => new()
-    {
-        Model = "zhipu/glm-4.5v",
-        ClientFactory = _ => client
-    };
+    private static VisionOptions CreateOptions(
+        FakeVisionClient client,
+        InsightaAI.Agent.Storage.Usage.ITokenUsageStore? usageStore = null,
+        string? sessionId = null,
+        string? projectId = null) => new()
+        {
+            Model = "zhipu/glm-4.5v",
+            ClientFactory = _ => client,
+            UsageStore = usageStore,
+            SessionId = sessionId,
+            ProjectId = projectId
+        };
 
     private static VisionService CreateService(
         FakeFileSystem fileSystem,
         FakeVisionClient client,
-        HttpClient? httpClient = null) =>
-        new(CreateOptions(client), fileSystem, httpClient);
+        HttpClient? httpClient = null,
+        InsightaAI.Agent.Storage.Usage.ITokenUsageStore? usageStore = null,
+        string? sessionId = null,
+        string? projectId = null) =>
+        new(CreateOptions(client, usageStore, sessionId, projectId), fileSystem, httpClient);
 
     private static FakeVisionClient CreateClient() => new(new LlmResponse
     {
@@ -116,6 +126,101 @@ public sealed class VisionServiceTests
         Content = [new TextBlock { Text = "a red apple on a wooden table" }],
         FinishReason = DoneReason.Complete
     });
+
+    // ---- v1.1 辅助调用记账（usage-statistics-design.md §3.3） ----
+
+    [Fact]
+    public async Task AnalyzeAsync_WithUsageStore_RecordsVisionRow()
+    {
+        var fs = new FakeFileSystem();
+        fs.AddFile("photo.jpg", TinyPng);
+        var client = new FakeVisionClient(new LlmResponse
+        {
+            Model = "glm-4.5v",
+            Content = [new TextBlock { Text = "a red apple on a wooden table" }],
+            FinishReason = DoneReason.Complete,
+            Usage = new TokenUsage { InputTokens = 500, OutputTokens = 30 }
+        });
+        var store = new InsightaAI.Agent.Tests.Usage.RecordingTokenUsageStore();
+        var service = CreateService(fs, client, usageStore: store, sessionId: "sess-1", projectId: "proj-1");
+
+        var description = await service.AnalyzeAsync("photo.jpg", "What is in this photo?");
+
+        Assert.Equal("a red apple on a wooden table", description);
+        var row = Assert.Single(store.Records);
+        Assert.Equal("vision", row.Source);
+        Assert.Equal("sess-1", row.SessionId);
+        Assert.Equal("proj-1", row.ProjectId);
+        Assert.Equal("zhipu/glm-4.5v", row.Model); // Options 的 provider/model 引用，非剥离后 modelId
+        Assert.Equal(1, row.Rounds);               // 辅助调用单次 CompleteAsync，rounds 恒 1
+        Assert.Equal("completed", row.Status);
+        Assert.Equal(500, row.InputTokens);
+        Assert.Equal(30, row.OutputTokens);
+    }
+
+    [Fact]
+    public async Task AnalyzeAsync_WithoutUsage_Skips_Recording()
+    {
+        // 无 usage 不伪造 0 行
+        var fs = new FakeFileSystem();
+        fs.AddFile("photo.jpg", TinyPng);
+        var store = new InsightaAI.Agent.Tests.Usage.RecordingTokenUsageStore();
+        var service = CreateService(fs, CreateClient(), usageStore: store, sessionId: "sess-1");
+
+        var description = await service.AnalyzeAsync("photo.jpg", "What is in this photo?");
+
+        Assert.NotEmpty(description);
+        Assert.Empty(store.Records);
+    }
+
+    [Fact]
+    public async Task AnalyzeAsync_UsageStoreFailure_DoesNot_Affect_Result()
+    {
+        // 记账失败 != 视觉调用失败：store 抛异常被吞，主流程结果不受影响
+        var fs = new FakeFileSystem();
+        fs.AddFile("photo.jpg", TinyPng);
+        var client = new FakeVisionClient(new LlmResponse
+        {
+            Model = "glm-4.5v",
+            Content = [new TextBlock { Text = "a red apple on a wooden table" }],
+            FinishReason = DoneReason.Complete,
+            Usage = new TokenUsage { InputTokens = 500, OutputTokens = 30 }
+        });
+        var store = new InsightaAI.Agent.Tests.Usage.RecordingTokenUsageStore
+        {
+            AppendError = new InvalidOperationException("db locked")
+        };
+        var service = CreateService(fs, client, usageStore: store, sessionId: "sess-1");
+
+        var description = await service.AnalyzeAsync("photo.jpg", "What is in this photo?");
+
+        Assert.Equal("a red apple on a wooden table", description);
+        Assert.Empty(store.Records);
+    }
+
+    [Fact]
+    public async Task AnalyzeAsync_MissingSessionId_Skips_Recording()
+    {
+        // 无会话身份（如 ad-hoc 宿主）防御跳过，不写 NULL session 行。
+        // 响应必须带真实 usage：FromVision 的 usage-null 短路先于 SessionId guard 评估，
+        // 无 usage 的响应测不到本测试声称的分支（pi 二轮 Minor#1）。
+        var fs = new FakeFileSystem();
+        fs.AddFile("photo.jpg", TinyPng);
+        var client = new FakeVisionClient(new LlmResponse
+        {
+            Model = "glm-4.5v",
+            Content = [new TextBlock { Text = "a red apple on a wooden table" }],
+            FinishReason = DoneReason.Complete,
+            Usage = new TokenUsage { InputTokens = 500, OutputTokens = 30 }
+        });
+        var store = new InsightaAI.Agent.Tests.Usage.RecordingTokenUsageStore();
+        var service = CreateService(fs, client, usageStore: store, sessionId: null);
+
+        var description = await service.AnalyzeAsync("photo.jpg", "What is in this photo?");
+
+        Assert.Equal("a red apple on a wooden table", description);
+        Assert.Empty(store.Records);
+    }
 
     // ---- 构造守卫 ----
 

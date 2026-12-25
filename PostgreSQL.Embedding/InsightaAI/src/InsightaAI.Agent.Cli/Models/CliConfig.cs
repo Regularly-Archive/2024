@@ -56,6 +56,13 @@ public class ModelEntry
     public string ModelId { get; set; } = "";
 
     /// <summary>
+    /// Provider 标识（运行时由 models.json 键 "{provider}/{model_key}" 解析填充，不落盘）。
+    /// 与 ModelId 拼接即用户感知的模型标签，供 token 用量按模型分组；缺省 null 表示来源未确定。
+    /// </summary>
+    [JsonIgnore]
+    public string? ProviderId { get; set; }
+
+    /// <summary>
     /// 模型开关：禁用后不参与运行时选择（primary/secondary/vision 或 run --model 指向它时启动报错）。
     /// 缺省 true，旧 models.json 无此字段时保持可用。
     /// </summary>
@@ -128,8 +135,42 @@ public enum ReasoningStrategy
 /// <summary>工具安全策略配置</summary>
 public sealed class SecurityConfig
 {
+    /// <summary>
+    /// 敏感路径 glob 规则（L1，security.sensitive_paths）：命中即拒绝 read_file/write_file/
+    /// edit_file/grep/glob 的路径参数。默认内置四条防误操作底线（用户配置整体覆盖，配 [] 可关）。
+    /// </summary>
+    [JsonPropertyName("sensitive_paths")]
+    public List<string> SensitivePaths { get; set; } =
+    [
+        "**/.env",
+        "**/.ssh/**",
+        "~/.insighta/config.json",
+        "~/.insighta/auth.json"
+    ];
+
     [JsonPropertyName("deny_list")]
     public List<DenyEntry> DenyList { get; set; } = [];
+
+    /// <summary>
+    /// 自定义脱敏规则（security.redact_rules）：按值形态打码（不依赖键名），命中值变为
+    /// [REDACTED_{name}_{N}]。prefix 模式匹配前缀 + 后续 token 字符；regex 模式直接正则。
+    /// </summary>
+    [JsonPropertyName("redact_rules")]
+    public List<RedactRuleEntry> RedactRules { get; set; } = [];
+}
+
+/// <summary>security.redact_rules 条目：name 进占位符类别，pattern/mode 二选一形态。</summary>
+public sealed class RedactRuleEntry
+{
+    [JsonPropertyName("name")]
+    public string Name { get; set; } = "";
+
+    [JsonPropertyName("pattern")]
+    public string Pattern { get; set; } = "";
+
+    /// <summary>prefix 或 regex（大小写不敏感解析）。</summary>
+    [JsonPropertyName("mode")]
+    public string Mode { get; set; } = "prefix";
 }
 
 /// <summary>
@@ -513,6 +554,28 @@ public class CliConfig
     }
 
     /// <summary>
+    /// 会话快照 model 列 → 模型引用 key（provider/model）。
+    /// 统一约定（2026-12-25 元培拍板，与 run 对齐）：sessions.model 存裸 modelId、provider 分列，
+    /// 读取时按 provider/model 拼接；存量 chat 会话（统一前写入）的 model 列已是完整引用，
+    /// 判 Contains('/') 后原样使用——读取宽容消化存量，不做数据迁移。
+    /// 启发式前提不变量：ModelKey 本身不含 '/'（当前 models.json 约定，见 design §6.5）——
+    /// 含 '/' 的裸 id（如 openrouter 的 anthropic/claude 形态）会被误判为 legacy 完整引用。
+    /// </summary>
+    public static string ToModelReference(string sessionModel, string sessionProvider) =>
+        sessionModel.Contains('/')
+            ? sessionModel
+            : $"{sessionProvider}/{sessionModel}";
+
+    /// <summary>
+    /// 模型引用 key → 裸 modelId（剥 provider 前缀）。裸 modelId（无 '/'）原样返回，
+    /// 故对统一前后的 sessions.model 均安全；注意 ParseModelReference 对裸 id 会抛异常，不适用此处。
+    /// 语义与 ParseModelReference 对齐（Split('/', 2)：第一个 '/' 前是 provider、其余归 ModelKey），
+    /// 因此剥的是第一个 '/' 前的前缀（LastIndexOf 会把含 '/' 的 ModelKey 错误剥到最后段）。
+    /// </summary>
+    public static string StripProviderPrefix(string modelRef) =>
+        modelRef[(modelRef.IndexOf('/') + 1)..];
+
+    /// <summary>
     /// 获取指定 provider 的 ProviderEntry
     /// </summary>
     public ProviderEntry GetProvider(AuthConfig auth, string providerName)
@@ -624,6 +687,23 @@ public class CliConfig
             var models = JsonSerializer.Deserialize<Dictionary<string, ModelEntry>>(modelsJson, CreateJsonOptions());
             if (models != null)
             {
+                // 模型标签的 provider 部分来自 models.json 键（唯一权威）：两个厂商提供同一
+                // model_id 时各自 key 不同，绝不按 ModelId 反查（会张冠李戴）。
+                // 畸形 key（空段如 "p/"、"/m"）只跳过填充，不让整个 config 加载硬失败——
+                // 手改 models.json 一个坏 key 不应导致 CLI 全体不可用（§7.1）。
+                foreach (var (modelRef, entry) in models)
+                {
+                    if (!modelRef.Contains('/'))
+                        continue;
+                    try
+                    {
+                        entry.ProviderId = ParseModelReference(modelRef).ProviderName;
+                    }
+                    catch (InvalidOperationException)
+                    {
+                        entry.ProviderId = null;
+                    }
+                }
                 config.Models = models;
             }
         }

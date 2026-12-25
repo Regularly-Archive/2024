@@ -10,6 +10,8 @@ public sealed class FileEditToolTests
     [Theory]
     [InlineData("[REDACTED]", "replacement")]
     [InlineData("original", "[REDACTED]")]
+    [InlineData("[REDACTED_API_KEY_1]", "replacement")]
+    [InlineData("original", "[REDACTED_SENSITIVE_KEY_2]")]
     public async Task ExecuteAsync_ShouldRejectRedactionPlaceholder(string oldString, string newString)
     {
         var tool = new FileEditTool(new LocalFileSystem(), new LocalPathValidator(), new FileReadState());

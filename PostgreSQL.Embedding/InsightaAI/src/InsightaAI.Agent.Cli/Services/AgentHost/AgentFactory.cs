@@ -15,6 +15,7 @@ using InsightaAI.Agent.Mcp.Local;
 using InsightaAI.Agent.Skills;
 using InsightaAI.Agent.Storage.Sessions;
 using InsightaAI.Agent.Storage.Todos;
+using InsightaAI.Agent.Storage.Usage;
 using InsightaAI.Agent.Security;
 using InsightaAI.Agent.Extensions;
 using InsightaAI.Agent.Stop;
@@ -36,11 +37,13 @@ public sealed class AgentFactory : IAgentFactory
     private readonly ISessionManager _sessionManager;
     private readonly ILoggerFactory _loggerFactory;
     private readonly InsightaAI.LLM.LlmClientFactory _llmClientFactory;
+    private readonly ITokenUsageStore? _tokenUsageStore;
 
     public AgentFactory(
         ISessionManager sessionManager,
         ILoggerFactory loggerFactory,
-        InsightaAI.LLM.LlmClientFactory llmClientFactory)
+        InsightaAI.LLM.LlmClientFactory llmClientFactory,
+        ITokenUsageStore? tokenUsageStore = null)
     {
         ArgumentNullException.ThrowIfNull(sessionManager);
         ArgumentNullException.ThrowIfNull(loggerFactory);
@@ -48,6 +51,7 @@ public sealed class AgentFactory : IAgentFactory
         _sessionManager = sessionManager;
         _loggerFactory = loggerFactory;
         _llmClientFactory = llmClientFactory;
+        _tokenUsageStore = tokenUsageStore;
     }
 
     public async Task<Agent> CreateAsync(
@@ -64,6 +68,7 @@ public sealed class AgentFactory : IAgentFactory
             Name = "InsightaAI CLI",
             CustomInstructions = options.Config.CustomInstructions,
             Model = options.Model.ModelId,
+            Provider = options.Model.ProviderId,
             MaxTokens = options.Model.MaxTokens,
             MaxToolRounds = options.Config.MaxToolRounds,
             UserId = userId,
@@ -71,6 +76,7 @@ public sealed class AgentFactory : IAgentFactory
             ProjectName = options.ProjectName,
             WorkingDirectory = Directory.GetCurrentDirectory(),
             DenyRules = CreateDenyRules(options.Config.Security),
+            SensitivePaths = options.Config.Security.SensitivePaths,
             ParallelToolExecution = options.Config.ParallelToolExecution,
             ReasoningPreference = options.ThinkingPreference ?? ReasoningPreference.Default
         };
@@ -239,6 +245,10 @@ public sealed class AgentFactory : IAgentFactory
                 }
                 // 注册内置工具的容器服务（IFileSystem/IVisionService 等），供工具经 context.Services 解析
                 services.AddBuiltInToolServices();
+                // 覆盖 AgentBuilder 的默认注册：携带 security.redact_rules 自定义脱敏规则。
+                // 后注册者胜出（Microsoft DI 语义），子代理经同一工厂创建故同样生效。
+                services.AddSingleton<ISecretRedactor>(
+                    SecretRedactionPipeline.CreateDefault(CreateRedactRules(options.Config.Security)));
                 var visionModel = options.VisionModelOverride ?? options.Config.VisionModel;
                 if (!string.IsNullOrWhiteSpace(visionModel))
                 {
@@ -256,7 +266,12 @@ public sealed class AgentFactory : IAgentFactory
                     services.AddSingleton(new VisionOptions
                     {
                         Model = visionModel,
-                        ClientFactory = modelRef => LlmClientFactory.Create(_llmClientFactory, options.Auth, options.Config, modelRef)
+                        ClientFactory = modelRef => LlmClientFactory.Create(_llmClientFactory, options.Auth, options.Config, modelRef),
+                        // 视觉调用记账（usage-statistics-design.md §3.3 v1.1）：per-CreateAsync 装配，
+                        // 主/子代理各自实例天然带各自会话身份（source=vision）。
+                        UsageStore = _tokenUsageStore,
+                        SessionId = options.SessionId,
+                        ProjectId = options.ProjectId
                     });
                 }
                 else if (CliConfig.DeclaresMultimodal(options.Model) == false)
@@ -268,7 +283,7 @@ public sealed class AgentFactory : IAgentFactory
             })
             .Build();
 
-        agent.AddHook(new SecurityPolicyHook(agentConfig.DenyRules));
+        agent.AddHook(new SecurityPolicyHook(agentConfig.DenyRules, agentConfig.SensitivePaths));
         // Terminal approval gating is chat-owned (ChatApplication.CreateAgentAsync attaches
         // TerminalPermissionHook) and run-owned (RunApplication attaches IpcPermissionHook) —
         // the factory has zero knowledge of interaction channels. SecurityPolicyHook above
@@ -308,7 +323,31 @@ public sealed class AgentFactory : IAgentFactory
             agent.AddTelemetry(options.SessionId);
         }
 
+        // token 用量采集：框架内 hook + store，CLI 宿主仅在此装配。
+        // 模型标签使用已解析的 provider 和实际 modelId。
+        if (_tokenUsageStore is not null && !string.IsNullOrWhiteSpace(options.SessionId))
+        {
+            var modelLabel = BuildModelLabel(agentConfig.Provider, agentConfig.Model);
+            agent.AddAgentHook(new TokenUsageRecorderAgentHook(
+                _tokenUsageStore,
+                options.SessionId,
+                options.ProjectId,
+                modelLabel,
+                _loggerFactory.CreateLogger<TokenUsageRecorderAgentHook>()));
+        }
+
         return agent;
+    }
+
+    /// <summary>
+    /// 用户感知的模型标签 "{provider}/{modelId}"；provider 缺失（手工构造的 ModelEntry /
+    /// 旧调用方）时退化为裸 modelId。禁止按 ModelId 反查 provider（多厂商同 modelId 会张冠李戴）。
+    /// </summary>
+    public static string BuildModelLabel(string? provider, string model)
+    {
+        if (string.IsNullOrWhiteSpace(model))
+            throw new ArgumentException("Model id must not be empty.", nameof(model));
+        return string.IsNullOrWhiteSpace(provider) ? model : $"{provider}/{model}";
     }
 
     /// <summary>
@@ -420,6 +459,82 @@ public sealed class AgentFactory : IAgentFactory
         return userId;
     }
 
+    /// <summary>
+    /// Validates and converts security.redact_rules (mirrors CreateDenyRules style: fail fast on
+    /// invalid entries, never silently drop). Bounds follow the magpie evaluation: names feed
+    /// placeholders, so they must stay token-shaped; regex length caps keep compilation cheap.
+    /// </summary>
+    private static IReadOnlyList<CustomRedactRule> CreateRedactRules(SecurityConfig security)
+    {
+        ArgumentNullException.ThrowIfNull(security);
+
+        var entries = security.RedactRules;
+        if (entries.Count == 0)
+            return [];
+
+        if (entries.Count > 32)
+            throw new InvalidOperationException("security.redact_rules supports at most 32 entries.");
+
+        var seenNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var seenPatterns = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        return entries.Select(entry =>
+        {
+            if (string.IsNullOrWhiteSpace(entry.Name) ||
+                !Regex.IsMatch(entry.Name, "\\A[A-Za-z][A-Za-z0-9_-]{0,31}\\z"))
+            {
+                throw new InvalidOperationException(
+                    "security.redact_rules entries require a name starting with a letter, 1-32 chars total (letters, digits, '-' or '_').");
+            }
+
+            if (!seenNames.Add(entry.Name))
+                throw new InvalidOperationException($"security.redact_rules name '{entry.Name}' is duplicated.");
+
+            if (string.IsNullOrWhiteSpace(entry.Pattern))
+                throw new InvalidOperationException("security.redact_rules entries require a non-empty pattern.");
+
+            if (!seenPatterns.Add(entry.Pattern))
+                throw new InvalidOperationException(
+                    $"security.redact_rules pattern '{entry.Pattern[..Math.Min(24, entry.Pattern.Length)]}…' is duplicated.");
+
+            if (!Enum.TryParse<CustomRedactMode>(entry.Mode, ignoreCase: true, out var mode))
+                throw new InvalidOperationException(
+                    $"Unsupported security.redact_rules mode '{entry.Mode}'. Use prefix or regex.");
+
+            if (mode == CustomRedactMode.Prefix)
+            {
+                if (entry.Pattern.Length is < 3 or > 64)
+                    throw new InvalidOperationException(
+                        "security.redact_rules prefix patterns must be 3-64 chars.");
+            }
+            else
+            {
+                if (entry.Pattern.Length > 300)
+                    throw new InvalidOperationException(
+                        "security.redact_rules regex patterns must be at most 300 chars.");
+
+                try
+                {
+                    _ = new Regex(entry.Pattern, RegexOptions.CultureInvariant);
+                }
+                catch (ArgumentException exception)
+                {
+                    throw new InvalidOperationException(
+                        $"Invalid security.redact_rules regex '{entry.Pattern[..Math.Min(48, entry.Pattern.Length)]}…'.",
+                        exception);
+                }
+
+                // Zero-length / empty-matching regexes would mask everywhere (magpie §1.2's
+                // "matches nothing at all" failure mode): reject them up front.
+                if (Regex.IsMatch(string.Empty, entry.Pattern, RegexOptions.CultureInvariant))
+                    throw new InvalidOperationException(
+                        "security.redact_rules regex must not match the empty string.");
+            }
+
+            return new CustomRedactRule(entry.Name, entry.Pattern, mode);
+        }).ToArray();
+    }
+
     private static IReadOnlyList<DenyRule> CreateDenyRules(SecurityConfig security)
     {
         ArgumentNullException.ThrowIfNull(security);
@@ -466,9 +581,11 @@ public sealed class AgentFactory : IAgentFactory
                 ? Math.Min(profileMaxTokens, cliMaxTokens)
                 : profile.MaxTokens ?? cliDefaults.MaxTokens,
             MaxToolRounds = Math.Min(profile.MaxToolRounds, cliDefaults.MaxToolRounds),
+            Provider = cliDefaults.Provider,
             UserId = cliDefaults.UserId,
             WorkingDirectory = cliDefaults.WorkingDirectory,
             DenyRules = cliDefaults.DenyRules,
+            SensitivePaths = cliDefaults.SensitivePaths,
             // 项目身份由宿主权威注入，子代理与 profile 一律继承（设计 §16.2）
             ProjectId = cliDefaults.ProjectId,
             ProjectName = cliDefaults.ProjectName

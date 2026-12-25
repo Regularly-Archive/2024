@@ -1,4 +1,5 @@
-﻿using InsightaAI.LLM.Abstractions;
+﻿using InsightaAI.Agent.Storage.Usage;
+using InsightaAI.LLM.Abstractions;
 
 namespace InsightaAI.Agent.Vision;
 
@@ -19,4 +20,16 @@ public sealed class VisionOptions
 
     /// <summary>采样温度。</summary>
     public double Temperature { get; init; } = 0.3;
+
+    /// <summary>
+    /// 用量记账（usage-statistics-design.md §3.3 v1.1）：注入后每次视觉调用写一行 source=vision、rounds=1；
+    /// null = 不记账（单元测试/未装配宿主默认）。
+    /// </summary>
+    public ITokenUsageStore? UsageStore { get; init; }
+
+    /// <summary>记账归属会话（UsageStore 注入时必配，落库行快照）。</summary>
+    public string? SessionId { get; init; }
+
+    /// <summary>记账归属项目（行内快照，无项目为 null）。</summary>
+    public string? ProjectId { get; init; }
 }

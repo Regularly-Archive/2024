@@ -41,7 +41,7 @@ internal class DefaultLlmClient : ILlmClient
     public LlmStream Streaming(LlmRequest request)
     {
         var events = StreamEventsAsync(request);
-        return new LlmStreamImpl(events);
+        return new LlmStreamImpl(events, _logger);
     }
 
     public async Task<LlmResponse> CompleteAsync(LlmRequest request, CancellationToken cancellationToken = default)
@@ -257,7 +257,13 @@ internal class DefaultLlmClient : ILlmClient
             }
         }
 
-        // 如果循环正常结束但没有 DoneEvent
+        // 如果循环正常结束但没有 DoneEvent：流被上游提前掐断（网络 EOF/服务器断连），
+        // 没有任何 finish 信号。伪装 Complete 保持行为兼容，但必须留痕——此时若流中
+        // 有 tool call，其参数极可能残缺（#59 同族）。带内的 DoneEvent.Source 标注
+        // （区分 Provider Done vs 本兜底）见设计文档 Phase 1，暂未落地。
+        _logger?.LogWarning(
+            "LLM stream ended without a DoneEvent (EOF fallback); synthesizing {Reason}. Truncated tool-call arguments are likely if the stream was mid-arguments.",
+            nameof(DoneReason.Complete));
         yield return new DoneEvent { Reason = DoneReason.Complete };
     }
 
