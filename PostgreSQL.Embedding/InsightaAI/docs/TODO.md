@@ -969,6 +969,12 @@ P5 项目内化主体已合入（87d3f1c + a8fdf76），pi 三路 review 的 4 M
 
 **明确不做**：MalformedArgumentsJson 字段方案（v1，协议面改动大、与消息级信号重合）；adapter 层四处非流式 catch 的日志穿线（低频，后果在主汇点可见，收尾统一评估）；EofFallback 拦截（带内不可区分，Warning 留痕代替）。
 
+### 60. 会话 user_id 的 resume 自愈（2026-12-25 pi review 发现，随 fix/chat-session-userid 记档）
+
+**背景**：chat 创建会话历史上不传 userId（fix/chat-session-userid 已修 create 路径；存量 NULL 行已在本机库一次性回填，运维脚本不入版本库）。pi review M2 指出残留窗口：resume 加载遗留 NULL 记录后不补写，而 `ChatSession.UpdateModelOverridesAsync` → `UpdateSessionAsync` 是全字段回写（SqliteSessionStore UPDATE 含 user_id 列）——未回填的机器上，遗留 NULL 会话 resume + `/model` 后继续 NULL；回填与运行中 chat 进程并发时，进程内陈旧的 NULL 记录会把回填值冲掉。run 侧 resume 同样不自愈（两通道共同现状）。
+
+**候选方案**：resume 加载后 `record.UserId is null` 则补一行 targeted UPDATE（只回填 user_id 不整条覆盖），两通道对称；或仅在 chat 侧做。属演进项非缺陷，低优先。运维纪律：任何直接回填 user_id 的操作须在 insighta CLI 进程关闭后执行（避免运行中进程以陈旧内存记录回写冲掉回填值）。
+
 ## 当前优先级
 
 已完成（近期）：**Memory P5 项目内化（2026-12-03/04，一天半）**——save_memory 去 project 参数、宿主经 AgentCreationOptions→ToolExecutionContext 注入 ProjectId/ProjectName、绑定决策在 SaveMemoryAsync 分类后做、get_user_profile 纯 user 维度、tags 中文原样落库、legacy project 列下线（手动脚本 tools/migrate-drop-legacy-project-column.py）；pi 三路 review 4 Major 全修（ApplyProfile 继承、绑定时序、孤儿行清理、get_user_profile 去参），实弹三链路（写入/召回/更新）验收过；详见 memory-system-design.md §16 与提交 87d3f1c/a8fdf76。**会话索引 SQLite 化（2026-12-03/04，P1-P5 全部完成，2026-12-07 与元培确认收口）**——接口三分（ISessionStore/IMessageStore/ISessionDirectoryProvider）+ SessionManager 窄门面、SqliteSessionStore/SqliteProjectStore（insighta.db，手写 Microsoft.Data.Sqlite，SqlSugar 移除）、Storage.Migrator 实弹迁 596 会话 + 28 projects、CLI 装配切换（run PONG 落 SQLite / list 对账 / resume 迁移前 fail-fast）；P5 由 Memory 项目内化覆盖（模型零感知 + 宿主注入，实现强于原验收标准「不一致覆盖提示」）；desktop sessions list/rename/delete 回归元培人工验证通过（2026-12-07）；后续收尾提交：8dac2ed storage 命名空间重组、3c5c19e UserId 经 ToolExecutionContext 注入、a6cc76e pi 会话目录改名 pi_sessions；设计见 session-storage-sqlite-design.md。更早：stop 判定 Step 1 + AgentFactory 通道无关化合入并完成自主实弹验证（2026-11-27）；#49 chat ask_user 卡住闭环；#38 sessions delete 文件锁（b280d2）；#51 run 进程健壮性（2026-12-01，三轮 review）。

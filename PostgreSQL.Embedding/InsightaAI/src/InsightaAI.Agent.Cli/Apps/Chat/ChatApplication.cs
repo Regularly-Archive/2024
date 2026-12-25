@@ -139,8 +139,12 @@ public sealed class ChatApplication : IChatApplication
         // 创建 McpRegistry
         var mcpRegistry = _runtime.CreateMcpRegistry();
 
+        // userId 先于会话获取：新会话创建经 ISessionManager 落库 user_id（与 run 同构），
+        // 不再经 ChatSession.CreateAsync（无 userId 参数，该方法已随本次对齐删除）
+        var userId = AgentFactory.GetOrCreateUserId();
+
         // 获取或创建会话（先获取 sessionId）
-        var session = await GetOrCreateSessionAsync(sessionId, continueLast, config, globalProvider);
+        var session = await GetOrCreateSessionAsync(sessionId, continueLast, config, globalProvider, userId);
         if (session == null) return 1;
 
         // 解析有效主模型（设计 §7）：会话 overrides 优先（resume 保留切换），否则全局 primary_model。
@@ -165,8 +169,6 @@ public sealed class ChatApplication : IChatApplication
             _renderer.ShowError(CliStrings.Format("ChatLlmClientFailedFormat", ex.Message));
             return 1;
         }
-
-        var userId = AgentFactory.GetOrCreateUserId();
 
         // P5 记忆项目内化：宿主权威解析项目身份（resume 按会话归属回查，新会话按 workDir upsert）
         var project = await ResolveProjectAsync(session);
@@ -717,7 +719,7 @@ public sealed class ChatApplication : IChatApplication
                 ? new TerminalSubagentChannel()
                 : null;
 
-    private async Task<ChatSession?> GetOrCreateSessionAsync(string? sessionId, bool continueLast, CliConfig config, string providerName)
+    private async Task<ChatSession?> GetOrCreateSessionAsync(string? sessionId, bool continueLast, CliConfig config, string providerName, string userId)
     {
         if (!string.IsNullOrEmpty(sessionId))
         {
@@ -753,13 +755,15 @@ public sealed class ChatApplication : IChatApplication
 
         var workDir2 = Directory.GetCurrentDirectory();
         var project = await _projectStore.UpsertAsync(workDir2);
-        return await ChatSession.CreateAsync(
-            _sessionManager,
+        // 与 RunApplication.GetSessionAsync 同构：直走 ISessionManager，user_id 随创建落库
+        var created = await _sessionManager.CreateSessionAsync(
             CliConfig.ParseModelReference(config.PrimaryModel).ModelKey, // 裸 modelId：sessions.model 与 run 统一，provider 分列存 providerName
             providerName,
-            workDir2,
-            project.Id,
+            userId: userId,
+            workDir: workDir2,
+            projectId: project.Id,
             modelOverrides: null); // overrides 只存偏离全局的状态：新会话不快照全局默认（设计 §6.2 v2）
+        return new ChatSession(_sessionManager, created);
     }
 
     /// <summary>
