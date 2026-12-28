@@ -1,5 +1,6 @@
 
 using System.Text;
+using System.Text.Encodings.Web;
 using System.Text.Json;
 using InsightaAI.Agent.Abstractions;
 using InsightaAI.LLM.Models;
@@ -85,7 +86,13 @@ internal sealed class SessionSendTool(
                     contextId,
                     replyTo
                 };
-            var preview = JsonSerializer.Serialize(previewPayload);
+            // The default serializer escapes every non-ASCII char as \uXXXX,
+            // which makes the confirmation preview unreadable for CJK text.
+            var previewOptions = new JsonSerializerOptions(JsonSerializerDefaults.Web)
+            {
+                Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+            };
+            var preview = JsonSerializer.Serialize(previewPayload, previewOptions);
             var confirmed = await ask(
                 wake ? $"Send this handoff with a wake request?\n{preview}" : $"Send this passive handoff?\n{preview}",
                 ["Cancel", "Send"], context.CancellationToken);

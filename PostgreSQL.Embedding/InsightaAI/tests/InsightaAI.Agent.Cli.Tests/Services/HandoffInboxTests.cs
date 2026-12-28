@@ -457,6 +457,31 @@ public sealed class HandoffInboxTests : IDisposable
     }
 
     [Fact]
+    public async Task Send_tool_preview_keeps_cjk_text_unescaped()
+    {
+        if (!HandoffInbox.IsSupported) return;
+        var (_, inbox, source, target) = await SetUpAsync();
+        var summary = "链路验证回执";
+        var tool = new SessionSendTool(inbox, (prompt, _, _) =>
+        {
+            // The preview must stay human-readable: CJK text must not be
+            // serialized as \uXXXX escape sequences.
+            Assert.Contains(summary, prompt);
+            using var preview = JsonDocument.Parse(prompt.Split('\n', 2)[1]);
+            Assert.Equal(summary, preview.RootElement.GetProperty("summary").GetString());
+            return Task.FromResult("Send");
+        });
+        var context = new ToolExecutionContext { AgentId = "source", ToolCallId = "call", SessionId = source };
+        var result = await tool.ExecuteAsync(new Dictionary<string, object>
+        {
+            ["target"] = target,
+            ["summary"] = summary
+        }, context);
+
+        Assert.False(result.IsError);
+    }
+
+    [Fact]
     public async Task Send_tool_wake_flips_envelope_delivery()
     {
         if (!HandoffInbox.IsSupported) return;
