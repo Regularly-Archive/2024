@@ -28,16 +28,19 @@ public sealed record InboxEnvelope(
     public static bool IsKernelId(string? id) => id != null && KernelId.IsMatch(id);
 
     /// <summary>
-    /// Handoff envelope factory: pins the type, payload and passive delivery
-    /// defaults so callers only supply the collaboration fields.
+    /// Handoff envelope factory: pins the type and payload so callers only supply
+    /// the collaboration fields. <paramref name="wake"/> flips delivery from the
+    /// passive default to "wake", asking the host to resume the target session
+    /// when it is idle (cross-session collaboration, Phase 2 simplified form).
     /// </summary>
     public static InboxEnvelope Handoff(string senderId, string targetId, string summary,
         string? body = null, string? contextId = null, string? replyTo = null,
-        string? referencePath = null, string? id = null, DateTimeOffset? createdAt = null)
+        string? referencePath = null, string? id = null, DateTimeOffset? createdAt = null,
+        bool wake = false)
         => new(1, id ?? NewId(), "handoff", "handoff.v1", 1,
             new(targetId), new("session", senderId), createdAt ?? DateTimeOffset.UtcNow, summary, body,
             referencePath == null ? null : [new("handoff document", "file", referencePath)],
-            contextId ?? NewId(), replyTo, "passive", JsonSerializer.SerializeToElement(new { }));
+            contextId ?? NewId(), replyTo, wake ? "wake" : "passive", JsonSerializer.SerializeToElement(new { }));
 
     /// <summary>Subagent completion notification factory; id doubles as the chain context.</summary>
     public static InboxEnvelope SubagentNotification(string parentId, string childId, string id,

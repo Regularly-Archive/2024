@@ -16,7 +16,9 @@ internal sealed class SessionSendTool(
     public ToolDefinition Definition => new()
     {
         Name = Name,
-        Description = "Ask the user to send a passive handoff to an existing session ID. " +
+        Description = "Send a handoff message to an existing session ID. " +
+                      "Passive handoffs are read when the target session next runs; " +
+                      "set wake=true to additionally ask the host to resume the target session when it is idle. " +
                       "Use the context and reply IDs from a received handoff for a reply.",
         Schema = JsonSerializer.SerializeToElement(new
         {
@@ -28,7 +30,8 @@ internal sealed class SessionSendTool(
                 body = new { type = "string", description = "Optional short task details" },
                 reference_path = new { type = "string", description = "Optional absolute path to the handoff document" },
                 context_id = new { type = "string", description = "Existing collaboration chain ID for a reply" },
-                reply_to = new { type = "string", description = "Original Inbox message ID for a reply" }
+                reply_to = new { type = "string", description = "Original Inbox message ID for a reply" },
+                wake = new { type = "boolean", description = "Ask the host to resume the target session when idle" }
             },
             required = new[] { "target", "summary" }
         })
@@ -42,6 +45,7 @@ internal sealed class SessionSendTool(
         string? reference;
         string? contextId;
         string? replyTo;
+        bool wake;
         try
         {
             target = ReadString(args, "target");
@@ -50,6 +54,7 @@ internal sealed class SessionSendTool(
             reference = ReadString(args, "reference_path");
             contextId = ReadString(args, "context_id");
             replyTo = ReadString(args, "reply_to");
+            wake = ReadBool(args, "wake");
             if (!InboxEnvelope.IsKernelId(context.SessionId) || !InboxEnvelope.IsKernelId(target) ||
                 context.SessionId == target || string.IsNullOrWhiteSpace(summary) || summary.EnumerateRunes().Count() > 200 ||
                 (body != null && Encoding.UTF8.GetByteCount(body) > InboxEnvelope.MaxBodyBytes) ||
@@ -58,24 +63,39 @@ internal sealed class SessionSendTool(
                 (replyTo != null && !InboxEnvelope.IsMessageId(replyTo)))
                 return ToolResult.FromError("Invalid handoff target, content or reply IDs.");
 
-            var preview = JsonSerializer.Serialize(new
-            {
-                target,
-                summary,
-                body = PreviewBody(body),
-                reference,
-                contextId,
-                replyTo
-            });
-            var confirmed = await ask($"Send this passive handoff?\n{preview}", ["Cancel", "Send"],
-                context.CancellationToken);
+            // Keep the passive preview byte-identical to Phase 1: only surface
+            // "wake" when the caller actually requested a wake.
+            object previewPayload = wake
+                ? new
+                {
+                    target,
+                    summary,
+                    body = PreviewBody(body),
+                    reference,
+                    contextId,
+                    replyTo,
+                    wake
+                }
+                : new
+                {
+                    target,
+                    summary,
+                    body = PreviewBody(body),
+                    reference,
+                    contextId,
+                    replyTo
+                };
+            var preview = JsonSerializer.Serialize(previewPayload);
+            var confirmed = await ask(
+                wake ? $"Send this handoff with a wake request?\n{preview}" : $"Send this passive handoff?\n{preview}",
+                ["Cancel", "Send"], context.CancellationToken);
             if (confirmed != "Send")
                 return ToolResult.FromError("Handoff was not approved.");
 
             var envelope = InboxEnvelope.Handoff(context.SessionId!, target!, summary,
-                body, contextId, replyTo, reference);
+                body, contextId, replyTo, reference, wake: wake);
             var id = await inbox.SendAsync(envelope, context.CancellationToken);
-            return ToolResult.From(new { id, target, delivery = "passive" });
+            return ToolResult.From(new { id, target, delivery = wake ? "wake" : "passive" });
         }
         catch (Exception error) when (error is ArgumentException or InvalidOperationException or IOException or UnauthorizedAccessException)
         {
@@ -92,6 +112,19 @@ internal sealed class SessionSendTool(
             string text => text,
             JsonElement { ValueKind: JsonValueKind.String } json => json.GetString(),
             _ => throw new ArgumentException($"'{name}' must be a string."),
+        };
+    }
+
+    private static bool ReadBool(IDictionary<string, object> arguments, string name)
+    {
+        if (!arguments.TryGetValue(name, out var value) || value is null)
+            return false;
+        return value switch
+        {
+            bool flag => flag,
+            JsonElement { ValueKind: JsonValueKind.True } => true,
+            JsonElement { ValueKind: JsonValueKind.False } => false,
+            _ => throw new ArgumentException($"'{name}' must be a boolean."),
         };
     }
 

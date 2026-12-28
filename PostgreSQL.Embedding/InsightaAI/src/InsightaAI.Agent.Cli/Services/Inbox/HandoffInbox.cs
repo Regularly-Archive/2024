@@ -51,9 +51,11 @@ public sealed class HandoffInbox : ILocalInbox
 
     public Task<string> SendAsync(InboxEnvelope envelope, CancellationToken cancellationToken = default)
     {
-        if (envelope.Type != "handoff" || envelope.Delivery != "passive")
+        if (envelope.Type != "handoff" ||
+            (envelope.Delivery != "passive" && envelope.Delivery != "wake"))
             throw new ArgumentException(
-                "SendAsync only publishes passive handoff envelopes; subagent completion notifications go through NotifyParentAsync.");
+                "SendAsync only publishes handoff envelopes with passive or wake delivery; " +
+                "subagent completion notifications go through NotifyParentAsync.");
         if (envelope.From.Id == envelope.To.Endpoint)
             throw new ArgumentException("The handoff target must be a different session.");
         return PublishAsync(envelope, cancellationToken);

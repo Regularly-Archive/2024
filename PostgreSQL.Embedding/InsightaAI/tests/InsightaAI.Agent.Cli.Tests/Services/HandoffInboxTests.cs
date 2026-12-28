@@ -456,6 +456,80 @@ public sealed class HandoffInboxTests : IDisposable
         Assert.Equal(full, envelope!["body"]!.GetValue<string>());
     }
 
+    [Fact]
+    public async Task Send_tool_wake_flips_envelope_delivery()
+    {
+        if (!HandoffInbox.IsSupported) return;
+        var (_, inbox, source, target) = await SetUpAsync();
+        var tool = new SessionSendTool(inbox, (_, _, _) => Task.FromResult("Send"));
+        var context = new ToolExecutionContext { AgentId = "source", ToolCallId = "call", SessionId = source };
+
+        var wakeResult = await tool.ExecuteAsync(new Dictionary<string, object>
+        {
+            ["target"] = target,
+            ["summary"] = "Wake me",
+            ["wake"] = true
+        }, context);
+        Assert.False(wakeResult.IsError,
+            string.Join(" | ", wakeResult.Content.Select(c => Assert.IsType<InsightaAI.LLM.Models.TextBlock>(c).Text)));
+        var passiveResult = await tool.ExecuteAsync(new Dictionary<string, object>
+        {
+            ["target"] = target,
+            ["summary"] = "Passive me"
+        }, context);
+        Assert.False(passiveResult.IsError);
+
+        var entries = await inbox.ListPendingAsync(target);
+        Assert.Equal(2, entries.Count());
+        var envelopes = new List<JsonObject>();
+        foreach (var e in entries)
+        {
+            var obj = await ReadObjectAsync(MessagePath(target, e.Id));
+            Assert.NotNull(obj);
+            envelopes.Add(obj!);
+        }
+        var wakeEnvelope = Assert.Single(envelopes, e => e["summary"]!.GetValue<string>() == "Wake me");
+        Assert.Equal("wake", wakeEnvelope["delivery"]!.GetValue<string>());
+        var passiveEnvelope = Assert.Single(envelopes, e => e["summary"]!.GetValue<string>() == "Passive me");
+        Assert.Equal("passive", passiveEnvelope["delivery"]!.GetValue<string>());
+
+        var wakeText = string.Join(" ", wakeResult.Content.Select(c => Assert.IsType<InsightaAI.LLM.Models.TextBlock>(c).Text));
+        using (var doc = JsonDocument.Parse(wakeText))
+            Assert.Equal("wake", doc.RootElement.GetProperty("delivery").GetString());
+    }
+
+    [Fact]
+    public async Task SendAsync_rejects_non_handoff_delivery()
+    {
+        if (!HandoffInbox.IsSupported) return;
+        var (_, inbox, source, target) = await SetUpAsync();
+
+        var rogue = InboxEnvelope.Handoff(source, target, "Rogue delivery") with { Delivery = "email" };
+        await Assert.ThrowsAsync<ArgumentException>(() => inbox.SendAsync(rogue));
+        Assert.Empty(await inbox.ListPendingAsync(target));
+    }
+
+    [Fact]
+    public async Task Send_tool_reports_error_on_non_boolean_wake()
+    {
+        if (!HandoffInbox.IsSupported) return;
+        var (_, inbox, source, target) = await SetUpAsync();
+        var tool = new SessionSendTool(inbox, (_, _, _) => Task.FromResult("Send"));
+        var context = new ToolExecutionContext { AgentId = "source", ToolCallId = "call", SessionId = source };
+
+        var result = await tool.ExecuteAsync(new Dictionary<string, object>
+        {
+            ["target"] = target,
+            ["summary"] = "Bad wake",
+            ["wake"] = "yes"
+        }, context);
+
+        Assert.True(result.IsError);
+        var text = string.Join(" ", result.Content.Select(c => Assert.IsType<InsightaAI.LLM.Models.TextBlock>(c).Text));
+        Assert.Contains("must be a boolean", text);
+        Assert.Empty(await inbox.ListPendingAsync(target));
+    }
+
     private string MessagePath(string target, string id) => Path.Combine(_root, "inbox", target, "handoff", $"{id}.json");
 
     private static async Task<JsonObject?> ReadObjectAsync(string file) =>
