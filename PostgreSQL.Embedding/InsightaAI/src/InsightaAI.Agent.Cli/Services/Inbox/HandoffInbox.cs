@@ -248,7 +248,46 @@ public sealed class HandoffInbox : ILocalInbox
                 received++;
             }
         }
+        SweepTerminalFiles(endpoint, sessionId, historyIds);
         return received;
+    }
+
+    // A consumed pair still has to keep HasPublished's idempotency signal (a
+    // reused id must not be re-published, least of all to a second session),
+    // but once the delivered message id is provably part of the session history
+    // the pair can shrink: the .done envelope copy becomes a zero-byte tombstone
+    // (its content has no reader - only the file name is checked) and the
+    // .receipt goes away, because historyIds then carries the duplicate-delivery
+    // protection on its own. Failed and dead files stay: they are the only
+    // record that an envelope died, they are rare, and removing them would
+    // weaken replay protection for their ids.
+    private void SweepTerminalFiles(string endpoint, string sessionId, HashSet<string> historyIds)
+    {
+        foreach (var directory in TypeDirectories(endpoint))
+        {
+            foreach (var done in Files(directory)
+                .Where(f => Path.GetFileName(f).EndsWith(".done", StringComparison.Ordinal))
+                .Order(StringComparer.Ordinal))
+            {
+                var name = Path.GetFileName(done);
+                if (name.Length < UlidLength || !InboxEnvelope.IsMessageId(name[..UlidLength]))
+                    continue;
+                var id = name[..UlidLength];
+                using var idLock = TryAcquire("id", id);
+                if (idLock == null || !File.Exists(done))
+                    continue;
+                var receiptPath = Path.Combine(directory, $"{id}.json.receipt");
+                var (receipt, malformed) = ReadReceipt(receiptPath, id, sessionId);
+                if (malformed || receipt is not { Received: true } || !historyIds.Contains(receipt.MessageId))
+                    continue;
+                // Tombstone first, receipt second: HasPublished treats any
+                // surviving state file as evidence of publication, so a crash
+                // between the two steps keeps the idempotency record.
+                File.WriteAllText(done, string.Empty);
+                if (File.Exists(receiptPath))
+                    File.Delete(receiptPath);
+            }
+        }
     }
 
     public async Task DeleteSessionAsync(string sessionId)
@@ -258,7 +297,9 @@ public sealed class HandoffInbox : ILocalInbox
         await ReceiveAsync(sessionId, CancellationToken.None, reconcileOnly: true);
         // If the session could not be removed, leave its inbox alone.
         await _sessions.DeleteSessionAsync(sessionId);
-        foreach (var directory in TypeDirectories(Path.Combine(_root, sessionId)))
+        var endpoint = Path.Combine(_root, sessionId);
+        var terminalIds = new List<string>();
+        foreach (var directory in TypeDirectories(endpoint))
         {
             foreach (var queued in Files(directory).Where(IsQueued))
             {
@@ -267,6 +308,36 @@ public sealed class HandoffInbox : ILocalInbox
                 if (File.Exists(queued))
                     Fail(queued, Path.Combine(directory, $"{id}.json"), "target_deleted");
             }
+            // Collect ids of terminal files so their lock slots can be reclaimed
+            // once the subtree is gone. The slots are safe to delete: acquiring
+            // recreates them via OpenOrCreate, and a delete against a handle we
+            // hold (or any live handle) fails with IOException and is skipped.
+            terminalIds.AddRange(Files(directory)
+                .Select(f => Path.GetFileName(f))
+                .Where(n => n.EndsWith(".done", StringComparison.Ordinal) ||
+                            n.EndsWith(".failed", StringComparison.Ordinal) ||
+                            n.EndsWith(".dead", StringComparison.Ordinal) ||
+                            n.EndsWith(".receipt", StringComparison.Ordinal))
+                .Select(n => n[..UlidLength]));
+        }
+
+        // The session is gone: the queue entries were failed above and the
+        // terminal files' duplicate-delivery evidence lived in the (now deleted)
+        // history. Remove the subtree so dead sessions stop feeding the
+        // HasPublished scan.
+        if (Directory.Exists(endpoint))
+        {
+            try { Directory.Delete(endpoint, recursive: true); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+
+        var locksDirectory = Path.Combine(_root, "_locks");
+        foreach (var id in terminalIds.Distinct())
+        {
+            try { File.Delete(Path.Combine(locksDirectory, $"id-{id}.lock")); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
         }
     }
 

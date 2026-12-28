@@ -53,7 +53,13 @@ public sealed class HandoffInboxTests : IDisposable
         Assert.Single(output.ToString().Split('\n'), line => line.Contains("\"$type\":\"agentUserPrompt\""));
         var messages = await storage.GetMessagesAsync(target);
         Assert.Single(messages, message => message.Source == "system_injection");
-        Assert.True(File.Exists(MessagePath(target, id) + ".done"));
+        // The same receive pass shrinks the terminal pair: .done stays as a
+        // zero-byte tombstone (HasPublished idempotency), the receipt goes
+        // (the history now carries the duplicate-delivery protection).
+        var done = new FileInfo(MessagePath(target, id) + ".done");
+        Assert.True(done.Exists);
+        Assert.Equal(0, done.Length);
+        Assert.False(File.Exists(MessagePath(target, id) + ".receipt"));
     }
 
     [Theory]
@@ -88,10 +94,41 @@ public sealed class HandoffInboxTests : IDisposable
             Assert.Equal(0, await inbox.ReceiveAsync(target, CancellationToken.None));
 
         Assert.Equal(persistedId, Assert.Single(await storage.GetMessagesAsync(target)).Id);
+        // Sweep shrinks the acknowledged pair: the receipt was flipped to
+        // received and the message id is already in the history, so .done
+        // becomes a tombstone and the receipt goes away.
         Assert.True(File.Exists(pending + ".done"));
+        Assert.Equal(0, new FileInfo(pending + ".done").Length);
+        Assert.False(File.Exists(pending + ".receipt"));
         Assert.False(File.Exists(claim));
-        using var receipt = JsonDocument.Parse(await File.ReadAllTextAsync(pending + ".receipt"));
-        Assert.True(receipt.RootElement.GetProperty("received").GetBoolean());
+    }
+
+    [Fact]
+    public async Task Sweep_keeps_terminal_files_without_history_evidence()
+    {
+        if (!HandoffInbox.IsSupported) return;
+        var (storage, inbox, _, target) = await SetUpAsync();
+        var id = InboxEnvelope.NewId();
+        Directory.CreateDirectory(Path.Combine(_root, "inbox", target, "handoff"));
+        // No queued envelope: simulate a consumed pair whose message never made
+        // it into the visible history. The sweep must stay conservative.
+        await File.WriteAllTextAsync(MessagePath(target, id) + ".done", "{}");
+        var receiptPath = MessagePath(target, id) + ".receipt";
+        await File.WriteAllTextAsync(receiptPath, JsonSerializer.Serialize(new
+        {
+            version = 1,
+            envelopeId = id,
+            endpoint = target,
+            messageId = "deadbeef1234",
+            received = true
+        }));
+        Assert.Empty(await storage.GetMessagesAsync(target));
+
+        using (inbox.AcquireSession(target))
+            await inbox.ReceiveAsync(target, CancellationToken.None);
+
+        Assert.True(File.Exists(MessagePath(target, id) + ".done"));
+        Assert.True(File.Exists(receiptPath));
     }
 
     [Fact]
@@ -118,7 +155,10 @@ public sealed class HandoffInboxTests : IDisposable
         using (other.AcquireSession(target))
             Assert.Equal(1, await other.ReceiveAsync(target, CancellationToken.None));
         Assert.False(File.Exists(claim));
+        // Swept in the same pass: .done becomes a tombstone, the receipt goes.
         Assert.True(File.Exists(pending + ".done"));
+        Assert.Equal(0, new FileInfo(pending + ".done").Length);
+        Assert.False(File.Exists(pending + ".receipt"));
         Assert.Single(await storage.GetMessagesAsync(target));
     }
 
@@ -347,7 +387,12 @@ public sealed class HandoffInboxTests : IDisposable
         }
         await inbox.DeleteSessionAsync(target);
         Assert.Null(await storage.GetMainSessionAsync(target));
-        Assert.True(File.Exists(MessagePath(target, id) + ".failed"));
+        // The session is gone: the queue entries were failed and the whole
+        // inbox subtree is removed so dead sessions stop feeding HasPublished.
+        // Re-publication to a deleted session is blocked by the target
+        // existence check in PublishAsync, not by the terminal files.
+        Assert.False(Directory.Exists(Path.Combine(_root, "inbox", target)));
+        Assert.False(File.Exists(MessagePath(target, id) + ".failed"));
     }
 
     [Fact]

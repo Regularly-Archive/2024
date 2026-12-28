@@ -6,7 +6,7 @@
 
 **信封**：`InboxEnvelope.Delivery` 新增 `"wake"` 值（handoff 类型专用；Phase 1 只允许 `"passive"`）。语义 = 请宿主在空闲时 resume 目标会话。payload、校验、落盘路径与 passive 完全一致。
 
-**工具**：`session_send` 加可选 `wake` 参数（boolean，默认 false）。false = passive（目标会话下次运行时读取，现行为零变化）；true = 信封带唤醒请求。发送前人工确认对话框区分文案（"Send this handoff with a wake request?" / "Send this passive handoff?"），返回值 `delivery` 字段如实反映。
+**工具**：`session_send` 加可选 `wake` 参数（boolean，默认 false）。false = passive（目标会话下次运行时读取，现行为零变化）；true = 信封带唤醒请求。返回值 `delivery` 字段如实反映。~~发送前人工确认对话框~~（2026-12-28 权限化重构移除）：发送审批不再由工具内建 ask 面板承担，统一走权限体系——chat 侧 `TerminalPermissionHook` 审批卡、run IPC 侧 `permission.request` 帧，首用审批 + `allowAlways` 会话内免审；chat 与 run 注册条件平等，FullAccess 无审批直发。工具内建审批曾是与权限体系平行的第二套机制（不走 allowAlways、每次弹、preview 序列化还引入过中文 `\uXXXX` 转义缺陷），已整体拆除。
 
 **发送守卫**：`HandoffInbox.SendAsync` 白名单从仅 passive 放宽为 `passive | wake`。subagent 完成通知仍走 `NotifyParentAsync`（passive），不受影响。
 
@@ -41,6 +41,26 @@
 | 守卫边界 | `SendAsync_rejects_non_handoff_delivery`（非法 delivery ArgumentException 且不落盘）；ReadBool 报错路径 `Send_tool_reports_error_on_non_boolean_wake`；review 修复后被动 preview 恢复逐字节一致（wake 字段仅 wake=true 时出现） |
 
 desktop 唤醒环节的实弹验证（watch → spawn resume → 消费）由 desktop 仓另行验收。
+
+## 5. session_send 审批与 allowAlways 撤销语义（2026-12-28 实测追补）
+
+实弹跨会话协同测试（会话 `30e6dbfb83aa` ↔ `4be09d28332d`，desktop InboxWakeWatcher 唤醒链路）中确认的行为，固化于此：
+
+**审批形态**：`session_send` 首用弹出标准权限审批卡（工具名 + 模型原始参数文本——无序列化环节，中文天然可读）；`AllowAlways` 后会话内免审（`permissions.json` 持久化供 resume 预填）。
+
+**撤销语义（重要）**：**撤销当前会话的 allowAlways = 重启会话**。手动编辑/删除 `sessions/{id}/permissions.json` 只影响下次启动的预填，**不影响运行中进程**——授权集合已加载进内存 `HashSet`，实测中删除文件后同会话再次调用依旧免审（且 `HashSet.Add` 返回 false 不触发快照重写，删除得以在磁盘上保留）。这是设计内行为：会话级授权的生命周期本来就是进程内，文件是跨进程（resume）的预填载体。不要为此引入 hook 定期重读文件（一致性代价大于收益）。
+
+**IPC 帧变化**：run IPC 下 `session_send` 的审批从 `ask.request` 帧改为标准 `permission.request` 帧；desktop 侧 permission 链路通用（按帧 id 回写、与工具名无关），零改动天然适配。
+
+## 6. Inbox 终态文件 GC（2026-12-28 追补）
+
+**问题**：消费后的终态文件（`.done` / `.receipt`）此前无任何清理，随投递量单调增长；发布侧 `HasPublished` 为幂等每次全盘扫描所有会话目录的状态文件——扫描成本随积累线性上升（Phase 2 遗留，原代码注释已标记）。
+
+**方案（墓碑式 GC，`SweepTerminalFiles`）**：`ReceiveAsync` 尾部顺手清理，条件 = `receipt.Received == true` 且 `receipt.MessageId` 已在会话消息历史中（此时历史本身就是防重复投递的证据，receipt 冗余）。动作：`.done` 从信封全文截断为 **0 字节墓碑**（`HasPublished` 只查文件名存在性，幂等信号保留——同 id 重发拦截不变），`.receipt` 删除。**保守条件**：receipt 缺失/损坏/未 Received/MessageId 不在历史 → 一律不动。**`.failed` / `.dead` 保留**：它们是"信封已死"的唯一记录，罕见，删除会削弱对同 id 的重放保护。
+
+**删除会话**：`DeleteSessionAsync` 在会话移除后删除整个 `inbox/{id}/` 子树并尽力回收该会话终态文件的 id 锁槽（锁槽 `OpenOrCreate` 重建，删除安全；正被持有的句柄删除失败即跳过）。对已删除会话的重发由 `PublishAsync` 的目标会话存在性检查拦截，不依赖终态文件。
+
+**锁文件（`_locks/*.lock`）永不删除**：持久锁槽位 + `LockFileEx` 字节范围锁是刻意的安全设计（进程崩溃 OS 自动释放，无死锁；删除锁文件存在解锁-删除-重建竞态窗口）。0 字节、增长慢，无害。
 
 ## 来源与关联
 
