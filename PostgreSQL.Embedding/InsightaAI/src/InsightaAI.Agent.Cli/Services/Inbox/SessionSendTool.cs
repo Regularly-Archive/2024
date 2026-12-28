@@ -19,7 +19,7 @@ internal sealed class SessionSendTool(ILocalInbox inbox) : ITool
         Name = Name,
         Description = "Send a handoff message to an existing session ID. " +
                       "Passive handoffs are read when the target session next runs; " +
-                      "set wake=true to additionally ask the host to resume the target session when it is idle. " +
+                      "set active=true to additionally ask the host to resume the target session when it is idle. " +
                       "Use the context and reply IDs from a received handoff for a reply.",
         Schema = JsonSerializer.SerializeToElement(new
         {
@@ -32,7 +32,7 @@ internal sealed class SessionSendTool(ILocalInbox inbox) : ITool
                 reference_path = new { type = "string", description = "Optional absolute path to the handoff document" },
                 context_id = new { type = "string", description = "Existing collaboration chain ID for a reply" },
                 reply_to = new { type = "string", description = "Original Inbox message ID for a reply" },
-                wake = new { type = "boolean", description = "Ask the host to resume the target session when idle" }
+                active = new { type = "boolean", description = "Ask the host to resume the target session when idle" }
             },
             required = new[] { "target", "summary" }
         })
@@ -46,7 +46,7 @@ internal sealed class SessionSendTool(ILocalInbox inbox) : ITool
         string? reference;
         string? contextId;
         string? replyTo;
-        bool wake;
+        bool active;
         try
         {
             target = ReadString(args, "target");
@@ -55,7 +55,9 @@ internal sealed class SessionSendTool(ILocalInbox inbox) : ITool
             reference = ReadString(args, "reference_path");
             contextId = ReadString(args, "context_id");
             replyTo = ReadString(args, "reply_to");
-            wake = ReadBool(args, "wake");
+            // "wake" is the pre-rename alias of "active" (2026-12-28 term migration),
+            // accepted so older callers keep working.
+            active = ReadBool(args, "active") || ReadBool(args, "wake");
             if (!InboxEnvelope.IsKernelId(context.SessionId) || !InboxEnvelope.IsKernelId(target) ||
                 context.SessionId == target || string.IsNullOrWhiteSpace(summary) || summary.EnumerateRunes().Count() > 200 ||
                 (body != null && Encoding.UTF8.GetByteCount(body) > InboxEnvelope.MaxBodyBytes) ||
@@ -65,9 +67,9 @@ internal sealed class SessionSendTool(ILocalInbox inbox) : ITool
                 return ToolResult.FromError("Invalid handoff target, content or reply IDs.");
 
             var envelope = InboxEnvelope.Handoff(context.SessionId!, target!, summary,
-                body, contextId, replyTo, reference, wake: wake);
+                body, contextId, replyTo, reference, active: active);
             var id = await inbox.SendAsync(envelope, context.CancellationToken);
-            return ToolResult.From(new { id, target, delivery = wake ? "wake" : "passive" });
+            return ToolResult.From(new { id, target, delivery = active ? "active" : "passive" });
         }
         catch (Exception error) when (error is ArgumentException or InvalidOperationException or IOException or UnauthorizedAccessException)
         {

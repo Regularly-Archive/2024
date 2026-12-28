@@ -52,9 +52,9 @@ public sealed class HandoffInbox : ILocalInbox
     public Task<string> SendAsync(InboxEnvelope envelope, CancellationToken cancellationToken = default)
     {
         if (envelope.Type != "handoff" ||
-            (envelope.Delivery != "passive" && envelope.Delivery != "wake"))
+            (envelope.Delivery != "passive" && envelope.Delivery != "active"))
             throw new ArgumentException(
-                "SendAsync only publishes handoff envelopes with passive or wake delivery; " +
+                "SendAsync only publishes handoff envelopes with passive or active delivery; " +
                 "subagent completion notifications go through NotifyParentAsync.");
         if (envelope.From.Id == envelope.To.Endpoint)
             throw new ArgumentException("The handoff target must be a different session.");
@@ -282,14 +282,27 @@ public sealed class HandoffInbox : ILocalInbox
                     continue;
                 // Tombstone first, receipt second: HasPublished treats any
                 // surviving state file as evidence of publication, so a crash
-                // between the two steps keeps the idempotency record.
-                File.WriteAllText(done, string.Empty);
-                if (File.Exists(receiptPath))
-                    File.Delete(receiptPath);
+                // between the two steps keeps the idempotency record. Best-effort:
+                // a transient handle (Defender/indexer/backup) must not fail the
+                // whole receive pass - the messages were already delivered.
+                try
+                {
+                    File.WriteAllText(done, string.Empty);
+                    if (File.Exists(receiptPath))
+                        File.Delete(receiptPath);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    _logger.LogWarning(ex, "Inbox sweep skipped {File} (locked or inaccessible).", done);
+                }
             }
         }
     }
 
+    // Deletes the session's inbox subtree. Terminal files' publication evidence
+    // does not survive the session: re-publishing a consumed id to another live
+    // session after this point is treated as a fresh delivery - the idempotency
+    // window of a consumed id is bounded by the target session's lifetime.
     public async Task DeleteSessionAsync(string sessionId)
     {
         using var sessionLock = AcquireSession(sessionId);
@@ -311,13 +324,17 @@ public sealed class HandoffInbox : ILocalInbox
             // Collect ids of terminal files so their lock slots can be reclaimed
             // once the subtree is gone. The slots are safe to delete: acquiring
             // recreates them via OpenOrCreate, and a delete against a handle we
-            // hold (or any live handle) fails with IOException and is skipped.
+            // hold (or any live handle) fails with a sharing violation and is
+            // skipped. Same name guard as the sweep: stray short names must not
+            // crash the deletion after the session itself is already gone.
             terminalIds.AddRange(Files(directory)
                 .Select(f => Path.GetFileName(f))
-                .Where(n => n.EndsWith(".done", StringComparison.Ordinal) ||
-                            n.EndsWith(".failed", StringComparison.Ordinal) ||
-                            n.EndsWith(".dead", StringComparison.Ordinal) ||
-                            n.EndsWith(".receipt", StringComparison.Ordinal))
+                .Where(n => n.Length >= UlidLength &&
+                            InboxEnvelope.IsMessageId(n[..UlidLength]) &&
+                            (n.EndsWith(".done", StringComparison.Ordinal) ||
+                             n.EndsWith(".failed", StringComparison.Ordinal) ||
+                             n.EndsWith(".dead", StringComparison.Ordinal) ||
+                             n.EndsWith(".receipt", StringComparison.Ordinal)))
                 .Select(n => n[..UlidLength]));
         }
 
@@ -328,16 +345,20 @@ public sealed class HandoffInbox : ILocalInbox
         if (Directory.Exists(endpoint))
         {
             try { Directory.Delete(endpoint, recursive: true); }
-            catch (IOException) { }
-            catch (UnauthorizedAccessException) { }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                _logger.LogWarning(ex, "Inbox subtree of deleted session {SessionId} could not be removed.", sessionId);
+            }
         }
 
         var locksDirectory = Path.Combine(_root, "_locks");
         foreach (var id in terminalIds.Distinct())
         {
             try { File.Delete(Path.Combine(locksDirectory, $"id-{id}.lock")); }
-            catch (IOException) { }
-            catch (UnauthorizedAccessException) { }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                _logger.LogWarning(ex, "Lock slot of consumed message {MessageId} could not be reclaimed.", id);
+            }
         }
     }
 

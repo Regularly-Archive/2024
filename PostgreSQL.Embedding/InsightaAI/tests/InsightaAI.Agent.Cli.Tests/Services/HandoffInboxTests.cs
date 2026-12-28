@@ -122,6 +122,10 @@ public sealed class HandoffInboxTests : IDisposable
             messageId = "deadbeef1234",
             received = true
         }));
+        // Failed and dead files are the only death record: the sweep must keep
+        // them even though their envelope never reached a history.
+        await File.WriteAllTextAsync(MessagePath(target, id) + ".failed", "{}");
+        await File.WriteAllTextAsync(MessagePath(target, id) + ".dead", "{}");
         Assert.Empty(await storage.GetMessagesAsync(target));
 
         using (inbox.AcquireSession(target))
@@ -129,6 +133,8 @@ public sealed class HandoffInboxTests : IDisposable
 
         Assert.True(File.Exists(MessagePath(target, id) + ".done"));
         Assert.True(File.Exists(receiptPath));
+        Assert.True(File.Exists(MessagePath(target, id) + ".failed"));
+        Assert.True(File.Exists(MessagePath(target, id) + ".dead"));
     }
 
     [Fact]
@@ -393,6 +399,8 @@ public sealed class HandoffInboxTests : IDisposable
         // existence check in PublishAsync, not by the terminal files.
         Assert.False(Directory.Exists(Path.Combine(_root, "inbox", target)));
         Assert.False(File.Exists(MessagePath(target, id) + ".failed"));
+        // The consumed envelope's id lock slot is reclaimed along with the subtree.
+        Assert.False(File.Exists(Path.Combine(_root, "_locks", $"id-{id}.lock")));
     }
 
     [Fact]
@@ -480,21 +488,21 @@ public sealed class HandoffInboxTests : IDisposable
     }
 
     [Fact]
-    public async Task Send_tool_wake_flips_envelope_delivery()
+    public async Task Send_tool_active_flips_envelope_delivery()
     {
         if (!HandoffInbox.IsSupported) return;
         var (_, inbox, source, target) = await SetUpAsync();
         var tool = new SessionSendTool(inbox);
         var context = new ToolExecutionContext { AgentId = "source", ToolCallId = "call", SessionId = source };
 
-        var wakeResult = await tool.ExecuteAsync(new Dictionary<string, object>
+        var activeResult = await tool.ExecuteAsync(new Dictionary<string, object>
         {
             ["target"] = target,
-            ["summary"] = "Wake me",
-            ["wake"] = true
+            ["summary"] = "Active me",
+            ["active"] = true
         }, context);
-        Assert.False(wakeResult.IsError,
-            string.Join(" | ", wakeResult.Content.Select(c => Assert.IsType<InsightaAI.LLM.Models.TextBlock>(c).Text)));
+        Assert.False(activeResult.IsError,
+            string.Join(" | ", activeResult.Content.Select(c => Assert.IsType<InsightaAI.LLM.Models.TextBlock>(c).Text)));
         var passiveResult = await tool.ExecuteAsync(new Dictionary<string, object>
         {
             ["target"] = target,
@@ -511,14 +519,14 @@ public sealed class HandoffInboxTests : IDisposable
             Assert.NotNull(obj);
             envelopes.Add(obj!);
         }
-        var wakeEnvelope = Assert.Single(envelopes, e => e["summary"]!.GetValue<string>() == "Wake me");
-        Assert.Equal("wake", wakeEnvelope["delivery"]!.GetValue<string>());
+        var activeEnvelope = Assert.Single(envelopes, e => e["summary"]!.GetValue<string>() == "Active me");
+        Assert.Equal("active", activeEnvelope["delivery"]!.GetValue<string>());
         var passiveEnvelope = Assert.Single(envelopes, e => e["summary"]!.GetValue<string>() == "Passive me");
         Assert.Equal("passive", passiveEnvelope["delivery"]!.GetValue<string>());
 
-        var wakeText = string.Join(" ", wakeResult.Content.Select(c => Assert.IsType<InsightaAI.LLM.Models.TextBlock>(c).Text));
-        using (var doc = JsonDocument.Parse(wakeText))
-            Assert.Equal("wake", doc.RootElement.GetProperty("delivery").GetString());
+        var activeText = string.Join(" ", activeResult.Content.Select(c => Assert.IsType<InsightaAI.LLM.Models.TextBlock>(c).Text));
+        using (var doc = JsonDocument.Parse(activeText))
+            Assert.Equal("active", doc.RootElement.GetProperty("delivery").GetString());
     }
 
     [Fact]
@@ -533,7 +541,7 @@ public sealed class HandoffInboxTests : IDisposable
     }
 
     [Fact]
-    public async Task Send_tool_reports_error_on_non_boolean_wake()
+    public async Task Send_tool_reports_error_on_non_boolean_active()
     {
         if (!HandoffInbox.IsSupported) return;
         var (_, inbox, source, target) = await SetUpAsync();
@@ -543,14 +551,99 @@ public sealed class HandoffInboxTests : IDisposable
         var result = await tool.ExecuteAsync(new Dictionary<string, object>
         {
             ["target"] = target,
-            ["summary"] = "Bad wake",
-            ["wake"] = "yes"
+            ["summary"] = "Bad active",
+            ["active"] = "yes"
         }, context);
 
         Assert.True(result.IsError);
         var text = string.Join(" ", result.Content.Select(c => Assert.IsType<InsightaAI.LLM.Models.TextBlock>(c).Text));
         Assert.Contains("must be a boolean", text);
         Assert.Empty(await inbox.ListPendingAsync(target));
+    }
+
+    [Fact]
+    public async Task Send_tool_accepts_the_wake_alias_as_active()
+    {
+        if (!HandoffInbox.IsSupported) return;
+        var (_, inbox, source, target) = await SetUpAsync();
+        var tool = new SessionSendTool(inbox);
+        var context = new ToolExecutionContext { AgentId = "source", ToolCallId = "call", SessionId = source };
+
+        // "wake" is the pre-rename alias of "active": old callers keep working
+        // and the envelope still carries the new delivery value.
+        var result = await tool.ExecuteAsync(new Dictionary<string, object>
+        {
+            ["target"] = target,
+            ["summary"] = "Legacy alias",
+            ["wake"] = true
+        }, context);
+        Assert.False(result.IsError,
+            string.Join(" | ", result.Content.Select(c => Assert.IsType<InsightaAI.LLM.Models.TextBlock>(c).Text)));
+
+        var entries = await inbox.ListPendingAsync(target);
+        var obj = await ReadObjectAsync(MessagePath(target, Assert.Single(entries).Id));
+        Assert.Equal("active", obj!["delivery"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task Send_tool_prefers_active_over_a_malformed_wake_value()
+    {
+        if (!HandoffInbox.IsSupported) return;
+        var (_, inbox, source, target) = await SetUpAsync();
+        var tool = new SessionSendTool(inbox);
+        var context = new ToolExecutionContext { AgentId = "source", ToolCallId = "call", SessionId = source };
+
+        // active=true short-circuits the alias read: a malformed legacy "wake"
+        // value is ignored instead of throwing.
+        var result = await tool.ExecuteAsync(new Dictionary<string, object>
+        {
+            ["target"] = target,
+            ["summary"] = "Prefer active",
+            ["active"] = true,
+            ["wake"] = "yes"
+        }, context);
+        Assert.False(result.IsError,
+            string.Join(" | ", result.Content.Select(c => Assert.IsType<InsightaAI.LLM.Models.TextBlock>(c).Text)));
+
+        var entries = await inbox.ListPendingAsync(target);
+        var obj = await ReadObjectAsync(MessagePath(target, Assert.Single(entries).Id));
+        Assert.Equal("active", obj!["delivery"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task Sweep_survives_a_locked_done_file_and_keeps_the_pair()
+    {
+        if (!HandoffInbox.IsSupported) return;
+        var (storage, inbox, _, target) = await SetUpAsync();
+        var id = InboxEnvelope.NewId();
+        Directory.CreateDirectory(Path.Combine(_root, "inbox", target, "handoff"));
+        var donePath = MessagePath(target, id) + ".done";
+        await File.WriteAllTextAsync(donePath, "{}");
+        var receiptPath = MessagePath(target, id) + ".receipt";
+        await File.WriteAllTextAsync(receiptPath, JsonSerializer.Serialize(new
+        {
+            version = 1,
+            envelopeId = id,
+            endpoint = target,
+            messageId = "deadbeef1234",
+            received = true
+        }));
+        await storage.AddMessageAtomicallyAsync(target, new MessageRecord
+        {
+            Id = "deadbeef1234",
+            Role = "user",
+            Content = [new TextContent { Text = "Delivered." }]
+        });
+
+        // A held handle without FILE_SHARE_WRITE must not fail the receive
+        // pass after the messages were already delivered: the sweep skips the
+        // pair and logs instead of throwing.
+        using var handle = File.Open(donePath, FileMode.Open, FileAccess.Read, FileShare.Read);
+        using (inbox.AcquireSession(target))
+            Assert.Equal(0, await inbox.ReceiveAsync(target, CancellationToken.None));
+
+        Assert.Equal("{}", await File.ReadAllTextAsync(donePath));
+        Assert.True(File.Exists(receiptPath));
     }
 
     private string MessagePath(string target, string id) => Path.Combine(_root, "inbox", target, "handoff", $"{id}.json");

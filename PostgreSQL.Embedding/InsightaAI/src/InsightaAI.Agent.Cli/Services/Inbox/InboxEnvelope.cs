@@ -29,18 +29,18 @@ public sealed record InboxEnvelope(
 
     /// <summary>
     /// Handoff envelope factory: pins the type and payload so callers only supply
-    /// the collaboration fields. <paramref name="wake"/> flips delivery from the
-    /// passive default to "wake", asking the host to resume the target session
+    /// the collaboration fields. <paramref name="active"/> flips delivery from the
+    /// passive default to "active", asking the host to resume the target session
     /// when it is idle (cross-session collaboration, Phase 2 simplified form).
     /// </summary>
     public static InboxEnvelope Handoff(string senderId, string targetId, string summary,
         string? body = null, string? contextId = null, string? replyTo = null,
         string? referencePath = null, string? id = null, DateTimeOffset? createdAt = null,
-        bool wake = false)
+        bool active = false)
         => new(1, id ?? NewId(), "handoff", "handoff.v1", 1,
             new(targetId), new("session", senderId), createdAt ?? DateTimeOffset.UtcNow, summary, body,
             referencePath == null ? null : [new("handoff document", "file", referencePath)],
-            contextId ?? NewId(), replyTo, wake ? "wake" : "passive", JsonSerializer.SerializeToElement(new { }));
+            contextId ?? NewId(), replyTo, active ? "active" : "passive", JsonSerializer.SerializeToElement(new { }));
 
     /// <summary>Subagent completion notification factory; id doubles as the chain context.</summary>
     public static InboxEnvelope SubagentNotification(string parentId, string childId, string id,
@@ -82,7 +82,10 @@ public sealed record InboxEnvelope(
         !string.IsNullOrWhiteSpace(Summary) && Summary.EnumerateRunes().Count() <= 200 &&
         (Body == null || Encoding.UTF8.GetByteCount(Body) <= MaxBodyBytes) &&
         (Refs == null || Refs.Length <= 16 && Refs.All(IsValidReference)) &&
-        Delivery is null or "passive" or "wake" &&
+        // "wake" is the pre-rename spelling of "active" (2026-12-28 term
+        // migration); envelopes already on disk keep validating and hosts are
+        // expected to treat it as "active" when deciding whether to resume.
+        Delivery is null or "passive" or "active" or "wake" &&
         (type switch
         {
             "handoff" => From is { Kind: "session" } && IsKernelId(From.Id) && From.Id != To?.Endpoint,
