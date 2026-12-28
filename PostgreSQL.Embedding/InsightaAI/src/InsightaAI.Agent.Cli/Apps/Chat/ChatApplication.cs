@@ -170,9 +170,9 @@ public sealed class ChatApplication : IChatApplication
         if (_inbox != null && InboxEnvelope.IsKernelId(session.SessionId))
         {
             await _inbox.ReceiveAsync(session.SessionId, CancellationToken.None, reconcileOnly: true);
-            if (permissionPolicy == PermissionPolicy.Default)
-                toolRegistry.Register(new SessionSendTool(_inbox,
-                    (prompt, choices, ct) => TerminalAskUi.AskAsync(prompt, choices, false, ct: ct)));
+            // Same registration rule as run: sending approval goes through the
+            // permission gate (policy-aware), no chat-specific in-tool ask.
+            toolRegistry.Register(new SessionSendTool(_inbox));
         }
 
         // 解析有效主模型（设计 §7）：会话 overrides 优先（resume 保留切换），否则全局 primary_model。

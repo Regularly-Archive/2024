@@ -222,9 +222,9 @@ public sealed class RunApplication
                     sessionLock ??= _inbox.AcquireSession(sessionId);
                     if (!string.IsNullOrWhiteSpace(request.SessionId))
                         await _inbox.ReceiveAsync(sessionId, runToken);
-                    if (ipcAsk != null)
-                        toolRegistry.Register(new SessionSendTool(_inbox,
-                            (prompt, choices, ct) => ipcAsk.AskAsync(prompt, choices, false, runToken: ct)));
+                    // Same registration rule as chat: sending approval goes through
+                    // the permission gate (IpcPermissionHook in IPC mode), not the ask channel.
+                    toolRegistry.Register(new SessionSendTool(_inbox));
                 }
 
                 // 已存在会话时，显式 --model / --thinking 与记录不一致则以参数更新（含顶层兼容字段同步）；

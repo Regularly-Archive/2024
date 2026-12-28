@@ -81,8 +81,7 @@ public sealed class CliAgentRuntimeTests
     public void CreateSubagentToolPool_AdHocCloneDoesNotInheritSessionSend()
     {
         var pool = CreateRuntime().CreateHostToolPool();
-        pool.Register(new SessionSendTool(new HandoffInbox(TestSessionStorage.CreateManager()),
-            (_, _, _) => throw new InvalidOperationException("Only the main host may ask for confirmation.")));
+        pool.Register(new SessionSendTool(new HandoffInbox(TestSessionStorage.CreateManager())));
         var clonedToolNames = pool.GetRegisteredToolNames().ToArray();
 
         var clone = CliAgentRuntime.CreateSubagentToolPool("adhoc-test", clonedToolNames, pool);

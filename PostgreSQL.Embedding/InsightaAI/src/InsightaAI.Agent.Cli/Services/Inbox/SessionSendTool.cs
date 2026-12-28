@@ -1,17 +1,17 @@
 
 using System.Text;
-using System.Text.Encodings.Web;
 using System.Text.Json;
 using InsightaAI.Agent.Abstractions;
 using InsightaAI.LLM.Models;
 
 namespace InsightaAI.Agent.Cli.Services.Inbox;
 
-internal sealed class SessionSendTool(
-    ILocalInbox inbox, Func<string, string[], CancellationToken, Task<string>> ask) : ITool
+// Sending approval is owned by the permission system (TerminalPermissionHook /
+// IpcPermissionHook): the tool executes directly once that gate allows it,
+// instead of running a private in-tool confirmation.
+internal sealed class SessionSendTool(ILocalInbox inbox) : ITool
 {
     internal const string ToolName = "session_send";
-    private const int BodyPreviewRunes = 200;
     public string Name => ToolName;
 
     public ToolDefinition Definition => new()
@@ -64,41 +64,6 @@ internal sealed class SessionSendTool(
                 (replyTo != null && !InboxEnvelope.IsMessageId(replyTo)))
                 return ToolResult.FromError("Invalid handoff target, content or reply IDs.");
 
-            // Keep the passive preview byte-identical to Phase 1: only surface
-            // "wake" when the caller actually requested a wake.
-            object previewPayload = wake
-                ? new
-                {
-                    target,
-                    summary,
-                    body = PreviewBody(body),
-                    reference,
-                    contextId,
-                    replyTo,
-                    wake
-                }
-                : new
-                {
-                    target,
-                    summary,
-                    body = PreviewBody(body),
-                    reference,
-                    contextId,
-                    replyTo
-                };
-            // The default serializer escapes every non-ASCII char as \uXXXX,
-            // which makes the confirmation preview unreadable for CJK text.
-            var previewOptions = new JsonSerializerOptions(JsonSerializerDefaults.Web)
-            {
-                Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping
-            };
-            var preview = JsonSerializer.Serialize(previewPayload, previewOptions);
-            var confirmed = await ask(
-                wake ? $"Send this handoff with a wake request?\n{preview}" : $"Send this passive handoff?\n{preview}",
-                ["Cancel", "Send"], context.CancellationToken);
-            if (confirmed != "Send")
-                return ToolResult.FromError("Handoff was not approved.");
-
             var envelope = InboxEnvelope.Handoff(context.SessionId!, target!, summary,
                 body, contextId, replyTo, reference, wake: wake);
             var id = await inbox.SendAsync(envelope, context.CancellationToken);
@@ -133,21 +98,5 @@ internal sealed class SessionSendTool(
             JsonElement { ValueKind: JsonValueKind.False } => false,
             _ => throw new ArgumentException($"'{name}' must be a boolean."),
         };
-    }
-
-    private static string? PreviewBody(string? body)
-    {
-        if (body == null)
-            return null;
-
-        var length = 0;
-        var count = 0;
-        foreach (var rune in body.EnumerateRunes())
-        {
-            if (count++ == BodyPreviewRunes)
-                return body[..length] + "…";
-            length += rune.Utf16SequenceLength;
-        }
-        return body;
     }
 }
