@@ -395,27 +395,11 @@ public sealed class HandoffInboxTests : IDisposable
     }
 
     [Fact]
-    public async Task Send_tool_requires_approval_before_writing()
+    public async Task Send_tool_rejects_non_string_arguments()
     {
         if (!HandoffInbox.IsSupported) return;
         var (_, inbox, source, target) = await SetUpAsync();
-        var args = new Dictionary<string, object> { ["target"] = target, ["summary"] = "Review" };
-        var context = new ToolExecutionContext { AgentId = "source", ToolCallId = "call", SessionId = source };
-        var denied = new SessionSendTool(inbox, (_, _, _) => Task.FromResult("Cancel"));
-        var approved = new SessionSendTool(inbox, (_, _, _) => Task.FromResult("Send"));
-
-        Assert.True((await denied.ExecuteAsync(args, context)).IsError);
-        Assert.Empty(await inbox.ListPendingAsync(target));
-        Assert.False((await approved.ExecuteAsync(args, context)).IsError);
-        Assert.Single(await inbox.ListPendingAsync(target));
-    }
-
-    [Fact]
-    public async Task Send_tool_rejects_non_string_arguments_before_asking()
-    {
-        if (!HandoffInbox.IsSupported) return;
-        var (_, inbox, source, target) = await SetUpAsync();
-        var tool = new SessionSendTool(inbox, (_, _, _) => throw new InvalidOperationException("Must not ask."));
+        var tool = new SessionSendTool(inbox);
         var context = new ToolExecutionContext { AgentId = "source", ToolCallId = "call", SessionId = source };
         var result = await tool.ExecuteAsync(new Dictionary<string, object>
         {
@@ -430,18 +414,12 @@ public sealed class HandoffInboxTests : IDisposable
     }
 
     [Fact]
-    public async Task Send_tool_truncates_only_the_approval_body()
+    public async Task Send_tool_keeps_the_full_body_in_the_envelope()
     {
         if (!HandoffInbox.IsSupported) return;
         var (_, inbox, source, target) = await SetUpAsync();
-        var prefix = string.Concat(Enumerable.Repeat("😀", 200));
-        var full = prefix + "Keep this in the envelope";
-        var tool = new SessionSendTool(inbox, (prompt, _, _) =>
-        {
-            using var preview = JsonDocument.Parse(prompt.Split('\n', 2)[1]);
-            Assert.Equal(prefix + "…", preview.RootElement.GetProperty("body").GetString());
-            return Task.FromResult("Send");
-        });
+        var full = string.Concat(Enumerable.Repeat("😀", 200)) + "Keep this in the envelope";
+        var tool = new SessionSendTool(inbox);
         var context = new ToolExecutionContext { AgentId = "source", ToolCallId = "call", SessionId = source };
         var result = await tool.ExecuteAsync(new Dictionary<string, object>
         {
@@ -457,36 +435,11 @@ public sealed class HandoffInboxTests : IDisposable
     }
 
     [Fact]
-    public async Task Send_tool_preview_keeps_cjk_text_unescaped()
-    {
-        if (!HandoffInbox.IsSupported) return;
-        var (_, inbox, source, target) = await SetUpAsync();
-        var summary = "链路验证回执";
-        var tool = new SessionSendTool(inbox, (prompt, _, _) =>
-        {
-            // The preview must stay human-readable: CJK text must not be
-            // serialized as \uXXXX escape sequences.
-            Assert.Contains(summary, prompt);
-            using var preview = JsonDocument.Parse(prompt.Split('\n', 2)[1]);
-            Assert.Equal(summary, preview.RootElement.GetProperty("summary").GetString());
-            return Task.FromResult("Send");
-        });
-        var context = new ToolExecutionContext { AgentId = "source", ToolCallId = "call", SessionId = source };
-        var result = await tool.ExecuteAsync(new Dictionary<string, object>
-        {
-            ["target"] = target,
-            ["summary"] = summary
-        }, context);
-
-        Assert.False(result.IsError);
-    }
-
-    [Fact]
     public async Task Send_tool_wake_flips_envelope_delivery()
     {
         if (!HandoffInbox.IsSupported) return;
         var (_, inbox, source, target) = await SetUpAsync();
-        var tool = new SessionSendTool(inbox, (_, _, _) => Task.FromResult("Send"));
+        var tool = new SessionSendTool(inbox);
         var context = new ToolExecutionContext { AgentId = "source", ToolCallId = "call", SessionId = source };
 
         var wakeResult = await tool.ExecuteAsync(new Dictionary<string, object>
@@ -539,7 +492,7 @@ public sealed class HandoffInboxTests : IDisposable
     {
         if (!HandoffInbox.IsSupported) return;
         var (_, inbox, source, target) = await SetUpAsync();
-        var tool = new SessionSendTool(inbox, (_, _, _) => Task.FromResult("Send"));
+        var tool = new SessionSendTool(inbox);
         var context = new ToolExecutionContext { AgentId = "source", ToolCallId = "call", SessionId = source };
 
         var result = await tool.ExecuteAsync(new Dictionary<string, object>
