@@ -108,7 +108,7 @@ public sealed class HandoffInboxTests : IDisposable
     {
         if (!HandoffInbox.IsSupported) return;
         var (storage, inbox, _, target) = await SetUpAsync();
-        var id = InboxEnvelope.NewId();
+        var id = UlidGenerator.NewId();
         Directory.CreateDirectory(Path.Combine(_root, "inbox", target, "handoff"));
         // No queued envelope: simulate a consumed pair whose message never made
         // it into the visible history. The sweep must stay conservative.
@@ -615,7 +615,7 @@ public sealed class HandoffInboxTests : IDisposable
     {
         if (!HandoffInbox.IsSupported) return;
         var (storage, inbox, _, target) = await SetUpAsync();
-        var id = InboxEnvelope.NewId();
+        var id = UlidGenerator.NewId();
         Directory.CreateDirectory(Path.Combine(_root, "inbox", target, "handoff"));
         var donePath = MessagePath(target, id) + ".done";
         await File.WriteAllTextAsync(donePath, "{}");

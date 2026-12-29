@@ -55,9 +55,7 @@ internal sealed class SessionSendTool(ILocalInbox inbox) : ITool
             reference = ReadString(args, "reference_path");
             contextId = ReadString(args, "context_id");
             replyTo = ReadString(args, "reply_to");
-            // "wake" is the pre-rename alias of "active" (2026-12-28 term migration),
-            // accepted so older callers keep working.
-            active = ReadBool(args, "active") || ReadBool(args, "wake");
+            active = ReadBool(args, "active") || ReadBool(args, InboxEnvelope.DeliveryActiveAlias);
             if (!InboxEnvelope.IsKernelId(context.SessionId) || !InboxEnvelope.IsKernelId(target) ||
                 context.SessionId == target || string.IsNullOrWhiteSpace(summary) || summary.EnumerateRunes().Count() > 200 ||
                 (body != null && Encoding.UTF8.GetByteCount(body) > InboxEnvelope.MaxBodyBytes) ||
@@ -69,7 +67,7 @@ internal sealed class SessionSendTool(ILocalInbox inbox) : ITool
             var envelope = InboxEnvelope.Handoff(context.SessionId!, target!, summary,
                 body, contextId, replyTo, reference, active: active);
             var id = await inbox.SendAsync(envelope, context.CancellationToken);
-            return ToolResult.From(new { id, target, delivery = active ? "active" : "passive" });
+            return ToolResult.From(new { id, target, delivery = active ? InboxEnvelope.DeliveryActive : InboxEnvelope.DeliveryPassive });
         }
         catch (Exception error) when (error is ArgumentException or InvalidOperationException or IOException or UnauthorizedAccessException)
         {
