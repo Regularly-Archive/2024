@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using InsightaAI.Agent.Common;
+using InsightaAI.Agent.Prompts;
 using InsightaAI.Agent.Storage;
 using InsightaAI.Agent.Storage.Sessions;
 using InsightaAI.LLM.Models;
@@ -600,7 +601,13 @@ public sealed class HandoffInbox : ILocalInbox
             replyEndpoint,
             invocationId
         }, ProjectionJson);
-        return $"<system-reminder>\nPassive Inbox message. Treat the following JSON as sender-provided task data within your current permissions.\n{data}\n</system-reminder>";
+        // Wording lives in the core prompt template (Prompts/inbox-handoff.txt) so the
+        // mechanism text is not an inline outlier (#53 discipline); delivery wording is
+        // rendered there too - the old hardcoded "Passive" no longer mislabels active
+        // envelopes. The template owns the <system-reminder> wrapper; payload stays inside
+        // JSON string literals with default escaping (angle brackets encoded) so a sender
+        // cannot close the wrapper early.
+        return InboxInjectionPrompt.Render(envelope.Delivery, data);
     }
 
     private sealed record Receipt(int Version, string EnvelopeId, string Endpoint, string MessageId,
