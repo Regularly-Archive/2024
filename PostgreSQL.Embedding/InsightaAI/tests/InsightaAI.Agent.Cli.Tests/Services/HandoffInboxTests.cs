@@ -53,6 +53,12 @@ public sealed class HandoffInboxTests : IDisposable
         Assert.Single(output.ToString().Split('\n'), line => line.Contains("\"$type\":\"agentUserPrompt\""));
         var messages = await storage.GetMessagesAsync(target);
         var injected = Assert.Single(messages, message => message.Source == "system_injection");
+        // Wrapper wording comes from the core prompt template now (the retired inline
+        // "Passive Inbox message" line must not resurface) and carries delivery semantics.
+        var injectedText = Assert.IsType<TextContent>(injected.Content[0]).Text;
+        Assert.Contains("cross-session handoff message", injectedText);
+        Assert.Contains("delivery: passive", injectedText);
+        Assert.DoesNotContain("Passive Inbox message", injectedText);
         // Structured metadata for the terminal renderer (InboxHandoffDetail): the reminder
         // payload is LLM-facing, Details carries the friendly label inputs instead. Storage
         // round-trip yields JsonElement - the same shape TryFrom must handle for replay.

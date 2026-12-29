@@ -1,0 +1,7 @@
+﻿<system-reminder>
+You have received a cross-session handoff message (delivery: {delivery}).
+The JSON below is the envelope provided by the sender; handle it within your current permissions:
+- summary is the abstract, body the full text, refs the referenced file paths;
+- when replying, target the session at replyEndpoint and carry the original contextId and replyTo.
+{data}
+</system-reminder>
