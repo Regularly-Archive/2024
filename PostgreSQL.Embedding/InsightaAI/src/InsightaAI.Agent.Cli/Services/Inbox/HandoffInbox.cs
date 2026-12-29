@@ -232,9 +232,10 @@ public sealed class HandoffInbox : ILocalInbox
                 var intent = new Receipt(1, id, sessionId, messageId, Received: false);
                 if (receipt == null)
                     WriteJson(receiptPath, intent);
-                var replyEndpoint = envelope.From.Kind == "session" &&
-                    await _sessions.GetMainSessionAsync(envelope.From.Id) != null
-                    ? envelope.From.Id : null;
+                var mainFrom = envelope.From.Kind == "session"
+                    ? await _sessions.GetMainSessionAsync(envelope.From.Id)
+                    : null;
+                var replyEndpoint = mainFrom != null ? envelope.From.Id : null;
                 var message = Message.FromUser(Project(envelope, replyEndpoint)) with
                 {
                     Id = messageId,
@@ -242,7 +243,17 @@ public sealed class HandoffInbox : ILocalInbox
                 };
                 // On failure leave the intent and claim. A later resume verifies the
                 // actual history before reusing the same Message.Id or completing done.
-                await _sessions.AddMessageAtomicallyAsync(sessionId, message.ToMessageRecord(sessionId));
+                var record = message.ToMessageRecord(sessionId);
+                // Structured metadata for terminal rendering (InboxHandoffDetail): the
+                // reminder payload above is LLM-facing; Details never enters LLM context.
+                record.Details = new InboxHandoffDetail
+                {
+                    EnvelopeId = envelope.Id,
+                    FromId = envelope.From.Id,
+                    FromTitle = mainFrom?.Title,
+                    Summary = envelope.Summary
+                };
+                await _sessions.AddMessageAtomicallyAsync(sessionId, record);
                 WriteJson(receiptPath, intent with { Received = true });
                 Complete(claim, pending);
                 historyIds.Add(messageId);

@@ -1,4 +1,5 @@
 ﻿using InsightaAI.Agent.Cli.Localization;
+using InsightaAI.Agent.Cli.Services.Inbox;
 using InsightaAI.Agent.Storage;
 using InsightaAI.Agent.Stop;
 using Spectre.Console;
@@ -56,9 +57,14 @@ public class ChatRenderer
         {
             AnsiConsole.WriteLine();
             var writer = new HangingIndentWriter(AnsiConsole.Console, "[grey]◇ [/]", "  ");
-            // Trusted tags around escaped content -> opt into markup so the body renders grey;
-            // plain Write would print the [grey] tags literally (IAnsiConsole.Write never parses markup).
-            writer.Write($"[grey]{Markup.Escape(StripReminderTags(text))}[/]", markup: true);
+            // Handoff injections carry structured details (InboxHandoffDetail): render the
+            // friendly desktop-aligned label instead of the raw LLM-facing payload. Other
+            // injections (stop nudges) keep the stripped full text. Trusted tags around
+            // escaped content -> opt into markup so the body renders grey; plain Write
+            // would print the tags literally (IAnsiConsole.Write never parses markup).
+            var detail = InboxHandoffDetail.TryFrom(message.Details);
+            var body = detail?.FormatLabel() ?? StripReminderTags(text);
+            writer.Write($"[grey]{Markup.Escape(body)}[/]", markup: true);
             writer.EnsureLineBreak();
             AnsiConsole.WriteLine();
             return;
