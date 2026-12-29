@@ -169,7 +169,10 @@ public sealed class ChatApplication : IChatApplication
         if (session == null) return 1;
         if (_inbox != null && InboxEnvelope.IsKernelId(session.SessionId))
         {
-            await _inbox.ReceiveAsync(session.SessionId, CancellationToken.None, reconcileOnly: true);
+            // 与 run 通道对齐：resume 时真注入 pending handoff（reconcileOnly: true 只对账
+            // 回执，消息会永远躺在队列里——终端 chat 没有第二个消费点）。落盘的
+            // system_injection 消息由首轮 GetLlmHistoryAsync 自然携带进上下文。
+            await _inbox.ReceiveAsync(session.SessionId, CancellationToken.None);
             // Same registration rule as run: sending approval goes through the
             // permission gate (policy-aware), no chat-specific in-tool ask.
             toolRegistry.Register(new SessionSendTool(_inbox));
@@ -388,6 +391,13 @@ public sealed class ChatApplication : IChatApplication
                 // 首个真任务，否则退出时 await 到的是已完成占位，在飞任务成孤儿（标题与 usage 行丢失）。
                 if (!pendingTitle.IsCompleted)
                     titleTask = pendingTitle;
+
+                // Inbox 消费（turn 边界，方案 A）：每轮对话前扫描队列，pending handoff 以
+                // system_injection 落盘，紧随其后的 GetLlmHistoryAsync 自然携带进本轮上下文。
+                // 会话锁由 ExecuteAsync 进程级持有，此处无并发竞争；ReceiveAsync 的 receipt
+                // 对账保证已投递消息不重复注入。
+                if (_inbox != null && InboxEnvelope.IsKernelId(session.SessionId))
+                    await _inbox.ReceiveAsync(session.SessionId, CancellationToken.None);
 
                 // 构建上下文（用户消息由 Agent 自动持久化）
                 var context = new AgentContext

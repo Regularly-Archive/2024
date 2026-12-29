@@ -164,7 +164,8 @@ public sealed class RunApplication
                 if (_inbox != null && InboxEnvelope.IsKernelId(sessionId))
                 {
                     sessionLock ??= _inbox.AcquireSession(sessionId);
-                    await _inbox.ReceiveAsync(sessionId, runToken, reconcileOnly: true);
+                    // 与普通 resume 分支对齐：profile 会话 resume 同样真注入 pending handoff。
+                    await _inbox.ReceiveAsync(sessionId, runToken);
                 }
                 options = options with { SessionId = session.SessionId };
             }
