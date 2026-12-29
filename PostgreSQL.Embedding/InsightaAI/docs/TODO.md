@@ -1015,6 +1015,11 @@ P5 项目内化主体已合入（87d3f1c + a8fdf76），pi 三路 review 的 4 M
 - [ ] 元培拍板方案 A/B/C
 - [ ] 开分支实施 + store 迁移（现有行回填 turn_id 或兼容 NULL）+ 查询语义核对
 
+### 65. chat inbox A/B 消费（f203267）测试缺口（2026-12-29 review Nit 提出）
+- **现状**：chat resume 真注入（reconcileOnly: false）与 turn 边界扫描（ChatApplication 两处接线）无测试保护——现有全量绿只能证明没改坏旧行为，接线点未来重构可能静默丢失。run resume 注入同样只有实弹没有自动化锁。
+- **建议**：Cli.Tests 补集成测试（临时目录根 + HandoffInbox 形态）：resume 注入落盘断言、turn 边界扫描后 GetLlmHistoryAsync 含注入消息断言、receipt 对账不重复注入断言；可参考 RunProtocolTests 锁实弹路径的先例。
+- 来源：inbox-cli-command-design.md review（f95284a304c1 Nit N5）。
+
 
 ## 当前优先级
 
