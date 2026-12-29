@@ -17,7 +17,7 @@ InsightaAI 是一个 AI Agent 框架，支持 LLM 推理、工具调用、上下
 ```
 src/
   InsightaAI.Agent/          核心 Agent 引擎
-  InsightaAI.Agent.Cli/      CLI 入口（Commands / Apps{Chat,Run,Config} / Hooks / Services{AgentHost,Sessions,Subagents} / UI / Models，见「CLI 项目目录与命名空间重构」）
+  InsightaAI.Agent.Cli/      CLI 入口（Commands / Apps{Chat,Run,Config} / Hooks / Services{AgentHost,Inbox,Sessions,Subagents} / UI / Models，见「CLI 项目目录与命名空间重构」）
   InsightaAI.LLM/            LLM 抽象层（IChatClient 包装）
   InsightaAI.LLM.OpenAI/     OpenAI 适配器（含 Responses API）
   InsightaAI.LLM.Anthropic/  Anthropic 适配器
@@ -84,6 +84,13 @@ TraditionalCompactThreshold: 80%
 
 
 ## 最新架构变更
+
+### 跨会话协同 Inbox 线（2026-12-10 → 12-29）
+
+- 需求起点：2026-12-10 元培"人工转达"痛点 → 三态门调研（docs/references/cross-session-collaboration-survey.md §4.9-4.11）→ Phase 2 落地（a3d3859）→ 五轮演进至 refactor/inbox-protocol-cleanup（3fc1c41）。**术语**：delivery = active/passive，`DeliveryActiveAlias="wake"` 为历史名/读侧别名（旧文档与对话中的 wake 一律读作 active）。
+- **机制**：session_send 工具（active 唤醒 spawn 子进程 resume / passive 躺队列）→ desktop inbox-watcher.ts 消费（active/wake 双认）→ 接收方 resume 时 ReceiveAsync 注入（system_injection）。审批走权限门（TerminalPermissionHook / IpcPermissionHook + allowAlways 会话持久化），工具内 ask 已移除。GC：.done 墓碑收缩 + .receipt 历史确认后删除 + failed/dead 保留；`_locks/` 用 LockFileEx 字节范围锁，crash-safe。
+- **协议集中化（3fc1c41）**：InboxFileName 为磁盘队列协议名的单一事实源（pending/claim/terminal/tombstone/tmp/lock 的全部构造与判定，HandoffInbox 16 调用点收敛）；UlidGenerator 独立提取（Crockford Base32 固定 26 字符，首字符 [0-7]）；delivery 词表常量化（DeliveryPassive/Active/ActiveAlias）。pi 二轮 review Approve（0 Major；2 Minor 修复：死常量删除、LocksDirectory 收拢）。**实弹回归闭环**：3 会话 passive 投递 + active 唤醒闭环（spawn resume 约 1 分钟内开工）+ 完整往返（send→queue→resume 注入→回复→tombstone GC），全量 1499/1499。
+- 遗留：CLI `inbox send --active` 命令面参数；team 多播设想已存档等编排层落地（fan-out-at-send 模式下传输层零改动）。设计：docs/architecture/inbox-cross-session-wake-design.md。
 
 ### 系统提示词四层架构（5bb3c69）
 
@@ -466,6 +473,8 @@ Agent 服务生命周期已明确：当前 Agent 私有 Provider 只支持 Singl
 同一仓库检测到多个会话 / agent 同时工作时，若环境支持 git，**自动切换到一个新的 worktree 再动工**（新工作树 + 新分支），以目录级隔离减少冲突、支持并行处理——每个会话在各自工作树内改动、验证、提交，互不覆盖对方的未提交状态。**适用边界：仅当多个会话 / agent 的任务相互独立时**；任务有依赖或需要共享未提交状态时，仍应在同一工作区串行协作，不强行拆 worktree。该约定是现有分支纪律（新功能一律开新分支）在多会话并行场景下的目录级延伸，也是 inbox / 多智能体编排方向（agent 间并行作业）在文件系统层的先导实验。
 
 ## 最近验证
+
+- 2026-12-29：inbox 跨会话协同实弹 + 协议重构双线收口。重构：InboxFileName 单一事实源（16 调用点收敛）+ UlidGenerator 提取 + delivery 词表常量化 + verdict 提层 + EnsureRegularDirectory 收拢；pi 两轮 review（首轮 0 Major / 2 Minor 全修，次轮 0/0/3N，"final committed shape is tighter"）。实弹：3 会话 passive 投递 + active 唤醒闭环（spawn resume 约 1 分钟内开工）+ 完整往返 + tombstone GC；全量 1499/1499 + lint 绿。**附带修复**：脱敏 prefix 规则缺词边界——config 的 openai_key（sk- 前缀）规则把 kebab-case 测试文件名（ask-dock-state.test.ts，内嵌 sk-dock-state 恰好满足前缀+8 字符尾）误伤成占位符拼接；`fix/redactor-prefix-word-boundary`（cdeb486）加 lookbehind，已合入 research/desktop-ui。**方法论教训（已入长期记忆）**：read_file 结果经过自身会话脱敏管道，读含密钥形态文本的源码时看到的是脱敏显示文本——字节级分析必须 base64 绕过；验证手段与被验证对象共享同一污染源时，直接问元培是最短破环路径（为确认一个测试断言绕了 5 轮工具）。协同会话 0f817060f452 同日合 desktop master 313db20（wake watcher + 术语迁移），跨仓兼容双向确认（C# 常量化零改线值，desktop watcher 判定不受影响）。
 
 - 2026-12-04：Memory P5 项目内化收口——构建 0 错误 / 全量 636 全绿（Agent.Tests，含 M1/M2 回归 4 项）/ lint EXIT=0。pi 三路并行 review（memory 存储 / 注入链 / 测试文档）4 Major 全修：ApplyProfile 继承 ProjectId、绑定决策挪进 SaveMemoryAsync（分类后）、get_user_profile 去参、孤儿 Team 行清理（1 删 2 转 User）。实弹三链路独立进程验证：save 中文 tags 原样落库 / 新会话 search_memory 命中（score 0.89）/ update_memory 按 id 原地更新无重复。存量库手动迁移（DROP COLUMN + idx_memory_team 重建）完成。**教训记录**：①「测试全绿 ≠ 设计正确」——M1 属性传递缺失在绿测试下藏了一天；②SQLite DROP COLUMN 遇索引引用直接报错（我先判断反了，被元培实跑纠正）；③`git add -A` 在父仓多嵌入仓库环境会误 stage gitlink。
 

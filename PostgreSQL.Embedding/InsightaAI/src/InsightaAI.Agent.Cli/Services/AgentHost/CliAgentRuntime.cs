@@ -11,6 +11,7 @@ using InsightaAI.Agent.Tools;
 using InsightaAI.Agents.Subagents.Invocation;
 using InsightaAI.LLM.Abstractions;
 using InsightaAI.Agent.Cli.Services.Subagents;
+using InsightaAI.Agent.Cli.Services.Inbox;
 using Microsoft.Extensions.Logging;
 
 namespace InsightaAI.Agent.Cli.Services.AgentHost;
@@ -35,7 +36,9 @@ public sealed class CliAgentRuntime
     private readonly InsightaAI.LLM.LlmClientFactory _llmClientFactory;
     private readonly Func<AuthConfig, string?, ILlmClient>? _clientFactory;
     private readonly Microsoft.Extensions.Logging.ILoggerFactory? _loggerFactory;
+    private readonly ILocalInbox? _inbox;
     private readonly InsightaAI.Agent.Storage.Usage.ITokenUsageStore? _usageStore;
+
 
     public CliAgentRuntime(
         CliConfig config,
@@ -44,7 +47,9 @@ public sealed class CliAgentRuntime
         InsightaAI.LLM.LlmClientFactory llmClientFactory,
         Func<AuthConfig, string?, ILlmClient>? clientFactory = null,
         Microsoft.Extensions.Logging.ILoggerFactory? loggerFactory = null,
+        ILocalInbox? inbox = null,
         InsightaAI.Agent.Storage.Usage.ITokenUsageStore? usageStore = null)
+
     {
         ArgumentNullException.ThrowIfNull(config);
         ArgumentNullException.ThrowIfNull(sessionManager);
@@ -56,7 +61,9 @@ public sealed class CliAgentRuntime
         _llmClientFactory = llmClientFactory;
         _clientFactory = clientFactory;
         _loggerFactory = loggerFactory;
+        _inbox = inbox;
         _usageStore = usageStore;
+
     }
 
     /// <summary>
@@ -77,7 +84,7 @@ public sealed class CliAgentRuntime
 
     /// <summary>
     /// 子代理正向投影（基座重构设计 §4，第三阶段）：
-    /// <c>SubagentTools = toolNames ∩ hostPool − DelegationToolNames.All</c>。
+    /// <c>SubagentTools = toolNames ∩ hostPool − (DelegationToolNames.All + session_send)</c>。
     /// 委派族在投影层结构性消失——子代理 registry 不存在 delegate/delegate_batch，
     /// 深度限 1 由结构保证，不再依赖 ExcludedToolNames 黑名单同步。
     /// 池中缺失的工具按交集语义静默丢弃（descriptor 声明的 ask_user 由调用点按 D6
@@ -93,7 +100,10 @@ public sealed class CliAgentRuntime
         // toolNames 可能为 null（subagent.json 反序列化缺省），按空白名单处理——
         // 与旧 adapter 防御语义一致（NullToolNames_TreatsItAsAnEmptyWhitelist）。
         var declared = toolNames ?? [];
-        IEnumerable<string> permitted = declared.Except(DelegationToolNames.All, StringComparer.Ordinal);
+        // session_send calls the main host's confirmation UI directly. A subagent must
+        // not inherit that callback, even when an ad-hoc clone declares the whole pool.
+        IEnumerable<string> permitted = declared.Except(
+            [.. DelegationToolNames.All, SessionSendTool.ToolName], StringComparer.Ordinal);
         if (allowedToolNames is not null)
         {
             var allowed = allowedToolNames.Distinct(StringComparer.Ordinal).ToArray();
@@ -169,7 +179,7 @@ public sealed class CliAgentRuntime
         // channel 随模板传递（设计 §3.2）：Passthrough 时子代理审批/ask 经父通道透传；
         // null = 无通道，adapter 按设计 §7 降级 Silent + Warning。
         var handler = new CliSubagentDelegationHandler(
-            catalog, dispatcher, delegationTemplate.UserId!, new CliHostTemplate(delegationTemplate, channel));
+            catalog, dispatcher, delegationTemplate.UserId!, new CliHostTemplate(delegationTemplate, channel), _inbox);
         target.Register(new DelegateTool(
             handler,
             maxConcurrency: _config.Subagent.MaxConcurrency,

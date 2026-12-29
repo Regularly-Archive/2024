@@ -1,40 +1,28 @@
-﻿using InsightaAI.Agent;
-using InsightaAI.Agent.Abstractions;
-using InsightaAI.Agent.Cli.Hooks;
+﻿using InsightaAI.Agent.Abstractions;
 using InsightaAI.Agent.Cli.Commands;
 using InsightaAI.Agent.Cli.Localization;
 using InsightaAI.Agent.Cli.Models;
-using InsightaAI.Agent.Cli.Services;
-using InsightaAI.Agent.Cli.Services.Subagents;
 using InsightaAI.Agent.Cli.Services.AgentHost;
+using InsightaAI.Agent.Cli.Services.Inbox;
 using InsightaAI.Agent.Cli.Services.Sessions;
 using InsightaAI.Agent.Cli.UI;
-using InsightaAI.Agent.Context;
-using InsightaAI.Agent.Context.Compaction;
 using InsightaAI.Agent.Context.Summary;
-using InsightaAI.Agent.Diagnostics;
-using InsightaAI.Agent.Extensions;
 using InsightaAI.Agent.Mcp;
-using InsightaAI.Agent.Mcp.Local;
-using InsightaAI.Agent.Memory;
-using InsightaAI.Agent.MetaLearning;
 using InsightaAI.Agent.Models;
 using InsightaAI.Agent.Skills;
-using InsightaAI.Agent.Skills.Local;
 using InsightaAI.Agent.Storage;
-using InsightaAI.Agent.Storage.Sessions;
 using InsightaAI.Agent.Storage.Projects;
+using InsightaAI.Agent.Storage.Sessions;
 using InsightaAI.Agent.Tools;
-using InsightaAI.Agent.Tools.BuiltIn;
 using InsightaAI.Agents.Subagents.Invocation;
 using InsightaAI.LLM.Abstractions;
 using InsightaAI.LLM.Models;
+using Microsoft.Extensions.Logging;
 using OpenTelemetry;
 using OpenTelemetry.Metrics;
 using OpenTelemetry.Resources;
 using OpenTelemetry.Trace;
 using Spectre.Console;
-using Microsoft.Extensions.Logging;
 
 namespace InsightaAI.Agent.Cli.Apps.Chat;
 
@@ -63,6 +51,7 @@ public sealed class ChatApplication : IChatApplication
     private readonly CliConfig _config;
     private readonly CliBootstrap _bootstrap;
     private readonly CliAgentRuntime _runtime;
+    private readonly ILocalInbox? _inbox;
     private readonly ChatRenderer _renderer = new();
 
     public ChatApplication(
@@ -74,7 +63,9 @@ public sealed class ChatApplication : IChatApplication
         CliBootstrap bootstrap,
         CliAgentRuntime? runtime = null,
         ILoggerFactory? loggerFactory = null,
+        ILocalInbox? inbox = null,
         InsightaAI.Agent.Storage.Usage.ITokenUsageStore? usageStore = null)
+
     {
         _sessionManager = sessionManager;
         _projectStore = projectStore;
@@ -82,14 +73,43 @@ public sealed class ChatApplication : IChatApplication
         _llmClientFactory = llmClientFactory;
         _config = config;
         _bootstrap = bootstrap;
+        _inbox = inbox;
         _runtime = runtime ?? new CliAgentRuntime(config, sessionManager, agentFactory, llmClientFactory,
-            loggerFactory: loggerFactory, usageStore: usageStore);
+            loggerFactory: loggerFactory, inbox: _inbox, usageStore: usageStore);
     }
 
     /// <summary>
     /// 执行命令
     /// </summary>
     public async Task<int> ExecuteAsync(string? sessionId, bool continueLast = false, string? workDir = null, PermissionPolicy? policyOverride = null)
+    {
+        IInboxSessionLock? sessionLock = null;
+        try
+        {
+            return await ExecuteLockedAsync(sessionId, continueLast, workDir, policyOverride, id =>
+            {
+                if (_inbox == null || !InboxEnvelope.IsKernelId(id))
+                    return true;
+                try
+                {
+                    sessionLock = _inbox.AcquireSession(id);
+                    return true;
+                }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+                {
+                    _renderer.ShowError(error.Message);
+                    return false;
+                }
+            });
+        }
+        finally
+        {
+            sessionLock?.Dispose();
+        }
+    }
+
+    private async Task<int> ExecuteLockedAsync(string? sessionId, bool continueLast, string? workDir,
+        PermissionPolicy? policyOverride, Func<string, bool> acquireSession)
     {
         var config = _config;
         var auth = AuthConfig.Load();
@@ -144,8 +164,19 @@ public sealed class ChatApplication : IChatApplication
         var userId = AgentFactory.GetOrCreateUserId();
 
         // 获取或创建会话（先获取 sessionId）
-        var session = await GetOrCreateSessionAsync(sessionId, continueLast, config, globalProvider, userId);
+        var session = await GetOrCreateSessionAsync(sessionId, continueLast, config, globalProvider, userId, acquireSession);
+
         if (session == null) return 1;
+        if (_inbox != null && InboxEnvelope.IsKernelId(session.SessionId))
+        {
+            // 与 run 通道对齐：resume 时真注入 pending handoff（reconcileOnly: true 只对账
+            // 回执，消息会永远躺在队列里——终端 chat 没有第二个消费点）。落盘的
+            // system_injection 消息由首轮 GetLlmHistoryAsync 自然携带进上下文。
+            await _inbox.ReceiveAsync(session.SessionId, CancellationToken.None);
+            // Same registration rule as run: sending approval goes through the
+            // permission gate (policy-aware), no chat-specific in-tool ask.
+            toolRegistry.Register(new SessionSendTool(_inbox));
+        }
 
         // 解析有效主模型（设计 §7）：会话 overrides 优先（resume 保留切换），否则全局 primary_model。
         // 客户端与模型名必须同源（§5.3）：按解析出的 primary 建 LLM 客户端
@@ -360,6 +391,13 @@ public sealed class ChatApplication : IChatApplication
                 // 首个真任务，否则退出时 await 到的是已完成占位，在飞任务成孤儿（标题与 usage 行丢失）。
                 if (!pendingTitle.IsCompleted)
                     titleTask = pendingTitle;
+
+                // Inbox 消费（turn 边界，方案 A）：每轮对话前扫描队列，pending handoff 以
+                // system_injection 落盘，紧随其后的 GetLlmHistoryAsync 自然携带进本轮上下文。
+                // 会话锁由 ExecuteAsync 进程级持有，此处无并发竞争；ReceiveAsync 的 receipt
+                // 对账保证已投递消息不重复注入。
+                if (_inbox != null && InboxEnvelope.IsKernelId(session.SessionId))
+                    await _inbox.ReceiveAsync(session.SessionId, CancellationToken.None);
 
                 // 构建上下文（用户消息由 Agent 自动持久化）
                 var context = new AgentContext
@@ -719,10 +757,14 @@ public sealed class ChatApplication : IChatApplication
                 ? new TerminalSubagentChannel()
                 : null;
 
-    private async Task<ChatSession?> GetOrCreateSessionAsync(string? sessionId, bool continueLast, CliConfig config, string providerName, string userId)
+    private async Task<ChatSession?> GetOrCreateSessionAsync(string? sessionId, bool continueLast,
+        CliConfig config, string providerName, string userId, Func<string, bool> acquireSession)
+
     {
         if (!string.IsNullOrEmpty(sessionId))
         {
+            if (!acquireSession(sessionId))
+                return null;
             var session = await ChatSession.LoadAsync(_sessionManager, sessionId);
             if (session == null)
             {
@@ -742,6 +784,8 @@ public sealed class ChatApplication : IChatApplication
                 _renderer.ShowError(CliStrings.Format("ChatNoHistoryForWorkDirFormat", workDir));
                 return null;
             }
+            if (!acquireSession(record.Id))
+                return null;
             var session = await ChatSession.LoadAsync(_sessionManager, record.Id);
             if (session == null)
             {
@@ -758,12 +802,16 @@ public sealed class ChatApplication : IChatApplication
         // 与 RunApplication.GetSessionAsync 同构：直走 ISessionManager，user_id 随创建落库
         var created = await _sessionManager.CreateSessionAsync(
             CliConfig.ParseModelReference(config.PrimaryModel).ModelKey, // 裸 modelId：sessions.model 与 run 统一，provider 分列存 providerName
+
             providerName,
             userId: userId,
             workDir: workDir2,
             projectId: project.Id,
             modelOverrides: null); // overrides 只存偏离全局的状态：新会话不快照全局默认（设计 §6.2 v2）
-        return new ChatSession(_sessionManager, created);
+        // Creation has already inserted the session in the index. If acquiring its
+        // write lock fails, the empty session is left behind (#54).
+        return acquireSession(created.Id) ? new ChatSession(_sessionManager, created) : null;
+
     }
 
     /// <summary>

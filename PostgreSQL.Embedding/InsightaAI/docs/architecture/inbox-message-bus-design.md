@@ -74,7 +74,7 @@
 ```
 
 - 全局根 `~/.insighta/inbox/`：不挂项目，CLI 内核与 desktop 是同一协议的两个消费者（survey §4.9 已定）。
-- `config.json` **【建议，待拍板】**：总线级开关（per-type 总开关，survey §4.10.4「用户级总开关」）的中立事实源——desktop 的 per-session inbound 偏好仍归 ui-prefs（§5.4），此文件只放**两边都必须读**的最小集合；v1 可不存在（缺省全按 §6.2 默认矩阵）。
+- `config.json` **（已拍板，2026-12-16 Phase 1 落地 + 元培追认）**：总线级开关（per-type 总开关，survey §4.10.4「用户级总开关」）的中立事实源——desktop 的 per-session inbound 偏好仍归 ui-prefs（§5.4），此文件只放**两边都必须读**的最小集合；v1 可不存在（缺省全按 §6.2 默认矩阵）。**Phase 1 实际形态**：`{version:1, enabled:{handoff,subagent}, inbound:{endpoint:{type:ask|allow|refuse}}}` 三键；缺省时 enabled 视为开、未配置的 endpoint+type 视为 **allow**（追认 R-2：缺省 allow 为 Phase 1 姿态）；config 损坏或版本未知时消费降级为 ask（fail-safe）。
 
 ### 3.2 Windows 文件系统语义（全程约束）
 
@@ -260,7 +260,7 @@
 
 **P0 选型（2026-12-15 元培拍板采纳，实验定稿）**：**统一互斥原语 = 固定协调文件 + `LockFileEx` 字节区间锁**（全文件区间、`LOCKFILE_FAIL_IMMEDIATELY | LOCKFILE_EXCLUSIVE_LOCK`），每个规范键一个固定竞争文件（零字节初始化，内容不承载业务），持有者显式 `UnlockFileEx` 释放或进程退出由内核兜底；Node 侧经 **koffi 原生绑定**调 `kernel32.LockFileEx` 对齐同一语义（Electron 支持原生模块）。**实验依据（2026-12-15，`D:\test\w2-lock-experiment`，20/20 通过，报告见该目录 `EXPERIMENT-REPORT.md`）**：① 跨运行时互斥双向成立（.NET↔Node 持锁互探 E1/E2a/E2b）；② 四类故障全过——强杀持有者锁立即干净释放无残留（E3）、活持有者竞争者按年龄永不误取（E4）、同毫秒归还重取成功（E5a）、并发竞争恰一胜者（E5b）、写半截被杀后锁照常可取（E6a/b）；③ `LockFileEx` 与 `FileShare.None` 独占打开互为有效检测（E2c/E2d 双向），**检测协议（EBUSY/共享冲突）仅作降级兼容面**——libuv 不暴露 share mode，Node 无法持「独占打开」锁，持锁语义必须统一到 LockFileEx。**实现红线**：open 用共享模式（.NET `FileShare.ReadWrite` / `CreateFileW` share=rw），互斥完全由区间锁承载——**混用 FileShare.None 打开会把「打开」也变成门槛**（实验第一轮已踩）；**禁止运行中按路径替换协调文件**。**「超龄 GC 清锁」机制随拍板整体取消**——锁文件不设年龄回收，持有者死活由内核作证；文件存在性 + 超龄 GC 仍维持否决记录（上文），普通 `wx` 不是该锁。
 
-**持有纪律（R4-M04）**：① holder 标识仅作诊断，**不参与互斥裁决**——所有权由 OS 管理，持有者显式释放或退出后接管；② 禁止按年龄删除活锁（活锁保护 = OS 句柄 + 持有者心跳，非文件年龄）；③ 禁止「先核对、后删除」两步释放他人锁；④ **锁顺序固定**：kernelId 锁在前，同批多个 id 锁按 id 规范序获取；⑤ **不得持有 id 锁等待审批、子进程或 kernelId 写权**（§10.1 发布临界区只含文件操作）；⑥ 原语**不可重入**——回收类函数拆为「负责取锁的入口」与「已持锁的回收操作」两个签名，GC 调后者，防止同线程死等自己（walkthrough §4 曾犯此错，R4-M04 指正）。
+**持有纪律（R4-M04）**：① holder 标识仅作诊断，**不参与互斥裁决**——所有权由 OS 管理，持有者显式释放或退出后接管；② 禁止按年龄删除活锁（活锁保护 = OS 句柄 + 持有者心跳，非文件年龄）；③ 禁止「先核对、后删除」两步释放他人锁；④ **锁顺序固定**：kernelId 锁在前，同批多个 id 锁按 id 规范序获取；⑤ **不得持有 id 锁等待审批、子进程或 kernelId 写权**（发布临界区只含文件操作；**2026-12-16 修订 R-3，元培追认**：信封发布的目标/发送方存在性校验允许在锁内执行 SQLite 快速读——换取与 DeleteSessionAsync 的互斥、避免校验后目标被删的 TOCTOU 窗口；慢资源等待仍然禁止。原「§10.1」为悬空引用，内容实在本节）；⑥ 原语**不可重入**——回收类函数拆为「负责取锁的入口」与「已持锁的回收操作」两个签名，GC 调后者，防止同线程死等自己（walkthrough §4 曾犯此错，R4-M04 指正）。
 
 ## 4. 消费状态机
 
@@ -287,7 +287,7 @@
 ### 4.2 认领与租期
 
 - **认领动作**：`rename({id}.json → {id}.json.claim-{c}-{ts}-{epoch})`，成功者获唯一处置权；带短退避重试（§3.2 Windows 短时锁），ENOENT/NotFound 不重试（已被别人拿走）。
-- **租期**：**【建议，待拍板】10 分钟**。判定依据 = 文件名内嵌 ts（不依赖 mtime，免杀软 touch 干扰）。**时钟源纪律（评审 R3-m06；伪代码推演 W1 修订表述）**：ts 使用 UTC epoch（毫秒，同机消费者共享同一时钟域，无跨机问题）；**跨进程租期判定唯一权威 = 文件名内嵌 wall clock ts**——单调时钟锚点仅作消费者本地补偿（防本机 wall clock 回拨导致持有者误判自身租期），**不构成第二判定器**：本地持有者与回收方对同一 claim 判定不一致时，以 wall clock ts 为准。写入信封的 `createdAt` 等时间戳仍为 UTC wall clock（含时区偏移，人类可读优先）。过期后任一消费者可 `rename(claim → {id}.json)` 回收回 pending——同样先到先得。
+- **租期**：**10 分钟（已拍板，2026-12-16 Phase 1 实现采纳 + 元培追认 R-1）**。判定依据 = 文件名内嵌 ts（不依赖 mtime，免杀软 touch 干扰）。**时钟源纪律（评审 R3-m06；伪代码推演 W1 修订表述）**：ts 使用 UTC epoch（毫秒，同机消费者共享同一时钟域，无跨机问题）；**跨进程租期判定唯一权威 = 文件名内嵌 wall clock ts**——单调时钟锚点仅作消费者本地补偿（防本机 wall clock 回拨导致持有者误判自身租期），**不构成第二判定器**：本地持有者与回收方对同一 claim 判定不一致时，以 wall clock ts 为准。写入信封的 `createdAt` 等时间戳仍为 UTC wall clock（含时区偏移，人类可读优先）。过期后任一消费者可 `rename(claim → {id}.json)` 回收回 pending——同样先到先得。
 - **丢失处置权**：原持有者完成投递时其 claim 名已不存在（被回收）→ rename 落败即放弃投递。已知残余窗口（两条路径对称，评审 m11）：① desktop 路径——持有者被回收后仍可能 spawn 唤醒 run（已过 spawn 前复查点）→ 双执行；② CLI 注入路径——注入已完成但 done 落败/持有者崩溃 → 租期回收 → 下轮 resume 双注入（投递≠执行的重复注入，低害）。缓解：租期（10 分钟）≫ 单次投递动作时长（裁决 + spawn/注入组装秒级）。**done 确认点 = 目标会话已成功接收该消息（评审 R3-M05，P0 阻塞；修订原「spawn 成功且 run.started 观测 / 注入组装完成」）**：原时机存在不可恢复的消息丢失窗口——desktop 观察 `run.started` 即改 done 后进程被杀、或本轮输入落盘失败；CLI 注入文本组装完成即改 done 但在 `AddMessageAsync` 前崩溃——两种情况都产生终态审计记录而目标历史无对应内容，租期回收无从恢复（实证锚点：`RunApplication.cs` 的 `run.started` 发出先于 LLM 历史获取与 `RunStreamAsync`；`Agent.cs` 的持久化回调与 `AgentUserPromptEvent` 在输入追加完成后才发）。新契约：① desktop 以**关联本批信封 id 的输入持久化成功**为确认点，CLI 以**对应 SystemInjection 实际追加并持久化成功**为确认点；组装完成与 run.started 仅表示投递进行中（不标 done，标 in-flight 视图态）；② 确认结果未知时**先核对接收记录**，明确未接收才重投；③ 批量投递的信封 id ↔ 目标 `Message.Id` 关联方式须明确定义，允许使用独立投递记录（不修改 §11 #4 的会话记录契约）；④ **批量原子性（伪代码推演 W3 → R4-M06 修订）**：批量投递以**批为原子确认单位**——部分成员持久化失败则整批不确认（保持 claim/pending，不耗 `_attempts`），禁止「半批 done」；投递记录中的信封集合与接收记录实际写入的集合必须一致（审计可对账），这也是 M12「保留消息边界」在消费侧的必然推论；⑤ **批次接收记录 = 逻辑提交点，各信封的 done 文件只是可恢复的状态投影（R4-M06）**——逐信封的两次独立 rename 之间存在可观察崩溃窗口（A.done 后崩溃、B 仍 claim），回收若只看 `_attempts` 会把 B 恢复成 pending 造成已持久化消息重复投递；`SessionManager` 先追加消息再更新索引的顺序（`SessionManager.cs:34-38`）进一步说明「调用失败 ≠ 未接收」。恢复纪律：投递前固定 batchId、成员信封 id、目标与预分配的 `Message.Id`，由**持有会话写权的 run 写入能核对完整成员的接收记录**（一批一个逻辑提交点）；崩溃恢复时**先查接收记录对账**——已接收成员只补齐 done 终态、确证未接收才回滚 pending、**结果未知保持待对账**（不重投、不转 failed），GC 与租约回收遵守同一顺序。
 
 ### 4.3 明确失败立即回滚 vs 崩溃靠租期（survey §4.11.2）
@@ -538,7 +538,7 @@ LoopGuard 资产内核无关可直用（`guard.ts:44`，survey §1.3），但总
 - **per-endpoint 唤醒速率上限**（评审 B-M7 新增，【建议，待拍板】10 分钟 ≥6 次）：按**目标 endpoint** 全局计数（不分链；R4-m03 口径——仅**成功启动的 run** 计数，每 run 至多 +1，失败/拒绝/待批不计）——防「每次新 contextId 绕过链级乒乓上限」；触发 → 暂停该 endpoint 的自动唤醒（passive 点亮不受影响），`inbox_paused`，人工恢复。
 - **自投递拒绝**（评审 B-M7 新增）：`from.kind == "session" && from.id == to.endpoint` → `failed(refused)`——备忘录无投递价值，且堵住 A→A 新链自激。
 - **尺寸上限**（保留为发送端静态限制，§3.4）：单条即拒。
-- **积压上限**（新增，【建议，待拍板】32 条）：突发限流（Claude 同款，survey §2.1）；注意它约束的是队列长度不是 spawn 速率——唤醒 run 会即时排空信箱，真正的速率兜底是上面两道上限 + 决策 #2 发前确认 + #8 mounted 门。
+- **积压上限**（已拍板，2026-12-16 Phase 1 实现采纳 + 元培追认 R-1，32 条）：突发限流（Claude 同款，survey §2.1）；注意它约束的是队列长度不是 spawn 速率——唤醒 run 会即时排空信箱，真正的速率兜底是上面两道上限 + 决策 #2 发前确认 + #8 mounted 门。
 - **自写抑制 / hash 去重**（裁撤）：信封非会话自写文件；幂等键 id 已取代内容 hash。**残余**（评审 B-M7 注明）：发送端丢状态后重新生成 id 重发同内容，id 幂等不拦——靠速率上限 + 人审兜底。
 
 ## 9. GC 与生命周期（survey §4.10.5）
@@ -576,6 +576,8 @@ LoopGuard 资产内核无关可直用（`guard.ts:44`，survey §1.3），但总
 - im 纪律测试：wake 强制降级、来源不可信标注存在、inbound=ask 生效。
 
 ### P2 场景接入（从 session 起步）
+
+Windows 首个被动 handoff 切片的入口、回执与范围见 [Windows 被动 handoff](inbox-handoff-phase1.md)。
 
 范围：① session-to-session handoff（survey §4.1 传话员 + 本文 §8 全节，desktop 缺口清单 §8.5 全部落地）；② subagent 后台化完成通知（survey §4.8 改走总线，type=subagent）+ **stop 边界机会主义排空**（§8.4b，`InboxStopPolicy`，follow-up 场景的消费点，依赖决策 #10/#11 拍板 type 与装配门）；③ im gateway（Held 门 + 来源不可信标注）；④ scheduler；⑤ agent teams 通信（role endpoint + 逻辑寻址钩子）。
 

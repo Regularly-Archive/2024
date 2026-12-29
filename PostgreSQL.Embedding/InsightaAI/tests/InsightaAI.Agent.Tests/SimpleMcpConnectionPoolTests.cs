@@ -12,6 +12,7 @@ namespace InsightaAI.Agent.Tests;
 /// </summary>
 public sealed class SimpleMcpConnectionPoolTests
 {
+    private const int SharingViolation = unchecked((int)0x80070020);
     private static readonly TimeSpan EntryProbeTimeout = TimeSpan.FromSeconds(5);
 
     [Fact]
@@ -172,10 +173,18 @@ public sealed class SimpleMcpConnectionPoolTests
         var deadline = DateTime.UtcNow + EntryProbeTimeout;
         while (DateTime.UtcNow < deadline)
         {
-            if (File.Exists(marker) && File.ReadAllLines(marker).Length >= minimumLines)
+            try
             {
-                return;
+                if (File.Exists(marker) && File.ReadAllLines(marker).Length >= minimumLines)
+                {
+                    return;
+                }
             }
+            catch (IOException ex) when (ex.HResult == SharingViolation)
+            {
+                // The child can still be appending its startup marker when the file first appears.
+            }
+
             await Task.Delay(20);
         }
         Assert.Fail("stdio process did not start within timeout");

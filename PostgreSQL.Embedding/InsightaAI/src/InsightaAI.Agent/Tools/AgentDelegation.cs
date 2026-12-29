@@ -16,4 +16,5 @@ public sealed record AgentDelegationRequest
     public required string AgentId { get; init; }
     public required string Task { get; init; }
     public required ToolExecutionContext ParentContext { get; init; }
+    public bool NotifyParent { get; init; }
 }

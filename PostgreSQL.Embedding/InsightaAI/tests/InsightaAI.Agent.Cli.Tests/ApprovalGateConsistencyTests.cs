@@ -1,5 +1,6 @@
 ﻿using InsightaAI.Agent.Cli.Apps.Chat;
 using InsightaAI.Agent.Cli.Services;
+using InsightaAI.Agent.Cli.Services.Inbox;
 using InsightaAI.Agent.Security;
 using InsightaAI.Agent.Tools;
 
@@ -53,5 +54,13 @@ public sealed class ApprovalGateConsistencyTests
     {
         var expected = toolName != "read_memory";
         Assert.Equal(expected, ApprovalGateExemptions.IsApprovalExempt(toolName));
+    }
+
+    [Fact]
+    public void SessionSend_IsNotApprovalExempt()
+    {
+        // session_send 曾自带 in-tool ask 确认（工具私有第二套审批）；权限化后
+        // 发送审批归权限 gate 所有。锁死它不进豁免档——谁放它进来这里先红。
+        Assert.False(ApprovalGateExemptions.IsApprovalExempt(SessionSendTool.ToolName));
     }
 }

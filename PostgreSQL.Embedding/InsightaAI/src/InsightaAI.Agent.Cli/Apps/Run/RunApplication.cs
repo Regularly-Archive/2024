@@ -8,6 +8,7 @@ using InsightaAI.Agent.Storage;
 using InsightaAI.Agent.Storage.Sessions;
 using InsightaAI.Agent.Storage.Projects;
 using InsightaAI.Agent.Cli.Services.Sessions;
+using InsightaAI.Agent.Cli.Services.Inbox;
 using InsightaAI.Agent.Context;
 using InsightaAI.Agent.Context.Summary;
 using InsightaAI.Agent.Diagnostics;
@@ -48,6 +49,7 @@ public sealed class RunApplication
     private readonly Func<AuthConfig, string?, ILlmClient> _clientFactory;
     private readonly Func<string, CancellationToken, ValueTask<SubagentDefinition?>> _profileResolver;
     private readonly CliAgentRuntime _runtime;
+    private readonly ILocalInbox? _inbox;
 
     public RunApplication(
         ISessionManager sessionManager,
@@ -59,7 +61,9 @@ public sealed class RunApplication
         Func<AuthConfig, string?, ILlmClient>? clientFactory = null,
         Func<string, CancellationToken, ValueTask<SubagentDefinition?>>? profileResolver = null,
         Microsoft.Extensions.Logging.ILoggerFactory? loggerFactory = null,
+        ILocalInbox? inbox = null,
         InsightaAI.Agent.Storage.Usage.ITokenUsageStore? usageStore = null)
+
     {
         ArgumentNullException.ThrowIfNull(sessionManager);
         ArgumentNullException.ThrowIfNull(projectStore);
@@ -78,7 +82,9 @@ public sealed class RunApplication
         _profileResolver = profileResolver ?? ((profileId, cancellationToken) =>
             new LocalSubagentDefinitionStore().FindAsync(profileId, cancellationToken));
         // 装配底座（chat/run 共用，设计 §3）：clientFactory 覆盖透传，保留测试 fake 客户端装配面
-        _runtime = new CliAgentRuntime(_config, _sessionManager, _agentFactory, llmClientFactory, clientFactory, loggerFactory, usageStore);
+        _inbox = inbox;
+        _runtime = new CliAgentRuntime(_config, _sessionManager, _agentFactory, llmClientFactory, clientFactory, loggerFactory, _inbox, usageStore);
+
     }
 
     public async Task<RunExecutionResult> ExecuteAsync(
@@ -97,6 +103,7 @@ public sealed class RunApplication
         AgentResult? result = null;
         IpcPermissionHook? ipcHook = null;
         IpcAskChannel? ipcAsk = null;
+        IInboxSessionLock? sessionLock = null;
 
         // Run-level cancellation combines three sources (#51): the caller's token, stdout
         // transport loss (host death → broken pipe), and stdin EOF (the approval host went
@@ -138,6 +145,9 @@ public sealed class RunApplication
                 throw new InvalidOperationException(
                     "No approval host is attached on standard input, so the default permission policy cannot ask for approvals. " +
                     "Use --permission-policy full-access or --profile for unattended runs.");
+            if (_inbox != null && InboxEnvelope.IsKernelId(request.SessionId))
+                sessionLock = _inbox.AcquireSession(request.SessionId!);
+
             if (!string.IsNullOrWhiteSpace(request.ProfileId))
             {
                 var resolved = await ResolveProfileAsync(request, _auth, cancellationToken).ConfigureAwait(false);
@@ -151,6 +161,12 @@ public sealed class RunApplication
                     validateModel: true,
                     cancellationToken).ConfigureAwait(false);
                 sessionId = session.SessionId;
+                if (_inbox != null && InboxEnvelope.IsKernelId(sessionId))
+                {
+                    sessionLock ??= _inbox.AcquireSession(sessionId);
+                    // 与普通 resume 分支对齐：profile 会话 resume 同样真注入 pending handoff。
+                    await _inbox.ReceiveAsync(sessionId, runToken);
+                }
                 options = options with { SessionId = session.SessionId };
             }
             else
@@ -201,6 +217,16 @@ public sealed class RunApplication
                     validateModel: false,
                     cancellationToken).ConfigureAwait(false);
                 sessionId = session.SessionId;
+
+                if (_inbox != null && InboxEnvelope.IsKernelId(sessionId))
+                {
+                    sessionLock ??= _inbox.AcquireSession(sessionId);
+                    if (!string.IsNullOrWhiteSpace(request.SessionId))
+                        await _inbox.ReceiveAsync(sessionId, runToken);
+                    // Same registration rule as chat: sending approval goes through
+                    // the permission gate (IpcPermissionHook in IPC mode), not the ask channel.
+                    toolRegistry.Register(new SessionSendTool(_inbox));
+                }
 
                 // 已存在会话时，显式 --model / --thinking 与记录不一致则以参数更新（含顶层兼容字段同步）；
                 // 未带参数的一侧保持会话记录不动。--thinking default 持久化为清除 override（评审 M2）。
@@ -409,6 +435,8 @@ public sealed class RunApplication
             // 否则末轮写入与进程退出竞态会丢行（usage-statistics-design.md §5.2 M2）。
             if (agent is not null)
                 await agent.FlushAgentEventHooksAsync().ConfigureAwait(false);
+            using var releaseSession = sessionLock;
+
             ipcHook?.CancelAll();
             ipcAsk?.CancelAll();
             agent?.Dispose();

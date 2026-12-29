@@ -50,7 +50,7 @@ public sealed class ChatSessionUserIdTests
             "GetOrCreateSessionAsync",
             System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
         Assert.NotNull(method);
-        var task = Assert.IsAssignableFrom<Task<ChatSession?>>(method.Invoke(app, new object?[] { null, false, config, "test", userId }));
+        var task = Assert.IsAssignableFrom<Task<ChatSession?>>(method.Invoke(app, new object?[] { null, false, config, "test", userId, new Func<string, bool>(_ => true) }));
         return await task;
     }
 
