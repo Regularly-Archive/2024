@@ -103,6 +103,37 @@ public sealed class CustomSecretRedactorTests
         Assert.Contains("[REDACTED_SHORT_ID_1]", result.Content);
     }
 
+    [Fact]
+    public void Prefix_Rule_Does_Not_Match_Inside_Kebab_Case_Identifiers()
+    {
+        // "ask-dock-state" embeds "sk-" + an 8+ char tail ("dock-state"); without a word
+        // boundary the value-shape rule mangled a test file name mid-string (live sample
+        // 2026-12-29). Identifiers are not secrets.
+        var pipeline = SecretRedactionPipeline.CreateDefault(
+            [new CustomRedactRule("openai_key", "sk-", CustomRedactMode.Prefix)]);
+
+        const string content = "src/renderer/src/components/session/ask-dock-state.test.ts (17 tests)";
+        var result = pipeline.Redact(content, Context());
+
+        Assert.Equal(content, result.Content);
+        Assert.Equal(0, result.RedactionCount);
+    }
+
+    [Fact]
+    public void Prefix_Rule_Still_Redacts_Real_Key_After_Word_Boundary()
+    {
+        var pipeline = SecretRedactionPipeline.CreateDefault(
+            [new CustomRedactRule("openai_key", "sk-", CustomRedactMode.Prefix)]);
+
+        var result = pipeline.Redact(
+            "Authorization: Bearer sk-proj-abc123def456ghi789", Context());
+
+        Assert.True(SecretRedactionRules.ContainsRedactionPlaceholder(result.Content));
+        Assert.Equal(1, result.RedactionCount);
+        var finding = Assert.Single(result.Findings);
+        Assert.Equal("openai_key", finding.Category);
+    }
+
     private static RedactionContext Context() => new()
     {
         ToolName = "bash",

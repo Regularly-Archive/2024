@@ -58,9 +58,13 @@ internal sealed class CustomSecretRedactor : ISecretRedactor
     private static Regex Compile(CustomRedactRule rule)
     {
         // magpie §1.2: prefix rules require the token-shaped tail to run at least 8 chars, so a
-        // bare prefix in prose or a "sk-1" substring inside "task-123" does not redact.
+        // bare prefix in prose or a "sk-1" substring inside "task-123" does not redact. The
+        // lookbehind additionally rejects prefixes glued to a preceding identifier character:
+        // kebab-case names like "ask-dock-state" would otherwise satisfy "sk-" + an 8-char tail
+        // ("dock-state") and get mangled (live sample 2026-12-29: a test file name was redacted
+        // mid-name). Real secrets follow quotes, whitespace, ':' or '=' — never an alphanumeric.
         var source = rule.Mode == CustomRedactMode.Prefix
-            ? Regex.Escape(rule.Pattern) + "[A-Za-z0-9_\\-]{8,}"
+            ? "(?<![A-Za-z0-9])" + Regex.Escape(rule.Pattern) + "[A-Za-z0-9_\\-]{8,}"
             : rule.Pattern;
 
         return new Regex(source, RegexOptions.Compiled | RegexOptions.CultureInvariant);
