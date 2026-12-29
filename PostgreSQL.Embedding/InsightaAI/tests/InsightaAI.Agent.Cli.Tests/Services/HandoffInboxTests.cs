@@ -52,7 +52,15 @@ public sealed class HandoffInboxTests : IDisposable
                 message.GetTextContent().Contains(id, StringComparison.Ordinal));
         Assert.Single(output.ToString().Split('\n'), line => line.Contains("\"$type\":\"agentUserPrompt\""));
         var messages = await storage.GetMessagesAsync(target);
-        Assert.Single(messages, message => message.Source == "system_injection");
+        var injected = Assert.Single(messages, message => message.Source == "system_injection");
+        // Structured metadata for the terminal renderer (InboxHandoffDetail): the reminder
+        // payload is LLM-facing, Details carries the friendly label inputs instead. Storage
+        // round-trip yields JsonElement - the same shape TryFrom must handle for replay.
+        var detail = InboxHandoffDetail.TryFrom(injected.Details);
+        Assert.NotNull(detail);
+        Assert.Equal(id, detail.EnvelopeId);
+        Assert.Equal(source, detail.FromId);
+        Assert.Equal("Review the migration", detail.Summary);
         // The same receive pass shrinks the terminal pair: .done stays as a
         // zero-byte tombstone (HasPublished idempotency), the receipt goes
         // (the history now carries the duplicate-delivery protection).
