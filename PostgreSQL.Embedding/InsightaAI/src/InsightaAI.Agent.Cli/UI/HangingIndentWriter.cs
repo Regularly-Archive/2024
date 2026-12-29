@@ -30,7 +30,13 @@ internal sealed class HangingIndentWriter(
         console.Markup(prefixMarkup);
     }
 
-    public void Write(string text)
+    /// <summary>
+    /// Writes text as plain output (default) or as Spectre markup. Plain is the safe default:
+    /// model output and injected payloads may contain square brackets, and markup parsing would
+    /// either consume or crash on them (a47504a lesson). Callers that build the string themselves
+    /// with trusted tags around escaped content opt in via <paramref name="markup"/>.
+    /// </summary>
+    public void Write(string text, bool markup = false)
     {
         if (string.IsNullOrEmpty(text))
         {
@@ -75,7 +81,14 @@ internal sealed class HangingIndentWriter(
 
         if (output.Length > 0)
         {
-            console.Write(output.ToString());
+            if (markup)
+            {
+                console.Markup(output.ToString());
+            }
+            else
+            {
+                console.Write(output.ToString());
+            }
         }
     }
 

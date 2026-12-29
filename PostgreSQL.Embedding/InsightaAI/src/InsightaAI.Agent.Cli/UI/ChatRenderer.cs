@@ -56,7 +56,9 @@ public class ChatRenderer
         {
             AnsiConsole.WriteLine();
             var writer = new HangingIndentWriter(AnsiConsole.Console, "[grey]◇ [/]", "  ");
-            writer.Write($"[grey]{Markup.Escape(StripReminderTags(text))}[/]");
+            // Trusted tags around escaped content -> opt into markup so the body renders grey;
+            // plain Write would print the [grey] tags literally (IAnsiConsole.Write never parses markup).
+            writer.Write($"[grey]{Markup.Escape(StripReminderTags(text))}[/]", markup: true);
             writer.EnsureLineBreak();
             AnsiConsole.WriteLine();
             return;
